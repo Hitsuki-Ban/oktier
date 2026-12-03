@@ -332,7 +332,9 @@ export async function enrich(apiKey: string, bulk: Route, f: Facts, o: EnrichOpt
     // 作り直しが失敗しても、1 回目の結果は捨てない
     const again = await run(o.hard).catch((err) => { console.warn(`OpenAI の作り直しに失敗: ${redact(String(err))}`); return null; });
     if (again?.info && (!again.issues.length || !info)) { ({ info, issues } = again); used = o.hard; }
-  } else if (issues.length && bulk.effort !== 'medium') {
+  }
+  // まだ検査に通らなければ（作り直しが使えない・作り直しも通らない）、bulk を medium で 1 回やり直す
+  if (issues.length && bulk.effort !== 'medium') {
     aiUsage.retries++;
     const again = await run({ ...bulk, effort: 'medium' }).catch((err) => { console.warn(`OpenAI のやり直しに失敗: ${redact(String(err))}`); return null; });
     if (again?.info && (!again.issues.length || !info)) { ({ info, issues } = again); used = { ...bulk, effort: 'medium' }; }

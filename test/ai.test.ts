@@ -116,6 +116,10 @@ describe('作り方', () => {
     expect(a).toMatchObject({ name: '', confidence: 'low' });
     expect(used).toEqual({ 'gpt-5.6-luna': 2 * 1280 });
     f.mockClear();
+    // 作り直しも検査に通らなければ、bulk を medium でもう 1 回
+    await enrich('k', bulk, facts, { hard });
+    expect(models(f)).toEqual(['gpt-5.6-luna', 'gpt-6.1-sol', 'gpt-5.6-luna']);
+    f.mockClear();
     expect(await enrich('k', bulk, facts, { hard, allow: () => false })).toBeNull();
     expect(f).not.toHaveBeenCalled();
   });
