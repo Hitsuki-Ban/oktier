@@ -53,7 +53,8 @@ SITE_URL = "https://oktier.hitsuki.space"
 RAKUTEN_SEARCH_URL = "https://openapi.rakuten.co.jp/ichibams/api/IchibaItem/Search/20260701"
 RAKUTEN_RANKING_URL = "https://openapi.rakuten.co.jp/ichibaranking/api/IchibaItem/Ranking/20220601"
 YAHOO_SEARCH_URL = "https://shopping.yahooapis.jp/ShoppingWebService/V3/itemSearch"
-OPENAI_MODEL = "gpt-5-mini"
+OPENAI_MODEL = "gpt-6-luna"
+OPENAI_EFFORT = "low"
 # Worker の cron・Queue で巡回するか（ふだんは "false"。巡回は GitHub Actions）
 CRAWL_IN_WORKER = "false"
 # 以下は Worker で巡回するときの値。Actions の巡回は crawl.yml の CRAWL_* で上書きする

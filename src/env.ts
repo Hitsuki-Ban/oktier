@@ -11,6 +11,8 @@ export interface Env {
   RAKUTEN_RANKING_URL: string;
   YAHOO_SEARCH_URL: string;
   OPENAI_MODEL: string;
+  /** reasoning_effort（none / low / medium / high / xhigh / max） */
+  OPENAI_EFFORT?: string;
   REFRESH_PER_RUN: string;
   DISCOVER_GENRES_PER_RUN: string;
   ENRICH_PER_RUN: string;

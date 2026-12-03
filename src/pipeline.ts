@@ -1,6 +1,6 @@
 // 取得パイプライン（Cloudflare 層）：cron でジョブを積み、Queue で 1 件ずつ処理し、cron で Tier を組み立てる。
 // ドメイン（通販・ゲームなど）の違いは Domain 越しにだけ扱う。ここにはショップ名も API も出てこない。
-import { enrich } from './ai';
+import { enrich, type Effort } from './ai';
 import { domainFrom, scoringOf } from './domain';
 import {
   buildTiers, computeMetrics, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
@@ -251,7 +251,7 @@ async function enrichProduct(env: Env, productId: number) {
   const card = JSON.parse(p.card);
   const info = await enrich(env.OPENAI_API_KEY, env.OPENAI_MODEL, {
     title: p.title, genre: p.leaf_genre ?? p.root_genre ?? '', description: card.desc, price: card.sh?.[0]?.p ?? 0
-  });
+  }, (env.OPENAI_EFFORT || 'low') as Effort);
   if (!info) return;
   if (info.name) { card.on = p.title !== info.name ? p.title : undefined; card.n = info.name; }
   if (info.desc) card.desc = info.desc;
@@ -322,13 +322,14 @@ export async function buildAndStore(env: Env) {
   // まだ 1 件も無いうち（最初の取得前）は書き込まず、デモデータを出したままにする
   if (results.length) await env.KV.put('tiers', buildTiers(results, sale, now, { scoring: scoringOf(d) }));
 
-  // 画面に出る品目に、短い名前・種類・性質（AI）を補う。まだ無い物、古い物、種類（kind）を持たない古い形式の物。TRAP と上位から
+  // 画面に出る品目に、短い名前・種類・性質（AI）を補う。まだ無い物、古い物、種類（kind）を持たない古い形式の物、
+  // 別のモデル（OPENAI_MODEL を替える前）で作った物。TRAP と上位から
   if (env.OPENAI_API_KEY) {
     const { results: need } = await env.DB.prepare(
       `SELECT id FROM products WHERE last_refresh > ? AND metrics IS NOT NULL AND card IS NOT NULL
-         AND (ai_at IS NULL OR ai_at < ? OR json_extract(ai, '$.kind') IS NULL)
+         AND (ai_at IS NULL OR ai_at < ? OR json_extract(ai, '$.kind') IS NULL OR COALESCE(json_extract(ai, '$.model'), '') != ?)
        ORDER BY (json_extract(metrics, '$.trap') IS NOT NULL) DESC, json_extract(metrics, '$.D') DESC LIMIT ?`
-    ).bind(now - 86400, now - 30 * 86400, num(env.ENRICH_PER_RUN, 20)).all<{ id: number }>();
+    ).bind(now - 86400, now - 30 * 86400, env.OPENAI_MODEL, num(env.ENRICH_PER_RUN, 20)).all<{ id: number }>();
     await sendAll(env, need.map((r): Job => ({ type: 'enrich', productId: r.id })));
   }
   return { items: results.length, sale: sale?.name ?? null };
