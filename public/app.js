@@ -69,23 +69,34 @@ function sparkPaths(c) {
   return { d, u: 'M0 ' + y(c.usual).toFixed(2) + ' H100', top: ((y(p[p.length - 1]) / 30) * 100).toFixed(1) + '%' };
 }
 
-function countdown(sale) {
-  if (!sale) return '';
-  const now = Date.now() / 1000;
-  const name = sale.name;
-  if (sale.status === 'upcoming' || sale.start > now) {
-    const h = Math.max(0, Math.floor((sale.start - now) / 3600));
-    return `${name}　まもなく（あと${h >= 24 ? Math.floor(h / 24) + '日' : h + '時間'}）`;
-  }
-  if (!sale.end) return `${name}　開催中`;
-  const ms = (sale.end - now) * 1000;
-  if (ms <= 0) return `${name}　終了`;
-  const h = Math.floor(ms / 3600000);
-  return `${name}　のこり ` + (h >= 24 ? Math.floor(h / 24) + '日' + (h % 24) + '時間' : h + '時間' + Math.floor((ms % 3600000) / 60000) + '分');
+// カウントダウン：開催中は終了まで、セール前は開始まで
+function target(sale, now = Date.now() / 1000) {
+  const m = siteMode(sale, now);
+  if (m === 'active' && sale.end) return { label: 'のこり', t: sale.end };
+  if (m === 'waiting') return { label: '開始まで', t: sale.start };
+  return null;
+}
+function cdHtml(sale) {
+  const tg = target(sale);
+  if (!tg) return '';
+  let s = Math.max(0, Math.floor(tg.t - Date.now() / 1000));
+  const d = Math.floor(s / 86400); s %= 86400;
+  const h = Math.floor(s / 3600); s %= 3600;
+  const m = Math.floor(s / 60); s %= 60;
+  const u = (v, l, pad = true) => `<span class="u"><b class="num">${pad ? String(v).padStart(2, '0') : v}</b><small>${l}</small></span>`;
+  return `<span class="cl">${tg.label}</span>${d ? u(d, '日', false) : ''}${u(h, '時間')}${u(m, '分')}${u(s, '秒')}`;
+}
+function rel(t) {
+  const s = Date.now() / 1000 - t;
+  if (s < 60) return 'たった今更新';
+  if (s < 3600) return `${Math.floor(s / 60)}分前に更新`;
+  if (s < 86400) return `${Math.floor(s / 3600)}時間前に更新`;
+  const d = new Date(t * 1000);
+  return `${d.getMonth() + 1}/${d.getDate()} 更新`;
 }
 
 // サイトのモード（src/engine/sale.ts の siteMode と同じ判定）
-const MODE_LABEL = { active: 'アクティブ（開催中）', waiting: '待機中', archive: 'アーカイブ（セール終了・結果表示中）' };
+const MODE_LABEL = { active: '開催中', waiting: 'まもなく', archive: '終了・結果を表示中' };
 function siteMode(sale, now = Date.now() / 1000) {
   if (!sale) return 'archive';
   if (sale.start > now) return 'waiting';
@@ -122,18 +133,27 @@ function cardHtml(it) {
       <span class="ttl">${kind ? `<span class="kind">${esc(kind)}</span>` : ''}<span class="nm">${esc(qname(it))}</span></span>
     </a>
     <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="アリ（${n}票）"><span class="ab">${THUMB}<span class="an num">${n || ''}</span></span></button>
+    <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p></div>
     <div class="pw">
-      <button type="button" class="price" data-act="det" aria-haspopup="dialog" aria-label="${esc(best.nm)}で${yen(best.eff)}、実質${off(c)}%安い。店舗別の価格と詳しい情報を開く">
-        <span class="pl"><small>${esc(best.nm)}${rowsLen(c) > 1 ? ` ほか${rowsLen(c) - 1}店` : ''}</small><b class="num">${yen(best.eff)}</b></span>
+      <button type="button" class="price" data-act="det" aria-haspopup="dialog" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}、実質${off(c)}%安い。店舗別の価格と詳しい情報を開く">
+        <span class="pl"><small>${esc(best.nm)}${rowsLen(c) > 1 ? ` +${rowsLen(c) - 1}店` : ''}</small><b class="num">${yen(best.eff)}</b></span>
         <span class="off ${it.t}">${trap && c.shown ? `<s>-${c.shown}%</s>` : ''}<span class="num">-${off(c)}%</span></span>
         ${CHEV}
       </button>
       <div class="hov" aria-hidden="true">${shopRows(it, shopsOf(c), true)}</div>
     </div>
-    ${trap ? `<p class="trapwhy">${esc(it.why)}</p>` : ''}
   </article>`;
 }
 const rowsLen = (c) => c.sh.length;
+const LINE = { S: '#D8361C', A: '#A67100', B: '#2563C9', C: '#8A8578', T: '#2B2233' };
+const HOT = new Set(['最安値を更新', '直近で急落', 'じわじわ下落', '値上げ→値下げ']);
+// カードの小さな価格推移（履歴があるときだけ）。点線 = 普段の価格
+function miniSpark(it) {
+  const c = it.c;
+  if (c.us !== 'history' || c.h.length < 3) return '';
+  const sp = sparkPaths(c);
+  return `<span class="ms" style="color:${LINE[it.t]}" aria-hidden="true"><svg viewBox="0 0 100 30" preserveAspectRatio="none"><path d="${sp.u}" fill="none" stroke="#C9C3B5" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>${HOT.has(c.tr) ? `<b>${esc(c.tr)}</b>` : ''}</span>`;
+}
 
 function render() {
   const d = st.data;
@@ -254,23 +274,32 @@ function vote(btn, id) {
 
 function renderHead() {
   const d = st.data;
-  const sale = $('#sale');
-  const text = countdown(d?.sale);
-  sale.hidden = !text && !d?.demo;
-  sale.innerHTML = esc(text) + (d?.demo ? ' <span class="demo">デモデータ</span>' : '');
-  const mode = $('#mode');
-  if (d) {
-    const m = siteMode(d.sale);
-    mode.className = `mode ${m}`;
-    mode.textContent = MODE_LABEL[m];
-    mode.hidden = false;
-  }
-  if (d) {
-    const t = new Date(d.updatedAt * 1000);
-    $('#updated').textContent = `${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')} 更新`;
-  }
   $('#pts').setAttribute('aria-pressed', String(st.pts));
   $('#virt').setAttribute('aria-pressed', String(st.virt));
+  if (!d) return;
+  const m = siteMode(d.sale);
+  const hero = $('#hero');
+  hero.className = `hero ${m}`;
+  $('#mode b').textContent = MODE_LABEL[m] + (d.demo ? '・デモデータ' : '');
+  $('#updated').textContent = rel(d.updatedAt);
+  $('#sale').textContent = d.sale?.name ?? 'いまはセール期間外';
+  // Tier ごとの件数（実体のない物を隠しているときは数えない）
+  const its = d.items.filter((it) => st.virt || !it.vr);
+  $('#hs').innerHTML = ['S', 'A', 'B', 'T'].map((t) => {
+    const n = its.filter((it) => it.t === t).length;
+    return `<span class="hn"><span class="tk ${t}">${t === 'T' ? '!' : t}</span><b class="num">${n}</b><small>${t === 'T' ? 'TRAP' : '件'}</small></span>`;
+  }).join('');
+  tick();
+}
+function tick() {
+  const d = st.data;
+  if (!d) return;
+  const html = cdHtml(d.sale);
+  const cd = $('#cd');
+  cd.innerHTML = html;
+  cd.hidden = !html;
+  const tg = target(d.sale);
+  $('#hero').setAttribute('aria-label', `${MODE_LABEL[siteMode(d.sale)]}。${d.sale?.name ?? ''}${tg ? `、${tg.label} ${new Date(tg.t * 1000).toLocaleString('ja-JP')}` : ''}`);
 }
 
 // ───────── 操作 ─────────
@@ -324,3 +353,4 @@ async function load() {
 renderHead();
 load();
 setInterval(renderHead, 30000);
+setInterval(tick, 1000);

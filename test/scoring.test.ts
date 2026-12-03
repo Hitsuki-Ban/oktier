@@ -96,3 +96,35 @@ describe('Tier', () => {
     expect(f.get(6)!.reason).toContain('旧モデル');
   });
 });
+
+import { shortReason, SHORT_MAX, reasonOf as reasonOf2, scoringConfig as sc2 } from '../src/engine/scoring';
+describe('カードの短い理由', () => {
+  // 起こりうる理由文をすべて並べる
+  const all = [
+    'セール直前の2週間だけ値上げしてから値下げ', 'セール直前の12週間だけ値上げしてから値下げ', '参考価格が高いだけで、実際は普段どおり',
+    '割引は大きいが、レビューの評価が弱い', '最安値だが旧モデル（後継機あり）', '安いが旧モデル（後継機あり）', '普段とほぼ同じ値段',
+    '相場と差が大きすぎる（セット違いかも）', '他店の相場よりはっきり安い', '他店の相場より少し安い', 'ニッチ分野の上位品が本物の値下げ',
+    '割引は小さめだが、高評価の定番', '最新モデルが本物の値下げ', '過去いちばん安い', '高評価の売れ筋が本物の値下げ', '本物の値下げ',
+    'サービス・チャージ類（物の値下げではない）', '特定の製品向けの付属品'
+  ];
+  it(`すべて ${SHORT_MAX} 字以内で、… で切らない`, () => {
+    for (const r of all) {
+      const s = shortReason(r);
+      expect([...s].length, r).toBeLessThanOrEqual(SHORT_MAX);
+      expect(s).not.toMatch(/…|（|）/);
+      expect(s.length).toBeGreaterThan(2);
+    }
+    expect(shortReason('相場と差が大きすぎる（セット違いかも）')).toBe('相場と差が大きすぎる');
+    expect(shortReason('参考価格が高いだけで、実際は普段どおり')).toBe('参考価格だけ高い');
+    expect(shortReason('セール直前の2週間だけ値上げしてから値下げ')).toBe('直前に値上げ→値下げ');
+  });
+  it('幅 320px の画面（2 列、文字の幅 123px、12px）で 2 行に収まる', () => {
+    const lineChars = Math.floor(123 / 12); // 全角 1 字 = 12px
+    for (const r of all) expect(Math.ceil([...shortReason(r)].length / lineChars), r).toBeLessThanOrEqual(2);
+  });
+  it('理由文の一覧が実装と食い違っていない（旧モデルの文言）', () => {
+    const cfg = sc2({});
+    expect(all).toContain('最安値だが' + cfg.labels.old);
+    expect(typeof reasonOf2).toBe('function');
+  });
+});

@@ -16,18 +16,19 @@
 <body>
 <div class="wrap">
   <header class="head">
-    <div class="bar">
-      <span class="lead">
-        <span class="mode" id="mode" hidden></span>
-        <span class="sale" id="sale" hidden></span>
-      </span>
-      <span class="meta">
-        <span id="updated"></span>
-        <button type="button" class="tg" id="pts" aria-pressed="true">ポイント込み<span class="sw" aria-hidden="true"><span></span></span></button>
-        <button type="button" class="tg" id="virt" aria-pressed="false" title="レンタル・回線・チャージ・ギフト券など、形のない商品">サービス類も表示<span class="sw" aria-hidden="true"><span></span></span></button>
+    <div class="top">
+      <h1>お買い得<span class="tierword">TIER</span></h1>
+      <span class="tgs">
+        <button type="button" class="tg" id="pts" aria-pressed="true" title="楽天・Yahoo! のポイント付与分を引いた実質価格で比べる"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.5 16.5v-9h3.2a2.8 2.8 0 0 1 0 5.6H9.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></svg><span>ポイント込み</span></button>
+        <button type="button" class="tg" id="virt" aria-pressed="false" title="レンタル・回線・チャージ・ギフト券など、形のない商品も出す"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h13A1.5 1.5 0 0 1 20 8.5V10a2 2 0 0 0 0 4v1.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 15.5V14a2 2 0 0 0 0-4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M14 7.5v9" stroke="currentColor" stroke-width="2" stroke-dasharray="2 2"/></svg><span>サービス類</span></button>
       </span>
     </div>
-    <h1>お買い得<span class="tierword">TIER</span></h1>
+    <section class="hero" id="hero" aria-live="off">
+      <div class="hrow"><span class="live" id="mode"><i aria-hidden="true"></i><b></b></span><span class="upd" id="updated"></span></div>
+      <p class="hname" id="sale"></p>
+      <div class="cd" id="cd" aria-hidden="true"></div>
+      <div class="hs" id="hs"></div>
+    </section>
   </header>
   <div class="chips" role="group" aria-label="絞り込み" id="chips"></div>
   <main id="main" aria-live="polite"><p class="loading">読み込み中…</p></main>
