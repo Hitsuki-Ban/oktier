@@ -18,7 +18,7 @@ export async function getJson<T>(
   source: string,
   url: string,
   init: RequestInit = {},
-  { timeoutMs = 10000, retries = 1 }: { timeoutMs?: number; retries?: number } = {}
+  { timeoutMs = 10000, retries = 1, retry429 = true }: { timeoutMs?: number; retries?: number; retry429?: boolean } = {}
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     let res: Response;
@@ -28,7 +28,7 @@ export async function getJson<T>(
       if (attempt < retries) { await sleep(1000); continue; }
       throw new ApiError(source, 0, redact(String(e)));
     }
-    if ((res.status === 429 || res.status >= 500) && attempt < retries) {
+    if (((res.status === 429 && retry429) || res.status >= 500) && attempt < retries) {
       await res.body?.cancel();
       await sleep(1500 * (attempt + 1));
       continue;
@@ -39,6 +39,11 @@ export async function getJson<T>(
     }
     return (await res.json()) as T;
   }
+}
+
+/** この回は呼ばずに飛ばした（上限・停止中など）。失敗とは数えず、次の回でまた拾う */
+export class SkipError extends Error {
+  name = 'SkipError';
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

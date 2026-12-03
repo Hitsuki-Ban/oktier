@@ -4,7 +4,8 @@
 import type { Candidate } from './engine/types';
 
 export type Job =
-  | { type: 'discover'; genreId: string }
+  | { type: 'discover'; genreId: string; visit?: number }
+  | { type: 'deals' }
   | { type: 'resolve'; cands: Candidate[] }
   | { type: 'refresh'; productIds: number[] }
   | { type: 'enrich'; productId: number };

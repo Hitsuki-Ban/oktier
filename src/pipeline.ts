@@ -9,7 +9,7 @@ import {
 import type { Env } from './env';
 import { num } from './env';
 import { chunk, type Job } from './jobs';
-import { redact } from './lib/http';
+import { redact, SkipError } from './lib/http';
 
 const HIST_DAYS = 200;
 
@@ -35,12 +35,15 @@ export async function scheduleCrawl(env: Env) {
   const d = domainFrom(env);
   const jobs: Job[] = [];
   if (d.canDiscover && d.genres.length) {
-    // 前回の続きから n ジャンル
-    const cursor = Number((await getState(env, 'genre_cursor')) ?? 0);
-    const n = Math.min(num(env.DISCOVER_GENRES_PER_RUN, 4), d.genres.length);
-    for (let i = 0; i < n; i++) jobs.push({ type: 'discover', genreId: d.genres[(cursor + i) % d.genres.length].id });
-    await setState(env, 'genre_cursor', String((cursor + n) % d.genres.length));
+    // 前回の続きから n ジャンル。genre_pos は通算の位置で、ジャンルを何周目に回るか（visit）を出すのに使う
+    const len = d.genres.length;
+    const pos = Number((await getState(env, 'genre_pos')) ?? (await getState(env, 'genre_cursor')) ?? 0);
+    const n = Math.min(num(env.DISCOVER_GENRES_PER_RUN, 4), len);
+    for (let i = 0; i < n; i++) jobs.push({ type: 'discover', genreId: d.genres[(pos + i) % len].id, visit: Math.floor((pos + i) / len) });
+    await setState(env, 'genre_pos', String(pos + n));
+    await setState(env, 'genre_cursor', String((pos + n) % len));
   }
+  if (d.deals && Number(env.DEALS_PER_RUN ?? 0) > 0) jobs.push({ type: 'deals' });
   if (d.canCollect) {
     const { results } = await env.DB.prepare('SELECT id FROM products WHERE last_refresh < ? ORDER BY last_refresh LIMIT ?')
       .bind(nowSec() - 6 * 3600, num(env.REFRESH_PER_RUN, 200))
@@ -56,7 +59,8 @@ export async function scheduleCrawl(env: Env) {
 export async function runJob(env: Env, job: Job) {
   const d = domainFrom(env);
   switch (job.type) {
-    case 'discover': return discover(env, d, job.genreId);
+    case 'discover': return discover(env, d, job.genreId, job.visit);
+    case 'deals': return deals(env, d);
     case 'resolve': return each('resolve', job.cands, (c) => resolve(env, d, c));
     case 'refresh': return each('refresh', job.productIds, (id) => refresh(env, d, id));
     case 'enrich': return enrichProduct(env, job.productId);
@@ -67,20 +71,52 @@ export async function runJob(env: Env, job: Job) {
 async function each<T>(kind: string, items: T[], fn: (x: T) => Promise<unknown>) {
   let failed = 0;
   for (const x of items) {
-    try { await fn(x); } catch (e) { failed++; console.warn(`job ${kind}: ${redact(String(e))}`); }
+    try { await fn(x); } catch (e) {
+      if (e instanceof SkipError) continue; // 止めている API の分は失敗と数えない（次の回で拾う）
+      failed++; console.warn(`job ${kind}: ${redact(String(e))}`);
+    }
   }
   if (failed && failed === items.length) throw new Error(`${kind} がすべて失敗（${failed} 件）`);
 }
 
-async function discover(env: Env, d: Domain, genreId: string) {
+async function discover(env: Env, d: Domain, genreId: string, visit?: number) {
   let cands: Candidate[];
   try {
-    cands = await d.discover(genreId);
+    cands = await d.discover(genreId, visit);
   } catch (e) {
-    console.warn(`探索に失敗（ジャンル ${genreId}）: ${redact(String(e))}`);
+    if (!(e instanceof SkipError)) console.warn(`探索に失敗（ジャンル ${genreId}）: ${redact(String(e))}`);
     return; // そのジャンルだけ飛ばす
   }
-  if (!cands.length) return;
+  await queueCandidates(env, cands);
+}
+
+/** 目玉枠：Deals から候補を取り、調べた探索元の ID を覚えてから、普通の候補と同じように解決に回す */
+async function deals(env: Env, d: Domain) {
+  let r: { cands: Candidate[]; checked: string[] };
+  try {
+    r = await d.deals!(num(env.DEALS_PER_RUN, 20), async (codes) => {
+      if (!codes.length) return new Set();
+      const { results } = await env.DB.prepare(
+        `SELECT code FROM source_codes WHERE code IN (${codes.map(() => '?').join(',')}) AND checked_at > ?`
+      ).bind(...codes, nowSec() - 30 * 86400).all<{ code: string }>();
+      return new Set(results.map((x) => x.code));
+    });
+  } catch (e) {
+    console.warn(`目玉枠の取得に失敗: ${redact(String(e))}`);
+    return;
+  }
+  const now = nowSec();
+  if (r.checked.length) {
+    await env.DB.batch(r.checked.map((code) =>
+      env.DB.prepare('INSERT OR REPLACE INTO source_codes (code, product_id, checked_at) VALUES (?, NULL, ?)').bind(code, now)));
+  }
+  const fresh = await queueCandidates(env, r.cands);
+  console.log(`目玉枠: Deals から ${r.checked.length} 件を調べ、JAN が分かった ${r.cands.length} 件のうち、新しい ${fresh} 件を解決に回す`);
+}
+
+/** 候補のうち、まだ知らない物を解決のジョブに積む。積んだ数を返す */
+async function queueCandidates(env: Env, cands: Candidate[]): Promise<number> {
+  if (!cands.length) return 0;
   const codes = cands.map((c) => c.code);
   const { results } = await env.DB.prepare(
     `SELECT code, product_id, checked_at FROM source_codes WHERE code IN (${codes.map(() => '?').join(',')})`
@@ -92,13 +128,14 @@ async function discover(env: Env, d: Domain, genreId: string) {
   for (const c of cands) {
     const k = known.get(c.code);
     if (k?.product_id) {
-      if (c.rank !== undefined) stmts.push(env.DB.prepare('INSERT OR REPLACE INTO rank_daily (product_id, day, genre_id, rank) VALUES (?, ?, ?, ?)').bind(k.product_id, day, genreId, c.rank));
+      if (c.rank !== undefined) stmts.push(env.DB.prepare('INSERT OR REPLACE INTO rank_daily (product_id, day, genre_id, rank) VALUES (?, ?, ?, ?)').bind(k.product_id, day, c.genreId, c.rank));
     } else if (!k || k.checked_at < nowSec() - 30 * 86400) {
       fresh.push(c);
     }
   }
   if (stmts.length) await env.DB.batch(stmts);
   await sendAll(env, chunk(fresh, num(env.JOB_BATCH, 4)).map((cands): Job => ({ type: 'resolve', cands })));
+  return fresh.length;
 }
 
 async function resolve(env: Env, d: Domain, c: Candidate) {
