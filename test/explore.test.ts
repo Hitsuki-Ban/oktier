@@ -7,12 +7,13 @@ import { resetUsage, usage } from '../src/domains/shopping/usage';
 import { SkipError } from '../src/lib/http';
 
 // 1 秒あける待ちを飛ばす
-vi.mock('../src/lib/http', async (orig) => ({ ...(await orig<typeof import('../src/lib/http')>()), sleep: async () => undefined }));
+const slept: number[] = [];
+vi.mock('../src/lib/http', async (orig) => ({ ...(await orig<typeof import('../src/lib/http')>()), sleep: async (ms: number) => { slept.push(ms); } }));
 
 const base = { rakutenSearchUrl: '', rakutenRankingUrl: '', yahooSearchUrl: 'https://yahoo.example/search', siteUrl: '', shippingEstimate: 660 };
 const yahooHit = (jan: string) => ({ name: 'テスト ' + jan, url: 'https://store.shopping.yahoo.co.jp/x/1.html', price: 9000, janCode: jan, shipping: { code: 2 } });
 
-beforeEach(() => resetUsage());
+beforeEach(() => { resetUsage(); slept.length = 0; });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('目玉枠（Keepa Deals）', () => {
@@ -55,6 +56,25 @@ describe('目玉枠（Keepa Deals）', () => {
 });
 
 describe('Yahoo! の 429', () => {
+  it('429 は待つ時間を伸ばして試し直し、通れば続ける', async () => {
+    let n = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => (++n === 1
+      ? new Response('{"Status":429}', { status: 429 })
+      : new Response(JSON.stringify({ hits: [yahooHit('4901234567894')] })))));
+    const d = createShoppingDomain({ ...base, yahooClientId: 'y' });
+    const col = await d.collect('4901234567894');
+    expect(col.sellers.length).toBe(1);
+    expect(usage.yahoo).toMatchObject({ n429: 1, backoffs: 1, stopped: false, calls: 2 });
+    expect(slept).toContain(5000);
+  });
+
+  it('ジョブごとにドメインを作り直しても、Yahoo! は前の呼び出しから 1 秒あける', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"hits":[]}')));
+    await createShoppingDomain({ ...base, yahooClientId: 'y' }).collect('4901234567894');
+    await createShoppingDomain({ ...base, yahooClientId: 'y' }).collect('4901234567895');
+    expect(slept.some((ms) => ms > 900 && ms <= 1000)).toBe(true);
+  });
+
   it('429 が出たら、その回は Yahoo! を呼ばず、価格の取得も飛ばす（Keepa も呼ばない）', async () => {
     let n = 0;
     const f = vi.fn(async (u: string) => {
@@ -62,7 +82,7 @@ describe('Yahoo! の 429', () => {
         n++;
         return n === 1
           ? new Response(JSON.stringify({ hits: [yahooHit('4901234567894')] }))
-          : new Response('{"Status":429,"Message":"The AppID is denied"}', { status: 429 });
+          : new Response('{"Status":429,"Message":"The AppID is denied"}', { status: 429 }); // 2 回目以降はずっと 429
       }
       return new Response('{}');
     });
@@ -70,12 +90,12 @@ describe('Yahoo! の 429', () => {
     const d = createShoppingDomain({ ...base, yahooClientId: 'y', keepaApiKey: 'k', keepaUrl: 'https://keepa.example/product' });
     await d.collect('4901234567894');
     await expect(d.collect('4901234567895')).rejects.toThrow(/429/);
-    expect(usage.yahoo).toMatchObject({ n429: 1, stopped: true });
+    expect(usage.yahoo).toMatchObject({ n429: 4, backoffs: 3, stopped: true }); // 5 秒・20 秒・60 秒待って 3 回試し直した
     const before = f.mock.calls.length;
     await expect(d.collect('4901234567896')).rejects.toBeInstanceOf(SkipError);
     await expect(d.discover(GENRES[1].id, 0)).rejects.toBeInstanceOf(SkipError);
     expect(f.mock.calls.length).toBe(before); // 止めた後は 1 回も呼ばない（429 も再試行しない）
-    expect(n).toBe(2);
+    expect(n).toBe(5);
   });
 
   it('1 回の呼び出し数の上限に達したら飛ばす', async () => {
