@@ -19,6 +19,14 @@ interface KeepaProduct {
   csv?: (number[] | null)[];   // 0: Amazon 本体, 1: マーケットプレイス新品, 4: 参考価格（円）
   stats?: { current?: number[] };
   eanList?: string[];
+  imagesCSV?: string;           // 画像のファイル名（カンマ区切り）
+  images?: { l?: string; m?: string }[];
+}
+
+/** Amazon の商品画像の URL（無ければ undefined） */
+export function keepaImage(p: KeepaProduct): string | undefined {
+  const name = p.images?.[0]?.l ?? p.images?.[0]?.m ?? p.imagesCSV?.split(',')[0];
+  return name && /^[\w.+-]+$/.test(name) ? `https://m.media-amazon.com/images/I/${name}` : undefined;
 }
 interface KeepaResp { products?: KeepaProduct[]; tokensLeft?: number; tokensConsumed?: number; refillIn?: number; refillRate?: number }
 
@@ -192,6 +200,7 @@ export class KeepaAdapter implements ShopAdapter {
       ship: 0,
       shipKnown: true,
       listPrice: lastValue(p.csv?.[4]),
+      image: keepaImage(p),
       jan,
       past
     }];

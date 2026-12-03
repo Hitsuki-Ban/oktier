@@ -1,7 +1,7 @@
 // 探索まわり：目玉枠（Keepa Deals）、Yahoo! の 429 で止める、ジャンルの周回で検索語を進める
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createShoppingDomain } from '../src/domains/shopping';
-import { DEAL_QUERY, pickEan } from '../src/domains/shopping/adapters/keepa';
+import { DEAL_QUERY, keepaImage, pickEan } from '../src/domains/shopping/adapters/keepa';
 import { GENRES, YAHOO_QUERIES } from '../src/domains/shopping/genres';
 import { resetUsage, usage } from '../src/domains/shopping/usage';
 import { SkipError } from '../src/lib/http';
@@ -37,6 +37,13 @@ describe('目玉枠（Keepa Deals）', () => {
     expect(JSON.parse(calls[0].body!)).toEqual(DEAL_QUERY);
     expect(calls[1].url).toContain('asin=B0NEW00001%2CB0NEW00002');
     expect(usage.keepa).toMatchObject({ calls: 2, consumed: 7, left: 998, deals: 4, dealAsins: 2 });
+  });
+
+  it('Amazon の画像の URL を作る（無い・おかしい名前なら無し）', () => {
+    expect(keepaImage({ imagesCSV: '51abc+XY.jpg,41def.jpg' })).toBe('https://m.media-amazon.com/images/I/51abc+XY.jpg');
+    expect(keepaImage({ images: [{ l: '61k3Lay7JUL.jpg' }] })).toBe('https://m.media-amazon.com/images/I/61k3Lay7JUL.jpg');
+    expect(keepaImage({})).toBeUndefined();
+    expect(keepaImage({ imagesCSV: '../x"y.jpg' })).toBeUndefined();
   });
 
   it('JAN は日本の 45・49 始まりを優先する', () => {
