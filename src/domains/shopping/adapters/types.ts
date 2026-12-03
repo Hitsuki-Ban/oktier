@@ -25,6 +25,8 @@ export interface Offer {
   description?: string;
   /** セール価格・ポイント倍率の有効期間（UNIX 秒）。セール期間の判定に使う */
   period?: { start: number; end: number };
+  /** 過去の日ごとの価格 [日の始まりの UNIX 秒, 円]（Keepa のように履歴を持つデータ源だけ） */
+  past?: [number, number][];
 }
 
 /** ランキング上の 1 件（探索の起点） */
@@ -37,9 +39,6 @@ export interface RankedItem {
   offer: Offer;
 }
 
-/** 価格履歴（Keepa のように過去分を持つデータ源だけが返す） */
-export interface PricePoint { t: number; price: number }
-
 export interface ShopAdapter {
   key: ShopKey;
   name: string;
@@ -49,6 +48,4 @@ export interface ShopAdapter {
   search?(query: string, limit: number): Promise<Offer[]>;
   /** ジャンル別ランキング（探索用） */
   ranking?(genreId: string): Promise<RankedItem[]>;
-  /** 過去の価格履歴 */
-  history?(jan: string): Promise<PricePoint[]>;
 }

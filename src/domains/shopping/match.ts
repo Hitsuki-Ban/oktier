@@ -105,6 +105,7 @@ export function aggregate(offers: Offer[]): Collected {
     leafGenre: ok.find((o) => o.genreName)?.genreName,
     rootGenre: ok.find((o) => o.rootGenreName)?.rootGenreName,
     description: ok.find((o) => o.description)?.description,
-    periods: ok.filter((o) => o.period).map((o) => ({ source: o.shop, ...o.period! }))
+    periods: ok.filter((o) => o.period).map((o) => ({ source: o.shop, ...o.period! })),
+    past: offers.find((o) => o.past?.length)?.past
   };
 }

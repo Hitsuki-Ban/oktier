@@ -60,3 +60,5 @@ DISCOVER_GENRES_PER_RUN = "4"
 ENRICH_PER_RUN = "20"
 # 送料別で金額が不明なときに足す見込み送料（円）
 SHIPPING_ESTIMATE = "660"
+# Keepa のトークン残りがこれより少なければ Keepa を呼ばない（Yahoo!・楽天だけで続ける）
+KEEPA_RESERVE = "5"

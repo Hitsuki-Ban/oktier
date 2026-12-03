@@ -22,6 +22,8 @@ export interface Env {
   YAHOO_CLIENT_ID?: string;
   OPENAI_API_KEY?: string;
   KEEPA_API_KEY?: string;
+  KEEPA_RESERVE?: string;
+  KEEPA_URL?: string;
   ADMIN_TOKEN?: string;
   VOTE_SALT?: string;
 }

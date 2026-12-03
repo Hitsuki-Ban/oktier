@@ -45,7 +45,7 @@ npx wrangler queues create oktier-jobs
 | 楽天ウェブサービス | アプリ ID、アクセスキー | 任意（無ければ Yahoo! だけで探索・比較する）。2026 年の新方式で登録する。「WebサイトURL」に `https://oktier.hitsuki.space` を入れる（Referer をこの URL で送る） |
 | Yahoo!デベロッパーネットワーク | Client ID（アプリケーション ID） | 必須。これだけでも動く |
 | OpenAI | API キー | 商品の短い名前・タグ・説明・新旧モデル判定に使う。モデルは `wrangler.toml` の `OPENAI_MODEL` |
-| Keepa（後で） | API キー | 入れると Amazon の価格と過去の履歴が加わる |
+| Keepa（任意） | API キー（Secret 名 `KEEPA_API_KEY`） | 入れると Amazon の価格と過去 120 日の履歴が加わり、追跡初日から普段価格・TRAP を判定できる。20 トークン/分のプランで足りる（1 日 約 2,600 トークン） |
 
 ### 3. GitHub の設定（Settings → Secrets and variables → Actions）
 

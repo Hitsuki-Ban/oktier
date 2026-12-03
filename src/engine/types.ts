@@ -43,6 +43,8 @@ export interface Collected {
   periods: PeriodHint[];
   /** 価格は取らないが、画面のポップアップに出す検索リンクなど */
   links?: { label: string; url: string }[];
+  /** 売り手が持っている過去の日ごとの価格 [日の始まりの UNIX 秒, 価格]。自前の記録が無い日の穴埋めに使う */
+  past?: [number, number][];
 }
 
 /** 探索で見つかった候補（まだ品目の同一性が決まっていない） */

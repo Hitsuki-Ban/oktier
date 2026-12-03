@@ -12,6 +12,12 @@ export function domainFrom(env: Env): Domain {
     rakutenAccessKey: env.RAKUTEN_ACCESS_KEY,
     yahooClientId: env.YAHOO_CLIENT_ID,
     keepaApiKey: env.KEEPA_API_KEY,
+    keepaTokens: {
+      get: async () => (await env.DB.prepare("SELECT value FROM crawl_state WHERE key = 'keepa_tokens'").first<{ value: string }>())?.value ?? null,
+      set: async (v) => { await env.DB.prepare("INSERT INTO crawl_state (key, value) VALUES ('keepa_tokens', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(v).run(); }
+    },
+    keepaReserve: num(env.KEEPA_RESERVE, 5),
+    keepaUrl: env.KEEPA_URL,
     rakutenSearchUrl: env.RAKUTEN_SEARCH_URL,
     rakutenRankingUrl: env.RAKUTEN_RANKING_URL,
     yahooSearchUrl: env.YAHOO_SEARCH_URL,

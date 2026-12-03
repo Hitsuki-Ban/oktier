@@ -54,6 +54,18 @@ createServer((req, res) => {
     }
     const p = jan ? all.get(jan) : [...all.values()].find((x) => q.includes(x.name.split(' ')[2]) && q.includes(x.name.split(' ')[1]));
     body = { hits: p ? [0, 1, 2, 3].map((i) => yahooHit(p, i, 1 + i * 0.02)) : [] };
+  } else if (u.pathname === '/keepa/product') {
+    // 過去 120 日：普段は base。i=1 の商品だけ「セール直前 2 週間だけ値上げ」（値上げ型 TRAP）
+    const p = all.get(u.searchParams.get('code') ?? '');
+    const km = (s) => s / 60 - 21564000;
+    const nowS = Math.floor(Date.now() / 1000);
+    if (p) {
+      const hike = p.jan.endsWith('1');
+      const series = [km(nowS - 120 * 86400), p.base];
+      if (hike) series.push(km(SALE_START - 14 * 86400), Math.round(p.base * 1.3), km(SALE_START), Math.round(p.base * 1.02));
+      else series.push(km(SALE_START), Math.round(p.base * p.cut * 1.05));
+      body = { tokensLeft: 1000, refillRate: 20, products: [{ asin: 'B0MOCK' + p.jan.slice(-4), title: p.name, csv: [series], stats: { current: [series[series.length - 1]] } }] };
+    } else body = { tokensLeft: 1000, refillRate: 20, products: [] };
   } else if (u.pathname === '/log') {
     body = log;
   }

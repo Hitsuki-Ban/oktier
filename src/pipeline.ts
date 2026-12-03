@@ -140,6 +140,15 @@ export async function refresh(env: Env, d: Domain, productId: number) {
 
   let hist = JSON.parse(p.hist) as [number, number][];
   hist = hist.filter(([x]) => x !== today && x > today - HIST_DAYS);
+  // 売り手の過去の価格（Keepa の Amazon 履歴など）で、自前の記録が無い日を埋める。自前の記録が優先
+  if (col.past?.length) {
+    const have = new Set(hist.map(([x]) => x));
+    for (const [t, price] of col.past) {
+      const x = dayIndex(t);
+      if (x < today && x > today - HIST_DAYS && !have.has(x) && price > 0) { hist.push([x, price]); have.add(x); }
+    }
+    hist.sort((a, b) => a[0] - b[0]);
+  }
   hist.push([today, bestEff]);
 
   const ranks = await env.DB.prepare('SELECT day, MIN(rank) AS rank FROM rank_daily WHERE product_id = ? AND day >= ? GROUP BY day ORDER BY day DESC LIMIT 2')
