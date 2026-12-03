@@ -136,7 +136,7 @@ function cardHtml(it) {
     <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p></div>
     <div class="pw">
       <button type="button" class="price" data-act="det" aria-haspopup="dialog" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}、実質${off(c)}%安い。店舗別の価格と詳しい情報を開く">
-        <span class="pl"><small>${esc(best.nm)}${rowsLen(c) > 1 ? ` +${rowsLen(c) - 1}店` : ''}</small><b class="num">${yen(best.eff)}</b></span>
+        <span class="pl"><small><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}</small><b class="num">${yen(best.eff)}</b></span>
         <span class="off ${it.t}">${trap && c.shown ? `<s>-${c.shown}%</s>` : ''}<span class="num">-${off(c)}%</span></span>
         ${CHEV}
       </button>

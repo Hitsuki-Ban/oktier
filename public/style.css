@@ -123,26 +123,41 @@ section{display:flex;flex-direction:column;gap:10px}
 
 /* 価格（押すと詳細のシート。PC はホバーで店舗別の価格をすぐ出す） */
 .pw{position:relative;margin:0 8px 8px}
-.price{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"s o" "p c";align-items:center;column-gap:6px;row-gap:2px;width:100%;min-height:56px;padding:7px 8px 7px 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--soft);text-align:left;cursor:pointer;transition:border-color .12s,background .12s,transform .1s;-webkit-tap-highlight-color:transparent}
+.price{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"s o" "p p";align-items:center;column-gap:6px;row-gap:2px;position:relative;width:100%;min-height:56px;padding:7px 8px 7px 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--soft);text-align:left;cursor:pointer;transition:border-color .12s,background .12s,transform .1s;-webkit-tap-highlight-color:transparent}
 @media (hover:hover){.price:hover{border-color:var(--ink);background:#fff}}
 .price:active{transform:scale(.98)}
 .pl{display:contents}
-.pl small{grid-area:s;min-width:0;font-size:11px;font-weight:700;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pl b{grid-area:p;font-size:24px;line-height:1.05;white-space:nowrap}
+.pl small{grid-area:s;display:flex;gap:3px;min-width:0;font-size:11px;font-weight:700;color:var(--sub);white-space:nowrap}
+/* 店名は長ければ省略するが、「+1店」は必ず見せる */
+.pl .sn{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.pl .sx{flex:none}
+/* 価格は下の段の幅いっぱい（＞ は右下に重ねる） */
+.pl b{grid-area:p;padding-right:14px;font-size:24px;line-height:1.05;white-space:nowrap}
 .gS .pl b{font-size:28px}
 .off{grid-area:o;justify-self:end;display:flex;align-items:baseline;gap:4px;padding:3px 6px;border-radius:5px;line-height:1}
 .off .num{font-size:17px}
 .gS .off .num{font-size:20px}
 .off s{font-size:11px;opacity:.8}
+/* スマホの 2 列（幅 375〜414px）は、店名（「Amazon +1店」）が切れないよう割引率を少し小さくする */
+@container (max-width:200px){
+  .price{padding:7px 6px 7px 8px;column-gap:4px}
+  .off .num,.gS .off .num{font-size:16px}
+  .off{padding:2px 5px;gap:3px}
+  .off s{font-size:10px}
+}
 /* 狭いカード（幅 320px の 2 列など）は数字を少し小さくし、＞ を重ねない */
 @container (max-width:160px){
   .price{padding:6px 4px 6px 8px;column-gap:2px}
   .pl b,.gS .pl b{font-size:20px}
   .off .num,.gS .off .num{font-size:15px}
   .off{padding:2px 4px}
-  .chev{width:14px}
+  .off .num,.gS .off .num{font-size:14px}
+  .pl small{font-size:10px;gap:2px;letter-spacing:-.02em}
+  .nm{-webkit-line-clamp:3}
+  .chev{width:14px;right:3px}
+  .pl b{padding-right:12px}
 }
-.chev{grid-area:c;justify-self:end;color:var(--sub);transition:transform .15s}
+.chev{position:absolute;right:5px;bottom:12px;color:var(--sub);transition:transform .15s}
 @media (hover:hover){.price:hover .chev{transform:translateX(2px);color:var(--ink)}}
 .hov{display:none}
 @media (hover:hover) and (pointer:fine){
