@@ -7,8 +7,8 @@
 ```sh
 npm ci
 npx wrangler login
-npx wrangler d1 create oktier            # → database_id を GitHub の Variables に入れる
-npx wrangler kv namespace create oktier  # → id を GitHub の Variables に入れる
+npx wrangler d1 create oktier            # → database_id を GitHub の Secrets に入れる
+npx wrangler kv namespace create oktier  # → id を GitHub の Secrets に入れる
 npx wrangler queues create oktier-jobs   # Worker で巡回に戻すときのため（ふだんは使わない）
 ```
 
@@ -35,7 +35,7 @@ npx wrangler queues create oktier-jobs   # Worker で巡回に戻すときのた
 | Secret | `RAKUTEN_APP_ID`、`RAKUTEN_ACCESS_KEY` | 巡回（任意） |
 | Secret | `ADMIN_TOKEN` | Worker の管理 API（長いランダム文字列） |
 | Secret | `VOTE_SALT` | 投票者 ID のハッシュ（長いランダム文字列） |
-| Variable | `D1_DATABASE_ID`、`KV_NAMESPACE_ID` | デプロイ、巡回 |
+| Secret | `D1_DATABASE_ID`、`KV_NAMESPACE_ID` | デプロイ、巡回（ログでは *** になる） |
 | Variable | `SITE_URL` | 任意（既定は `wrangler.toml` の値） |
 
 Cloudflare の API トークンに要る権限：Workers Scripts・D1・Workers KV Storage・Queues の編集、公開ドメインのゾーンの Workers Routes と DNS の編集。
