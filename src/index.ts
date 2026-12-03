@@ -1,3 +1,4 @@
+import { DISPATCH_CRON, dispatchCrawl } from './dispatch';
 import { redact } from './lib/http';
 import { nowSec } from './engine/time';
 import { siteMode, type SaleState } from './engine/sale';
@@ -107,7 +108,12 @@ export default {
   },
 
   async scheduled(ev: ScheduledController, env: Env, ctx: ExecutionContext) {
-    // 巡回を GitHub Actions に移したので、ふだんは cron を設定していない（CRAWL_IN_WORKER="true" と crons を戻すと Worker で巡回する）
+    // GitHub の定期実行の代わりに、crawl.yml を起動する（wrangler.toml の DISPATCH_CRON）
+    if (ev.cron === DISPATCH_CRON) {
+      ctx.waitUntil(dispatchCrawl(env).then((m) => console.log(`cron ${ev.cron}: ${m}`)).catch((e) => console.error(`cron ${ev.cron}: ${redact(String(e))}`)));
+      return;
+    }
+    // 巡回は GitHub Actions（CRAWL_IN_WORKER="true" と crons を戻すと Worker で巡回する）
     if (!crawlInWorker(env)) return;
     // wrangler.toml の 1 本目 = 取得、2 本目 = 組み立て
     const task = ev.cron.startsWith('10 ') ? scheduleCrawl(env) : buildAndStore(env);
