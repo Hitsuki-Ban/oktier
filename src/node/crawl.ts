@@ -59,7 +59,8 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = e.CRAWL_MODE === 'probe' ? 'probe' : e.CRAWL_MODE === 'build' ? 'build' : 'crawl';
+  const mode = (['probe', 'build', 'dry'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   const started = Date.now();
   const deadline = started + Number(e.CRAWL_MINUTES ?? 45) * 60_000;
@@ -121,7 +122,13 @@ async function main() {
     const byTable: Record<string, number> = {};
     for (const c of changes) byTable[c.table] = (byTable[c.table] ?? 0) + 1;
     let n = 0;
-    for (const sql of packSql(changes.map((c) => c.sql))) {
+    const packs = packSql(changes.map((c) => c.sql));
+    if (dry) {
+      const bytes = packs.reduce((a, p) => a + Buffer.byteLength(p), 0);
+      log(`書き戻し（${label}、dry なので送らない）: ${changes.length} 行 ${JSON.stringify(byTable)}、${packs.length} 回分 ${bytes} バイト`);
+      return;
+    }
+    for (const sql of packs) {
       const res = await d1Query(cf, sql);
       n += res.reduce((a, x) => a + (x.meta.rows_written ?? 0), 0);
     }
@@ -132,7 +139,7 @@ async function main() {
   };
 
   // 2. 巡回（10 分ごとに書き戻す。今日の書き込みが上限に近づいたら止める）
-  if (mode === 'crawl' && used < budget) {
+  if ((mode === 'crawl' || dry) && used < budget) {
     log(`投入: ${JSON.stringify(await scheduleCrawl(env))}`);
     const step = Number(e.CRAWL_FLUSH_MINUTES ?? 10) * 60_000;
     while (q.items.length && Date.now() < deadline) {
@@ -157,7 +164,16 @@ async function main() {
   q.items.length = 0; // 組み立て直しで積まれた AI 補足は次の回に回す
   await flush('組み立て');
 
-  for (const [k, v] of kv.puts) { await kvPut(cf, k, v); log(`KV ${k}: ${v.length} バイト`); }
+  for (const [k, v] of kv.puts) {
+    if (!dry) await kvPut(cf, k, v);
+    log(`KV ${k}: ${v.length} バイト${dry ? '（dry なので置かない）' : ''}`);
+  }
+  if (dry) {
+    const t = JSON.parse(kv.puts.get('tiers') ?? '{}') as { items?: { t: string }[] };
+    const tiers: Record<string, number> = {};
+    for (const it of t.items ?? []) tiers[it.t] = (tiers[it.t] ?? 0) + 1;
+    log(`dry: Tier ${JSON.stringify(tiers)}`);
+  }
   log(`完了（${Math.round((Date.now() - started) / 1000)} 秒、D1 書き込み ${written} 行）`);
 }
 
