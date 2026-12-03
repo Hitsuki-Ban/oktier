@@ -33,8 +33,8 @@ Cloudflare Worker：ページと /api/tiers の配信、投票、セールのカ
 
 キー・トークンは GitHub Actions の Secrets と `wrangler secret` だけで扱い、コード・ログ・設定例には書かない。
 
-- **Secrets**：`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`YAHOO_CLIENT_ID`、`KEEPA_API_KEY`、`OPENAI_API_KEY`、`ADMIN_TOKEN`、`VOTE_SALT`、（任意）`RAKUTEN_APP_ID`、`RAKUTEN_ACCESS_KEY`
-- **Variables**：`D1_DATABASE_ID`、`KV_NAMESPACE_ID`、（任意）`SITE_URL`
+- **Secrets**：`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`YAHOO_CLIENT_ID`、`KEEPA_API_KEY`、`OPENAI_API_KEY`、`ADMIN_TOKEN`、`VOTE_SALT`、（任意）`RAKUTEN_APP_ID`、`RAKUTEN_ACCESS_KEY`、`D1_DATABASE_ID`、`KV_NAMESPACE_ID`
+- **Variables**：（任意）`SITE_URL`
 
 ## ドキュメント
 
