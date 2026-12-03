@@ -48,7 +48,7 @@ const off = (c) => Math.max(0, c.real);
 const FIXED = [
   ['すべて', () => true],
   ['NEW', (it) => it.c.nw],
-  ['最安値更新', (it) => it.c.tr === '最安値を更新'],
+  ['最安記録', (it) => !!it.c.rec || it.c.tr === '最安値を更新'],
   ['急落', (it) => it.c.tr === '直近で急落'],
   ['〜5千円', (it) => bestOf(it).eff <= 5000],
   ['〜1万円', (it) => bestOf(it).eff <= 10000]
@@ -152,7 +152,7 @@ function miniSpark(it) {
   const c = it.c;
   if (c.us !== 'history' || c.h.length < 3) return '';
   const sp = sparkPaths(c);
-  return `<span class="ms" style="color:${LINE[it.t]}" aria-hidden="true"><svg viewBox="0 0 100 30" preserveAspectRatio="none"><path d="${sp.u}" fill="none" stroke="#C9C3B5" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>${HOT.has(c.tr) ? `<b>${esc(c.tr)}</b>` : ''}</span>`;
+  return `<span class="ms" style="color:${LINE[it.t]}" aria-hidden="true"><svg viewBox="0 0 100 30" preserveAspectRatio="none"><path d="${sp.u}" fill="none" stroke="#C9C3B5" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>${c.rec ? `<b class="rec">${esc(c.rec)}</b>` : HOT.has(c.tr) ? `<b>${esc(c.tr)}</b>` : ''}</span>`;
 }
 
 function render() {
@@ -189,7 +189,7 @@ function render() {
 // ───────── 詳細（カードの下に開く） ─────────
 function sparkHtml(c, color) {
   const sp = sparkPaths(c);
-  return `<div class="spark" style="color:${color}"><div class="sl"><b>${esc(c.tr)}</b><span>普段 ${yen(c.usual)}</span></div>
+  return `<div class="spark" style="color:${color}"><div class="sl"><b>${esc(c.rec || c.tr)}</b><span>普段 ${yen(c.usual)}</span></div>
     <span class="sv"><svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path d="${sp.u}" fill="none" stroke="#B8B2A3" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><span class="dot" style="top:${sp.top};background:${color}"></span></span></div>`;
 }
 

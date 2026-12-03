@@ -11,7 +11,10 @@ import { jstDay, nowSec } from '../engine';
 import { redact } from '../lib/http';
 import { enrich, type AiInfo, type Effort } from '../ai';
 import { domainFrom } from '../domain';
-import { buildAndStore, runJob, scheduleCrawl } from '../pipeline';
+import { buildAndStore, buildRows, runJob, scheduleCrawl } from '../pipeline';
+import { finalize, recLabel, recordOf, recBonus, yenBonus, scoringConfig, type Metrics, type ScoringConfig } from '../engine/scoring';
+import { dayIndex } from '../engine/time';
+import { scoringOf } from '../domain';
 import { d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
 import { LocalD1, LocalKV, LocalQueue, packSql } from './localD1';
 
@@ -63,7 +66,7 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry', 'aicompare', 'offers'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const mode = (['probe', 'build', 'dry', 'aicompare', 'offers', 'scores'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   const started = Date.now();
@@ -123,6 +126,43 @@ async function main() {
       for (const o of offers.sort((a, b) => a.price - b.price)) {
         console.log(`OFFERS|  ${o.shop} ${o.price}円 送料${o.ship} 通常${o.regularPrice ?? '-'} 定価${o.listPrice ?? '-'} ${o.title.slice(0, 70)}`);
       }
+    }
+    return;
+  }
+
+  if (mode === 'scores') {
+    // 確かめる用（書かない）：前の採点と今の採点で Tier を比べる。最安の記録は、保存してある価格履歴から計算し直す
+    const cur = scoringOf(domainFrom(env));
+    const old: ScoringConfig = scoringConfig({ ...cur, weights: { D: 0.4, Q: 0.2, P: 0.15, V: 0.25 }, bonus: { ...cur.bonus, recAll: 0, rec90: 0, recMin: 0, yenMax: 0 } });
+    const rows = await buildRows(env, now);
+    const hist = new Map((db.db.prepare('SELECT id, hist FROM products').all() as { id: number; hist: string }[]).map((r) => [r.id, JSON.parse(r.hist) as [number, number][]]));
+    const items = rows.map((r) => {
+      const m = JSON.parse(r.metrics) as Metrics;
+      const h = hist.get(r.id) ?? [];
+      const last = h[h.length - 1];
+      if (last && m.usualSrc === 'history' && m.real >= cur.bonus.recMinReal) m.rec = recordOf(h.slice(0, -1), last[0], last[1], cur.bonus.recMinDays);
+      return { id: r.id, genre: r.genre, m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, name: (r.ai && (JSON.parse(r.ai) as { name?: string }).name) || r.title };
+    });
+    const a = finalize(items, old), b = finalize(items, cur);
+    const dist = (f: typeof a) => { const c: Record<string, number> = { S: 0, A: 0, B: 0, C: 0, T: 0 }; for (const v of f.values()) c[v.tier]++; return c; };
+    console.log(`SCORES|件数 ${items.length}（今日 ${dayIndex(now)}）`);
+    console.log(`SCORES|前 ${JSON.stringify(dist(a))}`);
+    console.log(`SCORES|後 ${JSON.stringify(dist(b))}`);
+    const recs = items.filter((x) => x.m.rec);
+    console.log(`SCORES|最安の記録 ${recs.length} 件: ${JSON.stringify(recs.reduce((o: Record<string, number>, x) => { const l = recLabel(x.m.rec)!.replace(/^\d+日ぶり/, 'N日ぶり'); o[l] = (o[l] ?? 0) + 1; return o; }, {}))}`);
+    const ord = 'SABCT';
+    const line = (x: (typeof items)[number]) => {
+      const p = a.get(x.id)!, n = b.get(x.id)!;
+      return `SCORES|#${x.id} ${p.tier}→${n.tier} S ${p.S.toFixed(1)}→${n.S.toFixed(1)} D ${x.m.D.toFixed(0)}→${n.D.toFixed(0)} Q ${x.m.Q.toFixed(0)} P ${x.m.P.toFixed(0)} V ${n.V.toFixed(0)} 割引 ${(x.m.real * 100).toFixed(0)}% 普段 ${x.m.usual}円 基準 ${x.m.usualSrc} 記録 ${recLabel(x.m.rec) ?? '-'} 加点 rec+${recBonus(x.m, cur).toFixed(1)} 円+${yenBonus(x.m, cur).toFixed(1)} | ${String(x.name).slice(0, 36)} | ${n.reason}`;
+    };
+    const moved = items.filter((x) => a.get(x.id)!.tier !== b.get(x.id)!.tier)
+      .sort((x, y) => (ord.indexOf(a.get(x.id)!.tier) - ord.indexOf(b.get(x.id)!.tier)) - (ord.indexOf(a.get(y.id)!.tier) - ord.indexOf(b.get(y.id)!.tier)));
+    console.log(`SCORES|Tier が変わった ${moved.length} 件（上がった順）`);
+    for (const x of moved.slice(0, 60)) console.log(line(x));
+    const watch = (e.SCORES_WATCH ?? '').split(',').map(Number).filter(Boolean);
+    if (watch.length) {
+      console.log('SCORES|見張り（包装違いだった品目）');
+      for (const id of watch) { const x = items.find((i) => i.id === id); console.log(x ? line(x) : `SCORES|#${id} 読み込んだ行に無い`); }
     }
     return;
   }

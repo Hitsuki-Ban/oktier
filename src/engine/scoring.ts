@@ -9,6 +9,12 @@ export type Tier = 'S' | 'A' | 'B' | 'C' | 'T';
 
 export interface ScoringConfig {
   weights: { D: number; Q: number; P: number; V: number };
+  /**
+   * 加点（足すだけ。引かない）。
+   * - rec：最安の記録（史上最安・90日最安・◯日ぶり最安）。お得 D に足す
+   * - yen：いくら安くなったか（円）。log で効かせ、総合 S に足す。安い品も S に届くよう、上限は小さめ
+   */
+  bonus: { recAll: number; rec90: number; recMin: number; recMinDays: number; recMinReal: number; yenFrom: number; yenPerDecade: number; yenMax: number };
   tier: { S: number; SminD: number; A: number; B: number; minQ: number; minD: number };
   /** 品質 Q：評価のベイズ平均を floor〜floor+span で 0〜100 に写す。評価の尺度（★5、% など）に合わせる */
   quality: { priorMean: number; priorWeight: number; floor: number; span: number };
@@ -23,7 +29,9 @@ export interface ScoringConfig {
 }
 
 export const DEFAULT_SCORING: ScoringConfig = {
-  weights: { D: 0.4, Q: 0.2, P: 0.15, V: 0.25 },
+  // お得 D を重く。品質 Q は主に minQ（足切り）で効かせ、人気 P は軽く
+  weights: { D: 0.5, Q: 0.1, P: 0.1, V: 0.3 },
+  bonus: { recAll: 12, rec90: 9, recMin: 3, recMinDays: 14, recMinReal: 0.05, yenFrom: 300, yenPerDecade: 4, yenMax: 8 },
   tier: { S: 78, SminD: 75, A: 65, B: 50, minQ: 35, minD: 45 },
   quality: { priorMean: 4.0, priorWeight: 200, floor: 3.6, span: 1.0 },
   trap: { hikeRatio: 1.1, hikeMinDays: 3, hikeMaxShare: 0.6, revertRatio: 0.97, listShown: 0.3, listReal: 0.05 },
@@ -42,6 +50,7 @@ export function scoringConfig(over: Partial<ScoringConfig> = {}): ScoringConfig 
     tier: { ...d.tier, ...over.tier },
     quality: { ...d.quality, ...over.quality },
     trap: { ...d.trap, ...over.trap },
+    bonus: { ...d.bonus, ...over.bonus },
     labels: { ...d.labels, ...over.labels }
   };
 }
@@ -77,6 +86,55 @@ export interface Metrics {
   P: number;
   trap: Trap | null;
   trend: string;
+  /** 最安の記録（今の価格より安い日が、どれだけ前まで無いか）。記録が短い・割引が小さいときは無し */
+  rec?: Rec;
+}
+
+/**
+ * 最安の記録。since = 今の価格より安い日が最後にあった日から何日か。
+ * first = 記録の中に今より安い日が 1 日も無い（since は記録の長さ）
+ */
+export interface Rec { since: number; first: boolean }
+/** 史上最安と言うのに要る記録の長さ（日）。記録は HIST_DAYS（200 日）までしか残さない */
+export const REC_ALL_DAYS = 180;
+
+/** 今より 0.5% 以上安い日を探す（数円の揺れは同じ値段とみなす） */
+export function recordOf(past: [number, number][], today: number, now: number, minDays = DEFAULT_SCORING.bonus.recMinDays): Rec | undefined {
+  if (past.length < minDays) return undefined;
+  let last = -1;
+  for (const [d, p] of past) if (p < now * 0.995 && d > last) last = d;
+  if (last < 0) return { since: today - past[0][0], first: true };
+  const since = today - last;
+  return since >= minDays ? { since, first: false } : undefined;
+}
+
+/** バッジの文言。史上最安・90日最安・◯日ぶり最安・記録開始以来最安 */
+export function recLabel(r: Rec | undefined): string | undefined {
+  if (!r) return undefined;
+  if (r.first) return r.since >= REC_ALL_DAYS ? '史上最安' : '記録開始以来最安';
+  if (r.since >= 90) return '90日最安';
+  return `${r.since}日ぶり最安`;
+}
+
+/** 最安の記録の加点（お得 D に足す） */
+export function recBonus(m: Pick<Metrics, 'rec' | 'real' | 'usualSrc' | 'trap'>, cfg: ScoringConfig = DEFAULT_SCORING): number {
+  const b = cfg.bonus;
+  const r = m.rec;
+  if (!r || m.trap || m.usualSrc !== 'history' || m.real < b.recMinReal) return 0;
+  if (r.first && r.since >= REC_ALL_DAYS) return b.recAll;
+  if (r.since >= 90) return b.rec90;
+  // 14 日ぶり → recMin、90 日に近づくほど rec90 へ
+  return b.recMin + (b.rec90 - b.recMin) * Math.min(1, (r.since - b.recMinDays) / (90 - b.recMinDays));
+}
+
+/** 安くなった金額の加点（総合 S に足す）。¥300 で 0、10 倍ごとに +4、上限 8。相場（履歴なし）が基準のときは半分 */
+export function yenBonus(m: Pick<Metrics, 'usual' | 'real' | 'usualSrc' | 'trap'>, cfg: ScoringConfig = DEFAULT_SCORING): number {
+  const b = cfg.bonus;
+  if (m.trap || m.real <= 0 || (m.usualSrc === 'market' && m.real > cfg.marketOnlyMaxReal)) return 0;
+  const saved = m.usual * m.real;
+  if (saved <= b.yenFrom) return 0;
+  const v = Math.min(b.yenMax, b.yenPerDecade * Math.log10(saved / b.yenFrom));
+  return m.usualSrc === 'market' ? v / 2 : v;
 }
 
 export const clamp = (x: number) => Math.max(0, Math.min(100, x));
@@ -160,7 +218,8 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
     Q: qualityScore(x.rating, x.reviews, cfg),
     P: popularityScore(x.rank, x.rankPrev, x.reviews),
     trap,
-    trend: trendOf(past, x.today, x.now, trap)
+    trend: trendOf(past, x.today, x.now, trap),
+    rec: usualSrc === 'history' && real >= cfg.bonus.recMinReal ? recordOf(past, x.today, x.now, cfg.bonus.recMinDays) : undefined
   };
 }
 
@@ -200,7 +259,7 @@ export function reasonOf(m: Metrics, ser: Series, tier: Tier, reviews: number, c
   if (reviews > 0 && reviews < 100 && m.Q >= 60) return 'ニッチ分野の上位品が本物の値下げ';
   if (m.D < 60) return '割引は小さめだが、高評価の定番';
   if (ser === 'new') return `${cfg.labels.new}が本物の値下げ`;
-  if (m.trend === '最安値を更新') return '過去いちばん安い';
+  if (m.trend === '最安値を更新' || m.rec?.first) return '過去いちばん安い';
   return m.P >= 60 ? '高評価の売れ筋が本物の値下げ' : '本物の値下げ';
 }
 
@@ -225,7 +284,7 @@ export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'sho
   if (t === 'S' && (it.m.usualSrc !== 'history' || (it.shops ?? 1) < 2)) return 'A';
   return t;
 }
-export interface Final { V: number; S: number; tier: Tier; reason: string; short: string }
+export interface Final { V: number; S: number; /** 最安の記録を足したお得 D */ D: number; tier: Tier; reason: string; short: string }
 
 /** カードに出す短い理由の上限（全角）。幅 320px の 2 列でも 2 行に収まる長さ */
 export const SHORT_MAX = 16;
@@ -250,11 +309,13 @@ export function shortReason(reason: string): string {
 export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING): Map<number, Final> {
   const byGenre = new Map<string, number[]>();
   const base = (s: Scored) => 0.5 * s.m.D + 0.5 * s.m.Q;
-  for (const it of items) byGenre.set(it.genre, [...(byGenre.get(it.genre) ?? []), base(it)]);
+  // 最安の記録はお得 D に足す（同類比 V・Tier の足切り SminD・minD にも効く）
+  const boosted = items.map((it) => ({ ...it, m: { ...it.m, D: clamp(it.m.D + recBonus(it.m, cfg)) } }));
+  for (const it of boosted) byGenre.set(it.genre, [...(byGenre.get(it.genre) ?? []), base(it)]);
 
   const w = cfg.weights;
   const out = new Map<number, Final>();
-  for (const it of items) {
+  for (const it of boosted) {
     const peers = byGenre.get(it.genre)!;
     const b = base(it);
     // 比較相手が少ないジャンルは真ん中（50）に寄せる
@@ -262,12 +323,12 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
     const peer = 50 + (rawPct - 50) * Math.min(1, (peers.length - 1) / 5);
     const adj = it.ser === 'old' ? (it.m.real >= 0.3 ? -5 : -15) : it.ser === 'new' ? 5 : 0;
     const V = clamp(peer + adj);
-    const S = w.D * it.m.D + w.Q * it.m.Q + w.P * it.m.P + w.V * V;
+    const S = w.D * it.m.D + w.Q * it.m.Q + w.P * it.m.P + w.V * V + yenBonus(it.m, cfg);
     const tier = capTier(tierOf(it.m, S, cfg), it);
     const reason = tier !== 'T' && it.virtual ? 'サービス・チャージ類（物の値下げではない）'
       : tier !== 'T' && it.accessory ? '特定の製品向けの付属品'
       : reasonOf(it.m, it.ser, tier, it.reviews, cfg);
-    out.set(it.id, { V, S, tier, reason, short: shortReason(reason) });
+    out.set(it.id, { V, S, D: it.m.D, tier, reason, short: shortReason(reason) });
   }
   return out;
 }

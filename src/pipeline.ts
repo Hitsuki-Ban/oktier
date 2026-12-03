@@ -291,10 +291,9 @@ export async function detectSale(env: Env): Promise<SaleState | null> {
   return sale;
 }
 
-export async function buildAndStore(env: Env) {
+/** Tier の組み立てに使う行（お得度の高い順・TRAP 優先で BUILD_LIMIT 件）。実体のない物・付属品の見当つき */
+export async function buildRows(env: Env, now: number) {
   const d = domainFrom(env);
-  const now = nowSec();
-  const sale = await detectSale(env);
   const { results } = await env.DB.prepare(
     `SELECT p.id, COALESCE(p.root_genre, 'その他') AS genre, p.metrics, p.card, p.ai, p.ser, p.title, p.leaf_genre AS leaf,
             COALESCE(json_extract(p.card, '$.rc'), 0) AS reviews, COALESCE(v.n, 0) AS votes, COALESCE(json_array_length(p.card, '$.sh'), 1) AS shops
@@ -308,6 +307,14 @@ export async function buildAndStore(env: Env) {
     const k = d.classify?.({ title: r.title, leaf: r.leaf, ai: r.ai ? JSON.parse(r.ai) : null });
     if (k) { r.virtual = k.virtual; r.accessory = k.accessory; }
   }
+  return results;
+}
+
+export async function buildAndStore(env: Env) {
+  const d = domainFrom(env);
+  const now = nowSec();
+  const sale = await detectSale(env);
+  const results = await buildRows(env, now);
   // 追跡が増えても Worker の CPU（無料プランは 10ms）に収まるよう、お得度の高い順・TRAP を優先して BUILD_LIMIT 件だけ読む。
   // 画面に出すのは各 Tier の上限（S120・A200・B200・C150・TRAP40）までなので足りる。
 

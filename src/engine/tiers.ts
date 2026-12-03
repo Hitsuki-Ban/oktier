@@ -1,6 +1,6 @@
 // 画面に出すカードと、Tier 一覧（tiers.json）の組み立て。ドメイン非依存。
 // Worker でもデモデータ生成スクリプトでも同じ関数を使う。
-import { finalize, DEFAULT_SCORING, type Metrics, type ScoringConfig, type Series, type Tier } from './scoring';
+import { finalize, recLabel, DEFAULT_SCORING, type Metrics, type ScoringConfig, type Series, type Tier } from './scoring';
 import type { SaleState } from './sale';
 import type { SellerBest } from './types';
 
@@ -23,6 +23,7 @@ export interface Card {
   list?: number;
   h: number[];          // 価格推移（古い順、最大 40 点）
   tr: string;           // 値動き
+  rec?: string;         // 最安の記録（史上最安・90日最安・◯日ぶり最安・記録開始以来最安）
   real: number;         // 実質割引率 %
   shown?: number;       // 表示割引率 %
   desc?: string;
@@ -55,6 +56,7 @@ export function makeCard(p: {
     list: p.listPrice,
     h: pts.filter((_, i) => i % step === 0 || i === pts.length - 1),
     tr: p.m.trend,
+    rec: recLabel(p.m.rec),
     real: Math.round(p.m.real * 100),
     shown: p.m.shown !== undefined ? Math.round(p.m.shown * 100) : undefined,
     desc: p.description,
@@ -98,7 +100,7 @@ export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: 
   const parts: string[] = [];
   for (const t of ORDER) {
     for (const x of interleave(items.filter((i) => i.tier === t)).slice(0, CAP[t])) {
-      const ax = [x.m.D, x.m.Q, x.m.P, x.V].map(Math.round);
+      const ax = [x.D, x.m.Q, x.m.P, x.V].map(Math.round);
       parts.push(
         `{"t":"${t}","s":${Math.round(x.S)},"why":${JSON.stringify(x.reason)},"w":${JSON.stringify(x.short)},"ax":[${ax}],"ser":${JSON.stringify(x.ser)},"v":${x.votes},"vr":${x.virtual ? 1 : 0},"c":${x.card},"ai":${x.ai ?? 'null'}}`
       );
