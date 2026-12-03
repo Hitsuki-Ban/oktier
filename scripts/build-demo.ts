@@ -79,10 +79,10 @@ const rows: BuildRow[] = ITEMS.map((it, i) => {
     links: [{ label: 'Amazon', url: `https://www.amazon.co.jp/s?k=${q}` }, { label: 'ヨドバシ', url: `https://www.yodobashi.com/?word=${q}` }],
     description: `${it.leaf}のデモ商品です。実データが入るとショップの説明が表示されます。`
   });
-  const ai = { name: it.name, tags: [it.leaf, it.g], desc: card.desc, specs: [['ジャンル', it.leaf]], ser: it.ser ?? 'unknown' };
+  const ai = { name: it.name, kind: it.leaf, virtual: false, accessory: false, tags: [it.leaf, it.g], desc: card.desc, specs: [['ジャンル', it.leaf]], ser: it.ser ?? 'unknown' };
   return {
     id, genre: it.g, metrics: JSON.stringify(m), card: JSON.stringify(card), ai: JSON.stringify(ai),
-    ser: it.ser, reviews: it.n, votes: Math.floor(rnd() * 20)
+    ser: it.ser, reviews: it.n, votes: Math.floor(rnd() * 20), shops: shops.length
   };
 });
 

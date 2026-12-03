@@ -204,7 +204,27 @@ export function reasonOf(m: Metrics, ser: Series, tier: Tier, reviews: number, c
   return m.P >= 60 ? '高評価の売れ筋が本物の値下げ' : '本物の値下げ';
 }
 
-export interface Scored { id: number; genre: string; m: Metrics; ser: Series; reviews: number }
+export interface Scored {
+  id: number; genre: string; m: Metrics; ser: Series; reviews: number;
+  /** 実体のない物（サービス・回線・チャージ・ギフト券など） */
+  virtual?: boolean;
+  /** 特定の製品・サービスに依存する付属品 */
+  accessory?: boolean;
+  /** 価格を比べられた売り手の数 */
+  shops?: number;
+}
+
+/**
+ * S・A は「物として本当に値下がりした」と言える物だけにする。
+ *  - 実体のない物・特定の製品に依存する付属品は最高 B
+ *  - S は価格履歴があり、2 店以上で比べられた物だけ（それ以外は最高 A）
+ */
+export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm'>): Tier {
+  if (t === 'T' || t === 'C') return t;
+  if ((it.virtual || it.accessory) && (t === 'S' || t === 'A')) return 'B';
+  if (t === 'S' && (it.m.usualSrc !== 'history' || (it.shops ?? 1) < 2)) return 'A';
+  return t;
+}
 export interface Final { V: number; S: number; tier: Tier; reason: string }
 
 /** 同じジャンルの中での位置（同類比 V）を足して、総合スコアと Tier を決める */
@@ -224,8 +244,11 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
     const adj = it.ser === 'old' ? (it.m.real >= 0.3 ? -5 : -15) : it.ser === 'new' ? 5 : 0;
     const V = clamp(peer + adj);
     const S = w.D * it.m.D + w.Q * it.m.Q + w.P * it.m.P + w.V * V;
-    const tier = tierOf(it.m, S, cfg);
-    out.set(it.id, { V, S, tier, reason: reasonOf(it.m, it.ser, tier, it.reviews, cfg) });
+    const tier = capTier(tierOf(it.m, S, cfg), it);
+    const reason = tier !== 'T' && it.virtual ? 'サービス・チャージ類（物の値下げではない）'
+      : tier !== 'T' && it.accessory ? '特定の製品向けの付属品'
+      : reasonOf(it.m, it.ser, tier, it.reviews, cfg);
+    out.set(it.id, { V, S, tier, reason });
   }
   return out;
 }

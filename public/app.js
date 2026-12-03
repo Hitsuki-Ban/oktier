@@ -10,9 +10,11 @@ const TIERS = {
   B: { name: 'TIER B', desc: '条件つきで買い', line: '#2563C9' },
   C: { name: 'TIER C', desc: '急がなくていい', line: '#8A8578' }
 };
-const ARROW = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>';
-const CHEV = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
-const TAG = '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#6F6A5E" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg>';
+const ARROW = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>';
+const CHEV = '<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+const CLOSE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+const TAG = '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#9A9486" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg>';
+const THUMB = '<svg class="ic" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 21H4a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3m0 10V11m0 10h9.3a2 2 0 0 0 2-1.6l1.4-7A2 2 0 0 0 17.7 10H14V5.5A2.5 2.5 0 0 0 11.5 3L7 11" fill="currentColor" fill-opacity="var(--fill,0)" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>';
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
@@ -23,11 +25,11 @@ const st = {
   data: null,
   flt: 'すべて',
   pts: store.get('oktier.pts', true),
+  virt: store.get('oktier.virt', false),
   voted: new Set(store.get('oktier.voted', [])),
-  open: new Set(),
-  pop: null,
   cOpen: false
 };
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
 // ───────── 計算 ─────────
 function shopsOf(c) {
@@ -37,6 +39,10 @@ function shopsOf(c) {
 }
 const bestOf = (it) => shopsOf(it.c)[0];
 const qname = (it) => it.ai?.name || it.c.n;
+// 種類のバッジ：AI の判定。無ければショップの細かいジャンル名が短いときだけ
+const kindOf = (it) => it.ai?.kind || (it.c.leaf && it.c.leaf.length <= 8 && !/[、，,　]/.test(it.c.leaf) ? it.c.leaf : '');
+const votes = (it) => it.v + (st.voted.has(it.c.id) ? 1 : 0);
+const off = (c) => Math.max(0, c.real);
 
 const FIXED = [
   ['すべて', () => true],
@@ -88,67 +94,51 @@ function siteMode(sale, now = Date.now() / 1000) {
 }
 
 // ───────── 描画 ─────────
-function popHtml(it, rows) {
-  const links = rows.map((r, i) =>
-    `<a class="row${i === 0 ? ' best' : ''}" href="${safeUrl(r.u)}" target="_blank" rel="noopener sponsored" aria-label="${esc(r.nm)}で見る、実質${yen(r.eff)}（新しいタブで開く）"><span>${esc(r.nm)}${r.sk ? '' : '<em> 送料目安</em>'}</span><span style="display:flex;align-items:center;gap:6px"><span class="num">${yen(r.eff)}</span>${ARROW}</span></a>`
-  ).join('');
-  const extra = (it.c.ex ?? [])
-    .map(({ nm, u }) => `<a class="row sub" href="${safeUrl(u)}" target="_blank" rel="noopener" aria-label="${esc(nm)}で検索（新しいタブで開く）"><span>${esc(nm)}</span><span style="display:flex;align-items:center;gap:6px;font-size:12px">検索${ARROW}</span></a>`).join('');
-  return `<div class="pop${st.pop === it.c.id ? ' open' : ''}" role="group" aria-label="ショップ別の実質価格">${links}${extra}<div class="cap">${st.pts ? 'ポイント・送料込み' : '送料込み・ポイント除く'}</div></div>`;
+function shopRows(it, rows, mouseOnly = false) {
+  const ti = mouseOnly ? ' tabindex="-1"' : '';
+  const shops = rows.map((r, i) =>
+    `<a class="row${i === 0 ? ' best' : ''}" href="${safeUrl(r.u)}" target="_blank" rel="noopener sponsored"${ti}>
+      <span class="rn">${esc(r.nm)}${i === 0 ? '<em class="lo">最安</em>' : ''}${r.sk ? '' : '<em>送料目安</em>'}</span>
+      <span class="rp"><span class="num">${yen(r.eff)}</span>${ARROW}</span></a>`).join('');
+  const extra = (it.c.ex ?? []).map(({ nm, u }) =>
+    `<a class="row sub" href="${safeUrl(u)}" target="_blank" rel="noopener"${ti}><span class="rn">${esc(nm)}</span><span class="rp">で検索${ARROW}</span></a>`).join('');
+  return `${shops}${extra}<p class="cap">${st.pts ? 'ポイント・送料込みの実質価格' : '送料込み・ポイント除く'}</p>`;
 }
 
 function cardHtml(it) {
   const c = it.c;
-  const big = it.t === 'S';
-  const rows = shopsOf(c);
-  const best = rows[0];
-  const T = TIERS[it.t];
-  const sp = sparkPaths(c);
+  const best = bestOf(it);
+  const kind = kindOf(it);
+  const trap = it.t === 'T';
   const voted = st.voted.has(c.id);
-  const open = st.open.has(c.id);
-  const ser = it.ser === 'old' ? '・旧モデル' : it.ser === 'new' ? '・最新モデル' : '';
-  const rate = (c.r ? `★${c.r.toFixed(1)}（${c.rc.toLocaleString('ja-JP')}件）` : 'レビューなし') + (c.rk ? '・' + c.rk : '') + ser;
-  const warn = it.ax[1] < 35 || it.ser === 'old';
+  const n = votes(it);
   const img = c.img ? `<img src="${safeUrl(c.img)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : TAG;
-  const spark = `<div class="spark" style="color:${T.line}"><div class="sl"><b>${esc(c.tr)}</b><span>${c.us === 'market' ? '相場' : '普段'} ${yen(c.usual)}</span></div>
-    <span class="sv"><svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path d="${sp.u}" fill="none" stroke="#B8B2A3" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><span class="dot" style="top:${sp.top};background:${T.line}"></span></span></div>`;
-  const ax = ['お得', '品質', '人気', '同類比'].map((l, i) => {
-    const v = it.ax[i];
-    return `<span class="ax${v < 35 ? ' low' : ''}"><span><span>${l}</span><b>${v}</b></span><i><i style="width:${v}%"></i></i></span>`;
-  }).join('');
-  const ai = it.ai || {};
-  const det = open ? `<div class="det">
-      ${ai.tags?.length ? `<div class="tags">${ai.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
-      ${c.desc || ai.desc ? `<p class="desc">${esc(ai.desc || c.desc)}</p>` : ''}
-      ${ai.specs?.length ? `<div class="specs">${ai.specs.map(([k, v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join('')}</div>` : ''}
-      ${big ? '' : spark}
-      <div class="axes">${ax}</div>
-      <span class="note">総合 ${it.s}・${c.us === 'market' ? '価格の記録が短いので、他店の相場と比べています' : '過去の価格と比べています'}</span>
-    </div>` : '';
-  return `<article class="card t${it.t}${big ? ' big' : ''}${st.pop === c.id ? ' popon' : ''}" data-id="${c.id}">
-    <div class="body">
-      <span class="thumb">${img}</span>
-      <span class="info">
-        <a class="name" href="${safeUrl(best.u)}" target="_blank" rel="noopener sponsored" aria-label="${esc(qname(it))}、${esc(best.nm)}で実質${yen(best.eff)}、${T.name}（新しいタブで開く）">${c.nw ? '<span class="new">NEW</span>' : ''}${esc(qname(it))}</a>
-        <span class="rate">${esc(rate)}</span>
-        <span class="pw"><button type="button" class="pb" data-act="pop" aria-expanded="${st.pop === c.id}" aria-label="${yen(best.eff)}。各ショップの価格を見る">${yen(best.eff)}</button>${popHtml(it, rows)}</span>
-        ${big ? '' : `<span class="why${warn ? ' warn' : ''}">${esc(it.why)}</span>`}
+  return `<article class="card t${it.t}" data-id="${c.id}">
+    <a class="go" href="${safeUrl(best.u)}" target="_blank" rel="noopener sponsored" aria-label="${esc(qname(it))}を${esc(best.nm)}で見る（新しいタブ）">
+      <span class="ph">${img}
+        <span class="shop">${esc(best.nm)}${ARROW}</span>
+        ${trap ? '<span class="flag">TRAP</span>' : c.nw ? '<span class="flag new">NEW</span>' : ''}
       </span>
-      <span class="disc">${c.shown ? `<span class="shown">表示-${c.shown}%</span>` : ''}<span class="real ${it.t}"><i aria-hidden="true"></i>-${Math.max(0, c.real)}%</span></span>
-      ${big ? `<span class="why${warn ? ' warn' : ''}">${esc(it.why)}</span>${spark}` : ''}
+      <span class="ttl">${kind ? `<span class="kind">${esc(kind)}</span>` : ''}<span class="nm">${esc(qname(it))}</span></span>
+    </a>
+    <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="アリ（${n}票）"><span class="ab">${THUMB}<span class="an num">${n || ''}</span></span></button>
+    <div class="pw">
+      <button type="button" class="price" data-act="det" aria-haspopup="dialog" aria-label="${esc(best.nm)}で${yen(best.eff)}、実質${off(c)}%安い。店舗別の価格と詳しい情報を開く">
+        <span class="pl"><small>${esc(best.nm)}${rowsLen(c) > 1 ? ` ほか${rowsLen(c) - 1}店` : ''}</small><b class="num">${yen(best.eff)}</b></span>
+        <span class="off ${it.t}">${trap && c.shown ? `<s>-${c.shown}%</s>` : ''}<span class="num">-${off(c)}%</span></span>
+        ${CHEV}
+      </button>
+      <div class="hov" aria-hidden="true">${shopRows(it, shopsOf(c), true)}</div>
     </div>
-    <div class="acts">
-      <button type="button" class="more" data-act="det" aria-expanded="${open}">${open ? '閉じる' : '詳細'}${CHEV}</button>
-      <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${voted ? 'アリを取り消す' : 'アリに1票入れる'}"><span>アリ${it.v + (voted ? 1 : 0) ? ' ' + (it.v + (voted ? 1 : 0)) : ''}</span></button>
-    </div>
-    ${det}
+    ${trap ? `<p class="trapwhy">${esc(it.why)}</p>` : ''}
   </article>`;
 }
+const rowsLen = (c) => c.sh.length;
 
 function render() {
   const d = st.data;
   if (!d) return;
-  const items = d.items;
+  const items = d.items.filter((it) => st.virt || !it.vr);
   const F = filters(items);
   const f = (F.find(([g]) => g === st.flt) ?? F[0])[1];
   const vis = items.filter(f);
@@ -158,27 +148,108 @@ function render() {
     return `<button type="button" class="chip" data-flt="${esc(g)}" aria-pressed="${g === st.flt}">${esc(g)}<span class="num">${n}</span></button>`;
   }).join('');
 
+  // S・A・B が少ないうちは C を畳まない（情報が少なく見えるため）
+  const upper = vis.filter((it) => it.t === 'S' || it.t === 'A' || it.t === 'B').length;
+  const foldC = upper >= 6;
   let html = '';
-  for (const k of ['S', 'A', 'B', 'C']) {
+  for (const k of ['S', 'A', 'B', 'C', 'T']) {
     const list = vis.filter((it) => it.t === k);
     if (!list.length) continue;
-    const T = TIERS[k];
-    const fold = k === 'C';
+    const T = k === 'T' ? { name: 'TRAP', desc: '見せかけの割引' } : TIERS[k];
+    const fold = k === 'C' && foldC;
     const show = !fold || st.cOpen;
-    html += `<section aria-label="${T.name}"><div class="th"><span class="tk ${k}">${k}</span><span class="tn"><small>${T.name}</small><b>${T.desc}</b></span>
+    html += `<section aria-label="${T.name}"><div class="th"><span class="tk ${k}">${k === 'T' ? '!' : k}</span><span class="tn"><small>${T.name}</small><b>${T.desc}</b></span>
       ${fold ? `<button type="button" class="fold" data-act="fold" aria-expanded="${st.cOpen}">${st.cOpen ? '閉じる' : list.length + '件を見る'}</button>` : `<span class="tc">${list.length}<small> 件</small></span>`}</div>
-      ${show ? `<div class="grid">${list.map(cardHtml).join('')}</div>` : ''}</section>`;
-  }
-  const traps = vis.filter((it) => it.t === 'T');
-  if (traps.length) {
-    html += `<section aria-label="TRAP"><div class="th"><span class="tk T">!</span><span class="tn"><small>TRAP</small><b>見せかけの割引</b></span><span class="tc">${traps.length}<small> 件</small></span></div>
-      <div class="traps">${traps.map((it) => {
-        const b = bestOf(it);
-        return `<a class="trap" href="${safeUrl(b.u)}" target="_blank" rel="noopener sponsored"><span class="n">${esc(qname(it))}</span><span class="p">${it.c.shown ? `<s>表示-${it.c.shown}%</s>` : ''}<span class="num">実質-${Math.max(0, it.c.real)}%</span></span><span class="r">${esc(it.why)}</span></a>`;
-      }).join('')}</div></section>`;
+      ${show ? `<div class="grid${k === 'S' ? ' gS' : ''}">${list.map(cardHtml).join('')}</div>` : ''}</section>`;
   }
   if (!vis.length) html = '<p class="empty">該当なし</p>';
   $('#main').innerHTML = html;
+}
+
+// ───────── 詳細（シート） ─────────
+function sparkHtml(c, color) {
+  const sp = sparkPaths(c);
+  return `<div class="spark" style="color:${color}"><div class="sl"><b>${esc(c.tr)}</b><span>普段 ${yen(c.usual)}</span></div>
+    <span class="sv"><svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path d="${sp.u}" fill="none" stroke="#B8B2A3" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><span class="dot" style="top:${sp.top};background:${color}"></span></span></div>`;
+}
+
+function sheetHtml(it) {
+  const c = it.c;
+  const T = it.t === 'T' ? { name: 'TRAP', line: '#2B2233' } : TIERS[it.t];
+  const ai = it.ai || {};
+  const kind = kindOf(it);
+  const ser = it.ser === 'old' ? '旧モデル（後継機あり）' : it.ser === 'new' ? '最新モデル' : '';
+  const hasHist = c.us === 'history' && c.h.length > 2;
+  const ax = ['お得', '品質', '人気', '同類比'].map((l, i) => {
+    const v = it.ax[i];
+    return `<span class="ax${v < 35 ? ' low' : ''}"><span><span>${l}</span><b>${v}</b></span><i><i style="width:${v}%"></i></i></span>`;
+  }).join('');
+  const img = c.img ? `<img src="${safeUrl(c.img)}" alt="" decoding="async" referrerpolicy="no-referrer">` : TAG;
+  return `<div class="sh-in">
+    <header class="sh-h">
+      <span class="sh-ph">${img}</span>
+      <div class="sh-t">
+        <span class="sh-k"><span class="tk ${it.t}">${it.t === 'T' ? '!' : it.t}</span>${kind ? `<span class="kind">${esc(kind)}</span>` : ''}</span>
+        <h2 id="sheet-title">${esc(qname(it))}</h2>
+      </div>
+      <button type="button" class="x" data-act="close" aria-label="閉じる">${CLOSE}</button>
+    </header>
+    <p class="why${it.ax[1] < 35 || it.ser === 'old' || it.t === 'T' ? ' warn' : ''}">${esc(it.why)}</p>
+    <div class="rows" role="group" aria-label="ショップ別の実質価格">${shopRows(it, shopsOf(c))}</div>
+    ${hasHist ? sparkHtml(c, T.line) : `<p class="nohist">価格履歴なし${c.us === 'market' ? `（他店の相場 ${yen(c.usual)} と比べています）` : ''}</p>`}
+    <div class="axes">${ax}</div>
+    ${ai.tags?.length ? `<div class="tags">${ai.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
+    ${c.desc || ai.desc ? `<p class="desc">${esc(ai.desc || c.desc)}</p>` : ''}
+    ${ai.specs?.length ? `<div class="specs">${ai.specs.map(([k, v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join('')}</div>` : ''}
+    <p class="meta2">${c.r ? `★${c.r.toFixed(1)}（${c.rc.toLocaleString('ja-JP')}件）` : 'レビューなし'}${c.rk ? '・' + esc(c.rk) : ''}${ser ? '・' + ser : ''}・総合 ${it.s}</p>
+    ${c.on ? `<p class="orig"><small>ショップでの商品名</small>${esc(c.on)}</p>` : ''}
+  </div>`;
+}
+
+let lastFocus = null;
+function openSheet(id) {
+  const it = st.data.items.find((x) => x.c.id === id);
+  if (!it) return;
+  const dlg = $('#sheet');
+  lastFocus = document.activeElement;
+  dlg.innerHTML = sheetHtml(it);
+  dlg.showModal();
+  dlg.querySelector('.x').focus();
+}
+function closeSheet() {
+  const dlg = $('#sheet');
+  if (!dlg.open) return;
+  if (reduced.matches) { dlg.close(); return; }
+  dlg.classList.add('closing');
+  setTimeout(() => { dlg.classList.remove('closing'); dlg.close(); }, 160);
+}
+
+// ───────── アリ ─────────
+function vote(btn, id) {
+  const on = !st.voted.has(id);
+  on ? st.voted.add(id) : st.voted.delete(id);
+  store.set('oktier.voted', [...st.voted]);
+  const it = st.data.items.find((x) => x.c.id === id);
+  const n = it ? votes(it) : 0;
+  btn.setAttribute('aria-pressed', String(on));
+  btn.setAttribute('aria-label', `アリ（${n}票）`);
+  btn.querySelector('.an').textContent = n || '';
+  btn.classList.remove('boom', 'undo');
+  void btn.offsetWidth; // アニメーションをやり直す
+  btn.classList.add(on ? 'boom' : 'undo');
+  if (on && !reduced.matches) {
+    const ab = btn.querySelector('.ab');
+    for (let i = 0; i < 8; i++) {
+      const s = document.createElement('i');
+      s.className = 'spk';
+      s.style.setProperty('--a', `${i * 45 + Math.random() * 20}deg`);
+      s.style.setProperty('--c', ['#D8361C', '#F5B400', '#2563C9'][i % 3]);
+      ab.appendChild(s);
+      setTimeout(() => s.remove(), 650);
+    }
+    navigator.vibrate?.(8);
+  }
+  if (!st.data.demo) fetch('/api/vote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, on }) }).catch(() => {});
 }
 
 function renderHead() {
@@ -199,32 +270,38 @@ function renderHead() {
     $('#updated').textContent = `${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')} 更新`;
   }
   $('#pts').setAttribute('aria-pressed', String(st.pts));
+  $('#virt').setAttribute('aria-pressed', String(st.virt));
 }
 
 // ───────── 操作 ─────────
-document.addEventListener('click', async (e) => {
+document.addEventListener('click', (e) => {
   const chip = e.target.closest('[data-flt]');
-  if (chip) { st.flt = chip.dataset.flt; st.pop = null; render(); return; }
+  if (chip) { st.flt = chip.dataset.flt; render(); return; }
   const btn = e.target.closest('[data-act]');
-  if (!btn) { if (st.pop !== null && !e.target.closest('.pop')) { st.pop = null; render(); } return; }
+  if (!btn) {
+    // シートの外側（背景）を押したら閉じる
+    if (e.target === $('#sheet')) closeSheet();
+    return;
+  }
   const card = btn.closest('[data-id]');
   const id = card ? Number(card.dataset.id) : null;
   switch (btn.dataset.act) {
-    case 'pop': st.pop = st.pop === id ? null : id; break;
-    case 'det': st.open.has(id) ? st.open.delete(id) : st.open.add(id); break;
-    case 'fold': st.cOpen = !st.cOpen; break;
-    case 'ari': {
-      const on = !st.voted.has(id);
-      on ? st.voted.add(id) : st.voted.delete(id);
-      store.set('oktier.voted', [...st.voted]);
-      if (!st.data.demo) fetch('/api/vote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, on }) }).catch(() => {});
-      break;
-    }
+    case 'det': openSheet(id); break;
+    case 'close': closeSheet(); break;
+    case 'fold': st.cOpen = !st.cOpen; render(); break;
+    case 'ari': vote(btn, id); break;
   }
+});
+$('#sheet').addEventListener('cancel', (e) => { e.preventDefault(); closeSheet(); });
+$('#sheet').addEventListener('close', () => { lastFocus?.focus?.(); });
+const toggle = (key, el, field) => el.addEventListener('click', () => {
+  st[field] = !st[field];
+  store.set(key, st[field]);
+  renderHead();
   render();
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && st.pop !== null) { st.pop = null; render(); } });
-$('#pts').addEventListener('click', () => { st.pts = !st.pts; store.set('oktier.pts', st.pts); renderHead(); render(); });
+toggle('oktier.pts', $('#pts'), 'pts');
+toggle('oktier.virt', $('#virt'), 'virt');
 
 async function load() {
   try {

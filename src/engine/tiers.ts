@@ -7,7 +7,8 @@ import type { SellerBest } from './types';
 export interface Card {
   id: number;
   key: string;          // 売り手をまたぐ ID（JAN など）
-  n: string;            // 名前
+  n: string;            // 名前（AI の短い名前があればそれ）
+  on?: string;          // 元の商品名（n と違うときだけ）
   img?: string;
   g: string;            // 大ジャンル（チップ）
   leaf?: string;        // 細かいジャンル
@@ -28,7 +29,7 @@ export interface Card {
 }
 
 export function makeCard(p: {
-  id: number; key: string; title: string; image?: string; rootGenre: string; leafGenre?: string; firstSeen: number; now: number;
+  id: number; key: string; title: string; originalTitle?: string; image?: string; rootGenre: string; leafGenre?: string; firstSeen: number; now: number;
   rating?: number; reviews: number; rank?: number; sellers: SellerBest[]; links?: { label: string; url: string }[];
   hist: [number, number][]; m: Metrics; listPrice?: number; description?: string;
 }): Card {
@@ -38,6 +39,7 @@ export function makeCard(p: {
     id: p.id,
     key: p.key,
     n: p.title,
+    on: p.originalTitle && p.originalTitle !== p.title ? p.originalTitle : undefined,
     img: p.image,
     g: p.rootGenre,
     leaf: p.leafGenre,
@@ -67,6 +69,9 @@ export interface BuildRow {
   ser: Series;
   reviews: number;
   votes: number;
+  virtual?: boolean;
+  accessory?: boolean;
+  shops?: number;
 }
 
 const ORDER: Tier[] = ['S', 'A', 'B', 'C', 'T'];
@@ -84,14 +89,16 @@ export function interleave<T extends { genre: string; S: number }>(xs: T[]): T[]
 
 export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: number, opts: { demo?: boolean; scoring?: ScoringConfig } = {}): string {
   const parsed = rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics }));
-  const fin = finalize(parsed.map((r) => ({ id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews })), opts.scoring ?? DEFAULT_SCORING);
+  const fin = finalize(parsed.map((r) => ({
+    id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops
+  })), opts.scoring ?? DEFAULT_SCORING);
   const items = parsed.map((r) => ({ ...r, ...fin.get(r.id)! }));
   const parts: string[] = [];
   for (const t of ORDER) {
     for (const x of interleave(items.filter((i) => i.tier === t)).slice(0, CAP[t])) {
       const ax = [x.m.D, x.m.Q, x.m.P, x.V].map(Math.round);
       parts.push(
-        `{"t":"${t}","s":${Math.round(x.S)},"why":${JSON.stringify(x.reason)},"ax":[${ax}],"ser":${JSON.stringify(x.ser)},"v":${x.votes},"c":${x.card},"ai":${x.ai ?? 'null'}}`
+        `{"t":"${t}","s":${Math.round(x.S)},"why":${JSON.stringify(x.reason)},"ax":[${ax}],"ser":${JSON.stringify(x.ser)},"v":${x.votes},"vr":${x.virtual ? 1 : 0},"c":${x.card},"ai":${x.ai ?? 'null'}}`
       );
     }
   }

@@ -76,4 +76,6 @@ export interface Domain {
   saleName(source: string | null, start: number): string;
   /** スコアの調整（評価の尺度が違うドメインなど） */
   scoring?: Partial<ScoringConfig>;
+  /** 実体のない物（サービス・チャージ・ギフト券など）か、特定の製品に依存する付属品か。無ければどちらも false */
+  classify?(p: { title: string; leaf?: string | null; ai?: { virtual?: unknown; accessory?: unknown } | null }): { virtual: boolean; accessory: boolean };
 }
