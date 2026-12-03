@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest';
+import { computeMetrics, finalize, popularityScore, qualityScore, tierOf, type MetricsInput } from '../src/engine/scoring';
+
+const today = 2500;
+const w = { baseline: [today - 90, today - 28] as const, pre: [today - 28, today] as const };
+const flat = (price: number, days = 120): [number, number][] =>
+  Array.from({ length: days }, (_, i) => [today - days + i, price + ((i * 37) % 7) * 10 - 30]);
+
+const base = (over: Partial<MetricsInput>): MetricsInput => ({
+  hist: [], today, now: 10000, nowBody: 10000, reviews: 500, rating: 4.4, windows: w, ...over
+});
+
+describe('品質 Q（ベイズ平均）', () => {
+  it('レビューが少ないと全体平均（4.0）に寄せる', () => {
+    expect(qualityScore(5.0, 3)).toBeLessThan(qualityScore(4.6, 5000));
+    expect(qualityScore(undefined, 0)).toBeCloseTo(40);
+  });
+  it('評価が低くて件数が多いと低い', () => {
+    expect(qualityScore(3.2, 3000)).toBeLessThan(35);
+  });
+});
+
+describe('人気 P', () => {
+  it('ランキング上位ほど高く、順位が上がると加点', () => {
+    expect(popularityScore(1, undefined, 0)).toBe(100);
+    expect(popularityScore(20, 30, 0)).toBeGreaterThan(popularityScore(20, undefined, 0));
+  });
+  it('ランキング外はレビュー件数で見る', () => {
+    expect(popularityScore(undefined, undefined, 10000)).toBeGreaterThan(popularityScore(undefined, undefined, 10));
+  });
+});
+
+describe('お得 D と普段価格', () => {
+  it('履歴があれば基準期間の中央値を普段価格にする', () => {
+    const m = computeMetrics(base({ hist: [...flat(20000), [today, 14000]], now: 14000, nowBody: 14000 }));
+    expect(m.usualSrc).toBe('history');
+    expect(m.usual).toBeGreaterThan(19900);
+    expect(m.real).toBeCloseTo(0.3, 1);
+    expect(m.D).toBeCloseTo(90, 0);
+    expect(m.trend).toBe('最安値を更新');
+  });
+  it('履歴が短いうちは他店の相場（通常価格）と比べ、控えめに採点する', () => {
+    const m = computeMetrics(base({ hist: [[today, 8000]], now: 8000, regular: 10000 }));
+    expect(m.usualSrc).toBe('market');
+    expect(m.real).toBeCloseTo(0.2);
+    expect(m.D).toBeCloseTo(0.85 * 50);
+    expect(m.trend).toBe('記録開始');
+  });
+  it('値段がほとんど動かない商品は、過去最安でも D を上げすぎない', () => {
+    const m = computeMetrics(base({ hist: [...flat(3000), [today, 2850]], now: 2850, nowBody: 2850 }));
+    expect(m.D).toBeLessThan(55);
+  });
+});
+
+describe('TRAP', () => {
+  it('セール直前だけ値上げしてから戻した物は値上げ型 TRAP', () => {
+    const hist = flat(10000);
+    for (const h of hist) if (h[0] >= today - 14) h[1] = 12500;
+    const m = computeMetrics(base({ hist: [...hist, [today, 9900]], now: 9900, nowBody: 9900 }));
+    expect(m.trap).toEqual({ kind: 'hike', weeks: 2 });
+    expect(m.trend).toBe('値上げ→値下げ');
+  });
+  it('ずっと高かった物が下がったのは TRAP ではない（直前の大半が高値）', () => {
+    const hist = flat(10000);
+    for (const h of hist) if (h[0] >= today - 27) h[1] = 12500;
+    const m = computeMetrics(base({ hist: [...hist, [today, 9900]], now: 9900, nowBody: 9900 }));
+    expect(m.trap).toBeNull();
+  });
+  it('参考価格だけ高くて実際は普段どおりなら参考価格型 TRAP', () => {
+    const m = computeMetrics(base({ hist: [...flat(10000), [today, 9900]], now: 9900, nowBody: 9900, listPrice: 19800 }));
+    expect(m.trap?.kind).toBe('list');
+  });
+});
+
+describe('Tier', () => {
+  it('仕様どおりのしきい値', () => {
+    const m = (D: number, Q: number, real = 0.3, trap: { kind: 'list'; weeks: 0 } | null = null) => ({ D, Q, trap, usualSrc: 'history' as const, real });
+    expect(tierOf(m(80, 70), 80)).toBe('S');
+    expect(tierOf(m(70, 70), 80)).toBe('A'); // D<75 は S にしない
+    expect(tierOf(m(80, 30), 80)).toBe('B'); // Q<35 は S/A を B に
+    expect(tierOf(m(40, 90, 0.1), 70)).toBe('C'); // D<45 は C
+    expect(tierOf(m(90, 90, 0, { kind: 'list', weeks: 0 }), 90)).toBe('T');
+  });
+  it('履歴が無い商品は相場より 15% 以上安くないと S にしない', () => {
+    expect(tierOf({ D: 80, Q: 80, trap: null, usualSrc: 'market', real: 0.12 }, 80)).toBe('A');
+    expect(tierOf({ D: 80, Q: 80, trap: null, usualSrc: 'market', real: 0.2 }, 80)).toBe('S');
+  });
+  it('同類比 V：同じジャンルの中で相対評価し、旧モデルは減点', () => {
+    const m = (D: number) => computeMetrics(base({ hist: [[today, 10000]], now: 10000, regular: 10000 / (1 - D / 212.5) }));
+    const items = [1, 2, 3, 4, 5, 6].map((i) => ({ id: i, genre: '家電', m: m(i * 15), ser: null as null | 'old', reviews: 500 }));
+    items[5].ser = 'old';
+    const f = finalize(items);
+    expect(f.get(5)!.V).toBeGreaterThan(f.get(1)!.V);
+    expect(f.get(6)!.reason).toContain('旧モデル');
+  });
+});

@@ -1,0 +1,35 @@
+import type { Job } from './jobs';
+
+export interface Env {
+  DB: D1Database;
+  KV: KVNamespace;
+  JOBS: Queue<Job>;
+  ASSETS: Fetcher;
+
+  SITE_URL: string;
+  RAKUTEN_SEARCH_URL: string;
+  RAKUTEN_RANKING_URL: string;
+  YAHOO_SEARCH_URL: string;
+  OPENAI_MODEL: string;
+  REFRESH_PER_RUN: string;
+  DISCOVER_GENRES_PER_RUN: string;
+  ENRICH_PER_RUN: string;
+  SHIPPING_ESTIMATE: string;
+
+  // secrets（wrangler secret put / .dev.vars）
+  RAKUTEN_APP_ID?: string;
+  RAKUTEN_ACCESS_KEY?: string;
+  YAHOO_CLIENT_ID?: string;
+  OPENAI_API_KEY?: string;
+  KEEPA_API_KEY?: string;
+  KEEPA_RESERVE?: string;
+  KEEPA_MISS_DAYS?: string;
+  KEEPA_URL?: string;
+  ADMIN_TOKEN?: string;
+  VOTE_SALT?: string;
+}
+
+export const num = (v: string | undefined, d: number): number => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : d;
+};

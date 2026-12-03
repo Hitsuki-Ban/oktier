@@ -1,0 +1,42 @@
+name: Admin
+# 本番の管理 API を手動で呼ぶ（最初の巡回、Tier の組み立て、セールの手動登録）。ADMIN_TOKEN は出力しない。
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: crawl / build / sale
+        required: true
+        default: build
+      sale_name:
+        description: セールの名前（action=sale のとき）
+        required: false
+      sale_start:
+        description: 開始（ISO8601、例 2026-11-30T00:00:00+09:00）
+        required: false
+      sale_end:
+        description: 終了（ISO8601、例 2026-12-07T23:59:00+09:00）
+        required: false
+permissions:
+  contents: read
+jobs:
+  call:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 管理 API を呼ぶ
+        env:
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          SITE: ${{ vars.SITE_URL || 'https://oktier.hitsuki.space' }}
+          ACTION: ${{ inputs.action }}
+          NAME: ${{ inputs.sale_name }}
+          START: ${{ inputs.sale_start }}
+          END: ${{ inputs.sale_end }}
+        run: |
+          case "$ACTION" in crawl|build|sale) ;; *) echo "action は crawl / build / sale"; exit 1;; esac
+          if [ "$ACTION" = sale ]; then
+            BODY=$(jq -n --arg name "$NAME" --arg start "$START" --arg end "$END" '{name:$name,start:$start,end:$end}')
+          else
+            BODY='{}'
+          fi
+          curl -sS --fail-with-body -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+            -d "$BODY" "$SITE/api/admin/$ACTION"
+          echo

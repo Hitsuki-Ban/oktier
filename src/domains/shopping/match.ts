@@ -1,0 +1,130 @@
+// 通販ドメイン：出品の突き合わせと集約（JAN で同じ商品をまとめ、エンジンの Collected にする）
+import { effective, type Collected, type SellerBest } from '../../engine/types';
+import type { Offer, ShopKey } from './adapters/types';
+
+export const SHOP_LABEL: Record<ShopKey, string> = { a: 'Amazon', r: '楽天', y: 'Yahoo!' };
+
+export const median = (xs: number[]): number | undefined => {
+  if (!xs.length) return undefined;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2);
+};
+
+/** 商品名からショップの宣伝文句を落とす */
+export function cleanTitle(t: string): string {
+  return t
+    .replace(/【[^】]*】|\[[^\]]*\]|［[^］]*］|＼[^／]*／|《[^》]*》|<[^>]*>/g, ' ')
+    .replace(/\d{1,2}\/\d{1,2}まで\S*|ポイント(利用|消化)\S*|ギフトにも。?|(P|ポイント)最大\d+倍/g, ' ')
+    .replace(/(送料無料|ポイント\d+倍|P\d+倍|\d+%OFF|クーポン[^ ]*|あす楽|即納|正規品|国内正規品|楽天\S*|期間限定|SALE|セール)/gi, ' ')
+    .replace(/[★☆◆◇■□●○※!！]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const bigrams = (s: string): Set<string> => {
+  const t = s.toLowerCase().normalize('NFKC').replace(/\s+/g, '');
+  const out = new Set<string>();
+  for (let i = 0; i + 1 < t.length; i++) out.add(t.slice(i, i + 2));
+  return out;
+};
+
+/** 文字 bigram の Jaccard 係数（0〜1） */
+export function similarity(a: string, b: string): number {
+  const A = bigrams(a);
+  const B = bigrams(b);
+  if (!A.size || !B.size) return 0;
+  let n = 0;
+  for (const x of A) if (B.has(x)) n++;
+  return n / (A.size + B.size - n);
+}
+
+/**
+ * 楽天のランキング商品に対応する JAN を、Yahoo! の検索結果から選ぶ。
+ * 名前が近く、価格が大きく外れていない出品のうち、いちばん多く出てくる JAN。
+ */
+export function pickJan(title: string, price: number, hits: Offer[]): string | undefined {
+  const score = new Map<string, number>();
+  const clean = cleanTitle(title);
+  for (const h of hits) {
+    if (!h.jan) continue;
+    if (h.price < price * 0.6 || h.price > price * 1.6) continue;
+    const sim = similarity(clean, cleanTitle(h.title));
+    if (sim < 0.2) continue;
+    score.set(h.jan, (score.get(h.jan) ?? 0) + sim);
+  }
+  let best: string | undefined;
+  let bestScore = 0;
+  for (const [jan, s] of score) if (s > bestScore) { best = jan; bestScore = s; }
+  return bestScore >= 0.35 ? best : undefined;
+}
+
+/**
+ * 履歴を持つ売り手（Keepa の Amazon）の過去の価格を、今日の実質最安に合わせて縮める。
+ * 他店の過去の価格は分からないので、Amazon と他店の差はいつも同じとみなす（店の違いを値下げと見なさない、控えめな見方）。
+ * Amazon が他店より普段から高い商品で、「他店の方が安い」だけを値下げと見なさないため。
+ * （Amazon が最安なら縮めない。今日 Amazon の出品が無ければ使わない）
+ */
+export function scalePast(offers: Offer[], sellers: SellerBest[]): [number, number][] | undefined {
+  const src = offers.find((o) => o.past?.length);
+  if (!src?.past || !sellers.length) return undefined;
+  const own = sellers.find((s) => s.seller === src.shop);
+  if (!own) return undefined;
+  // 基準にする Amazon の価格：今日の価格と過去 90 日の中央値の低い方（Amazon が今だけ値上げ中のとき、縮めすぎないため）
+  const recent = median(src.past.slice(-90).map(([, p]) => p));
+  const ref = Math.min(effective(own), recent ?? Infinity);
+  const r = Math.min(1, effective(sellers[0]) / ref);
+  return r === 1 ? src.past : src.past.map(([t, p]) => [t, Math.round(p * r)]);
+}
+
+/** 同じ JAN の出品を、ショップ別の最安と市場の目安価格にまとめる */
+export function aggregate(offers: Offer[]): Collected {
+  const center = median(offers.map((o) => o.price));
+  // 部品・付属品・まとめ売りなどの外れ値を落とす
+  const ok = center ? offers.filter((o) => o.price >= center * 0.45 && o.price <= center * 2.5) : [];
+  const byShop = new Map<ShopKey, Offer[]>();
+  for (const o of ok) byShop.set(o.shop, [...(byShop.get(o.shop) ?? []), o]);
+
+  const shops: SellerBest[] = [];
+  for (const [shop, list] of byShop) {
+    const best = list.reduce((a, b) => (effective(b) < effective(a) ? b : a));
+    const rated = list.filter((o) => o.rating && o.reviews);
+    const reviews = rated.reduce((s, o) => s + (o.reviews ?? 0), 0);
+    shops.push({
+      seller: shop,
+      label: SHOP_LABEL[shop],
+      price: best.price,
+      points: best.points,
+      ship: best.ship,
+      shipKnown: best.shipKnown,
+      url: best.url,
+      listPrice: best.listPrice,
+      regularPrice: best.regularPrice,
+      rating: reviews ? rated.reduce((s, o) => s + (o.rating ?? 0) * (o.reviews ?? 0), 0) / reviews : undefined,
+      reviews,
+      offersN: list.length
+    });
+  }
+  shops.sort((a, b) => effective(a) - effective(b));
+
+  const rated = ok.filter((o) => o.rating && o.reviews);
+  const reviews = rated.reduce((s, o) => s + (o.reviews ?? 0), 0);
+  const lists = ok.map((o) => o.listPrice).filter((x): x is number => !!x && !!center && x <= center * 3);
+  const regulars = ok.map((o) => o.regularPrice).filter((x): x is number => !!x);
+  const rep = ok.find((o) => o.shop === 'y') ?? ok[0];
+  return {
+    sellers: shops,
+    marketMedian: median(ok.map((o) => o.price + o.ship)),
+    regular: median(regulars),
+    listPrice: lists.length ? Math.max(...lists) : undefined,
+    rating: reviews ? rated.reduce((s, o) => s + (o.rating ?? 0) * (o.reviews ?? 0), 0) / reviews : undefined,
+    reviews,
+    title: rep?.title,
+    image: ok.find((o) => o.image)?.image,
+    leafGenre: ok.find((o) => o.genreName)?.genreName,
+    rootGenre: ok.find((o) => o.rootGenreName)?.rootGenreName,
+    description: ok.find((o) => o.description)?.description,
+    periods: ok.filter((o) => o.period).map((o) => ({ source: o.shop, ...o.period! })),
+    past: scalePast(offers, shops)
+  };
+}

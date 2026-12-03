@@ -1,0 +1,20 @@
+name: Keepa probe
+# Keepa の実キーでの疎通確認（10 トークン前後）。デプロイ・D1 への書き込みはしない。
+# main に入った後、Actions の画面から手動で実行する。
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Keepa と Yahoo! の実キーで確認（キーは出力しない）
+        env:
+          KEEPA_API_KEY: ${{ secrets.KEEPA_API_KEY }}
+          YAHOO_CLIENT_ID: ${{ secrets.YAHOO_CLIENT_ID }}
+        run: node scripts/keepa-probe.mjs

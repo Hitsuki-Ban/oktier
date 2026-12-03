@@ -1,0 +1,117 @@
+import { redact } from './lib/http';
+import { nowSec } from './engine/time';
+import demo from './demo.json';
+import type { Env } from './env';
+import type { Job } from './jobs';
+import { buildAndStore, detectSale, runJob, scheduleCrawl } from './pipeline';
+
+const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(typeof data === 'string' ? data : JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers }
+  });
+
+/** 管理 API のトークン確認（長さが違っても時間が変わらないよう、ハッシュ同士を比べる） */
+async function isAdmin(req: Request, env: Env): Promise<boolean> {
+  if (!env.ADMIN_TOKEN) return false;
+  const given = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '');
+  const enc = new TextEncoder();
+  const [a, b] = await Promise.all([given, env.ADMIN_TOKEN].map((s) => crypto.subtle.digest('SHA-256', enc.encode(s))));
+  const x = new Uint8Array(a);
+  const y = new Uint8Array(b);
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+  return diff === 0;
+}
+
+async function voterId(req: Request, env: Env): Promise<string> {
+  const ip = req.headers.get('CF-Connecting-IP') ?? '';
+  const ua = req.headers.get('User-Agent') ?? '';
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${env.VOTE_SALT ?? 'oktier'}|${ip}|${ua}`));
+  return [...new Uint8Array(d).slice(0, 12)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function tiers(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const cache = caches.default;
+  const key = new Request(new URL('/api/tiers', req.url).toString());
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const body = await env.KV.get('tiers');
+  const res = json(body ?? JSON.stringify(demo), 200, { 'Cache-Control': 'public, max-age=120' });
+  ctx.waitUntil(cache.put(key, res.clone()));
+  return res;
+}
+
+async function vote(req: Request, env: Env): Promise<Response> {
+  let body: { id?: unknown; on?: unknown };
+  try { body = await req.json(); } catch { return json({ error: 'bad request' }, 400); }
+  const id = Number(body.id);
+  if (!Number.isInteger(id) || id <= 0) return json({ error: 'bad request' }, 400);
+  const voter = await voterId(req, env);
+  if (body.on === false) {
+    await env.DB.prepare('DELETE FROM votes WHERE product_id = ? AND voter = ?').bind(id, voter).run();
+  } else {
+    const exists = await env.DB.prepare('SELECT 1 FROM products WHERE id = ?').bind(id).first();
+    if (!exists) return json({ error: 'not found' }, 404);
+    await env.DB.prepare('INSERT OR IGNORE INTO votes (product_id, voter, created_at) VALUES (?, ?, ?)').bind(id, voter, nowSec()).run();
+  }
+  const r = await env.DB.prepare('SELECT COUNT(*) AS n FROM votes WHERE product_id = ?').bind(id).first<{ n: number }>();
+  return json({ id, votes: r?.n ?? 0 });
+}
+
+async function admin(req: Request, env: Env, path: string): Promise<Response> {
+  if (!(await isAdmin(req, env))) return json({ error: 'forbidden' }, 403);
+  if (path === '/api/admin/crawl') return json(await scheduleCrawl(env));
+  if (path === '/api/admin/build') return json(await buildAndStore(env));
+  if (path === '/api/admin/sale') {
+    // 手動でセールを登録・修正する：{ "name": "BLACK FRIDAY", "start": "2026-11-27T00:00:00+09:00", "end": "2026-12-07T23:59:00+09:00" }
+    const b = (await req.json()) as { name?: string; start?: string; end?: string; origin?: string; delete?: number };
+    if (b.delete) {
+      await env.DB.prepare('DELETE FROM sale_events WHERE id = ?').bind(b.delete).run();
+    } else {
+      const start = Date.parse(b.start ?? '');
+      const end = b.end ? Date.parse(b.end) : NaN;
+      if (!b.name || !Number.isFinite(start)) return json({ error: 'name と start が必要です' }, 400);
+      await env.DB.prepare('INSERT INTO sale_events (name, origin, start_at, end_at, source, confidence, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?)')
+        .bind(b.name, b.origin ?? null, Math.floor(start / 1000), Number.isFinite(end) ? Math.floor(end / 1000) : null, 'manual', nowSec()).run();
+    }
+    return json({ sale: await detectSale(env) });
+  }
+  return json({ error: 'not found' }, 404);
+}
+
+export default {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(req.url);
+    const path = url.pathname;
+    try {
+      if (path === '/api/tiers' && req.method === 'GET') return await tiers(req, env, ctx);
+      if (path === '/api/vote' && req.method === 'POST') return await vote(req, env);
+      if (path === '/api/health') return json({ ok: true });
+      if (path.startsWith('/api/admin/') && req.method === 'POST') return await admin(req, env, path);
+      if (path.startsWith('/api/')) return json({ error: 'not found' }, 404);
+      return env.ASSETS.fetch(req);
+    } catch (e) {
+      console.error(redact(String(e)));
+      return json({ error: 'internal error' }, 500);
+    }
+  },
+
+  async scheduled(ev: ScheduledController, env: Env, ctx: ExecutionContext) {
+    // wrangler.toml の 1 本目 = 取得、2 本目 = 組み立て
+    const task = ev.cron.startsWith('10 ') ? scheduleCrawl(env) : buildAndStore(env);
+    ctx.waitUntil(task.catch((e) => console.error(`cron ${ev.cron}: ${redact(String(e))}`)));
+  },
+
+  async queue(batch: MessageBatch<Job>, env: Env) {
+    for (const msg of batch.messages) {
+      try {
+        await runJob(env, msg.body);
+        msg.ack();
+      } catch (e) {
+        console.warn(`job ${msg.body.type}: ${redact(String(e))}`);
+        msg.retry({ delaySeconds: 60 });
+      }
+    }
+  }
+} satisfies ExportedHandler<Env, Job>;
