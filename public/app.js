@@ -16,6 +16,12 @@ const CLOSE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" strok
 const TAG = '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#9A9486" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg>';
 const THUMB = '<svg class="ic" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 21H4a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3m0 10V11m0 10h9.3a2 2 0 0 0 2-1.6l1.4-7A2 2 0 0 0 17.7 10H14V5.5A2.5 2.5 0 0 0 11.5 3L7 11" fill="currentColor" fill-opacity="var(--fill,0)" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>';
 
+// アリ（巣に保存）の蟻。押した状態は塗りつぶし＋パンくず
+const ANT = '<svg class="ic ant" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor" fill-opacity="var(--fill,0)" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="7" cy="13" rx="3.2" ry="2.6"/><circle cx="12.2" cy="12.6" r="1.9"/><circle cx="16.6" cy="11.6" r="2.4"/><path d="M18.4 9.6 20 7.2M17 9.4l.2-2.6M10.8 14.3 9.6 17.4M12.4 14.5 12.6 17.8M13.8 14.1 15.4 17M10.8 10.9 9.4 8M12.4 10.7 12.8 7.6M13.8 11.1 15.6 8.6" fill="none"/></g><rect class="crumb" x="19.2" y="12.6" width="3" height="3" rx=".8" fill="currentColor"/></svg>';
+// TRAP（アリジゴク）の印：すり鉢の渦
+const SWIRL = '<svg class="swirl" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 12.2c.6-.6 1.4 0 1.2.8-.3 1.2-2 1.4-2.8.4-1.1-1.4-.1-3.5 1.6-3.7 2.3-.3 4 1.9 3.5 4.1-.6 2.9-3.9 4.2-6.5 3-3.3-1.5-4.1-5.8-2.1-8.6 2.4-3.4 7.5-3.7 10.4-.9"/></svg>';
+const tkMark = (t) => (t === 'T' ? SWIRL : t);
+
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
@@ -26,7 +32,7 @@ const st = {
   flt: 'すべて',
   pts: store.get('oktier.pts', true),
   virt: store.get('oktier.virt', false),
-  voted: new Set(store.get('oktier.voted', [])),
+  voted: new Set(store.get('oktier.voted', [])),   // アリを押した商品 = 巣に保存した商品
   cOpen: false,
   open: null       // 詳細を開いている商品の id（1 件だけ）
 };
@@ -45,8 +51,10 @@ const kindOf = (it) => it.ai?.kind || (it.c.leaf && it.c.leaf.length <= 8 && !/[
 const votes = (it) => it.v + (st.voted.has(it.c.id) ? 1 : 0);
 const off = (c) => Math.max(0, c.real);
 
+const NEST = '巣';
 const FIXED = [
   ['すべて', () => true],
+  [NEST, (it) => st.voted.has(it.c.id)],
   ['NEW', (it) => it.c.nw],
   ['最安値更新', (it) => it.c.tr === '最安値を更新'],
   ['急落', (it) => it.c.tr === '直近で急落'],
@@ -117,6 +125,9 @@ function shopRows(it, rows, mouseOnly = false) {
   return `${shops}${extra}<p class="cap">${st.pts ? 'ポイント・送料込みの実質価格' : '送料込み・ポイント除く'}</p>`;
 }
 
+// TRAP の「盛り」：ショップが出している見せかけの値段（参考価格）を取り消し線で。無ければ見せかけの割引率
+const moriHtml = (c) => (c.list ? `<span class="mori was"><b>盛り</b><s>${yen(c.list)}</s></span>` : c.shown ? `<span class="mori was"><b>盛り</b><s>表示 -${c.shown}%</s></span>` : '');
+
 function cardHtml(it) {
   const c = it.c;
   const best = bestOf(it);
@@ -133,11 +144,11 @@ function cardHtml(it) {
       </span>
       <span class="ttl">${kind ? `<span class="kind">${esc(kind)}</span>` : ''}<span class="nm">${esc(qname(it))}</span></span>
     </a>
-    <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="アリ（${n}票）"><span class="ab">${THUMB}<span class="an num">${n || ''}</span></span></button>
+    <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${ariLabel(n)}" data-tip="巣に保存"><span class="ab">${ANT}<span class="at">アリ</span><span class="an num">${n || ''}</span></span></button>
     <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p></div>
     <div class="pw">
       <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}、実質${off(c)}%安い。店舗別の価格と詳しい情報を${open ? '閉じる' : '開く'}">
-        <span class="pt"><small><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}${c.q ? `<span class="sx">${c.q}個・1個 ¥${Math.round(best.p / c.q).toLocaleString('ja-JP')}</span>` : ''}</small>${trap && c.shown ? `<s class="was">表示 -${c.shown}%</s>` : ''}</span>
+        <span class="pt"><small><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}${c.q ? `<span class="sx">${c.q}個・1個 ¥${Math.round(best.p / c.q).toLocaleString('ja-JP')}</span>` : ''}</small>${trap ? moriHtml(c) : ''}</span>
         <span class="pb"><b class="num">${yen(best.eff)}</b><span class="off ${it.t}"><span class="num">-${off(c)}%</span></span>${CHEV}</span>
       </button>
       <div class="hov" aria-hidden="true">${shopRows(it, shopsOf(c), true)}</div>
@@ -152,7 +163,7 @@ function miniSpark(it) {
   const c = it.c;
   if (c.us !== 'history' || c.h.length < 3) return '';
   const sp = sparkPaths(c);
-  return `<span class="ms" style="color:${LINE[it.t]}" aria-hidden="true"><svg viewBox="0 0 100 30" preserveAspectRatio="none"><path d="${sp.u}" fill="none" stroke="#C9C3B5" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>${HOT.has(c.tr) ? `<b>${esc(c.tr)}</b>` : ''}</span>`;
+  return `<span class="ms" style="color:${it.t === 'T' ? '#F5B400' : LINE[it.t]}" aria-hidden="true"><svg viewBox="0 0 100 30" preserveAspectRatio="none"><path d="${sp.u}" fill="none" stroke="#C9C3B5" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>${HOT.has(c.tr) ? `<b>${esc(c.tr)}</b>` : ''}</span>`;
 }
 
 function render() {
@@ -175,10 +186,10 @@ function render() {
   for (const k of ['S', 'A', 'B', 'C', 'T']) {
     const list = vis.filter((it) => it.t === k);
     if (!list.length) continue;
-    const T = k === 'T' ? { name: 'TRAP', desc: '見せかけの割引' } : TIERS[k];
+    const T = k === 'T' ? { name: 'TRAP — アリジゴク', desc: '見せかけの割引' } : TIERS[k];
     const fold = k === 'C' && foldC;
     const show = !fold || st.cOpen;
-    html += `<section aria-label="${T.name}"><div class="th"><span class="tk ${k}">${k === 'T' ? '!' : k}</span><span class="tn"><small>${T.name}</small><b>${T.desc}</b></span>
+    html += `<section aria-label="${T.name}"><div class="th"><span class="tk ${k}">${tkMark(k)}</span><span class="tn"><small>${T.name}</small><b>${T.desc}</b></span>
       ${fold ? `<button type="button" class="fold" data-act="fold" aria-expanded="${st.cOpen}">${st.cOpen ? '閉じる' : list.length + '件を見る'}</button>` : `<span class="tc">${list.length}<small> 件</small></span>`}</div>
       ${show ? `<div class="grid${k === 'S' ? ' gS' : ''}">${list.map((it) => cardHtml(it) + (st.open === it.c.id ? dtlHtml(it) : '')).join('')}</div>` : ''}</section>`;
   }
@@ -209,7 +220,7 @@ function dtlHtml(it) {
     <header class="sh-h">
       <span class="sh-ph">${img}</span>
       <div class="sh-t">
-        <span class="sh-k"><span class="tk ${it.t}">${it.t === 'T' ? '!' : it.t}</span>${kind ? `<span class="kind">${esc(kind)}</span>` : ''}</span>
+        <span class="sh-k"><span class="tk ${it.t}">${tkMark(it.t)}</span>${kind ? `<span class="kind">${esc(kind)}</span>` : ''}</span>
         <h2>${esc(qname(it))}</h2>
       </div>
       <button type="button" class="x" data-act="det" aria-label="詳細を閉じる">${CLOSE}</button>
@@ -237,30 +248,61 @@ function toggleDetail(id) {
 }
 
 // ───────── アリ ─────────
+// 票数を桁送りで変える（増えたら下から、減ったら上から）。200ms、--e-snap
+function rollCount(el, n, up) {
+  el.textContent = n || '';
+  if (reduced.matches || !n) return;
+  el.classList.remove('roll-up', 'roll-down');
+  void el.offsetWidth;
+  el.classList.add(up ? 'roll-up' : 'roll-down');
+}
+// 初めて巣に保存したときだけ、どこで見られるかを知らせる
+function nestToast() {
+  if (store.get('oktier.nestToast', false)) return;
+  store.set('oktier.nestToast', true);
+  const t = $('#toast');
+  t.textContent = '巣に保存しました。上の「巣」で見られます';
+  t.hidden = false;
+  t.classList.remove('out');
+  setTimeout(() => t.classList.add('out'), 3200);
+  setTimeout(() => { t.hidden = true; }, 3400);
+}
+// TRAP のカードでアリを押すと、アリジゴク。訪れた人ごとに初めての 1 回は 900ms、2 回目からは渦だけ 250ms
+function antlion(btn) {
+  if (reduced.matches) return;
+  const ph = btn.closest('.card')?.querySelector('.ph');
+  if (!ph) return;
+  const first = !store.get('oktier.antlion', false);
+  store.set('oktier.antlion', true);
+  ph.querySelector('.al')?.remove();
+  const al = document.createElement('span');
+  al.className = `al${first ? ' first' : ''}`;
+  al.setAttribute('aria-hidden', 'true');
+  al.innerHTML = `<span class="pit">${SWIRL}</span>${first ? `<span class="jaw l"></span><span class="jaw r"></span><span class="walker">${ANT}</span>` : ''}`;
+  ph.appendChild(al);
+  setTimeout(() => al.remove(), first ? 950 : 300);
+}
+const ariLabel = (n) => `アリ（巣に保存）${n}件`;
 function vote(btn, id) {
   const on = !st.voted.has(id);
-  on ? st.voted.add(id) : st.voted.delete(id);
+  if (on) st.voted.add(id);
+  else st.voted.delete(id);
   store.set('oktier.voted', [...st.voted]);
   const it = st.data.items.find((x) => x.c.id === id);
   const n = it ? votes(it) : 0;
   btn.setAttribute('aria-pressed', String(on));
-  btn.setAttribute('aria-label', `アリ（${n}票）`);
-  btn.querySelector('.an').textContent = n || '';
-  btn.classList.remove('boom', 'undo');
-  void btn.offsetWidth; // アニメーションをやり直す
-  btn.classList.add(on ? 'boom' : 'undo');
-  if (on && !reduced.matches) {
-    const ab = btn.querySelector('.ab');
-    for (let i = 0; i < 8; i++) {
-      const s = document.createElement('i');
-      s.className = 'spk';
-      s.style.setProperty('--a', `${i * 45 + Math.random() * 20}deg`);
-      s.style.setProperty('--c', ['#D8361C', '#F5B400', '#2563C9'][i % 3]);
-      ab.appendChild(s);
-      setTimeout(() => s.remove(), 650);
-    }
-    navigator.vibrate?.(8);
-  }
+  btn.setAttribute('aria-label', ariLabel(n));
+  rollCount(btn.querySelector('.an'), n, on);
+  btn.classList.remove('carry', 'undo');
+  void btn.offsetWidth; // 動きをやり直す
+  btn.classList.add(on ? 'carry' : 'undo');
+  if (on && it?.t === 'T') antlion(btn);
+  if (on && !reduced.matches) navigator.vibrate?.(8);
+  // 巣のチップの数を合わせる（巣で絞り込み中に外した物は、次に描くときに消える）
+  const chip = $(`#chips [data-flt="${NEST}"]`);
+  if (chip) chip.querySelector('.num').textContent = st.voted.size;
+  else if (on) render();
+  if (on) nestToast();
   if (!st.data.demo) fetch('/api/vote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, on }) }).catch(() => {});
 }
 
@@ -279,7 +321,7 @@ function renderHead() {
   const its = d.items.filter((it) => st.virt || !it.vr);
   $('#hs').innerHTML = ['S', 'A', 'B', 'T'].map((t) => {
     const n = its.filter((it) => it.t === t).length;
-    return `<span class="hn"><span class="tk ${t}">${t === 'T' ? '!' : t}</span><b class="num">${n}</b><small>${t === 'T' ? 'TRAP' : '件'}</small></span>`;
+    return `<span class="hn"><span class="tk ${t}">${tkMark(t)}</span><b class="num">${n}</b><small>${t === 'T' ? 'TRAP' : '件'}</small></span>`;
   }).join('');
   tick();
 }

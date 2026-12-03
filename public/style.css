@@ -1,4 +1,4 @@
-:root{--bg:#F5F2EA;--ink:#17150F;--sub:#5E5A50;--line:#E2DDD0;--soft:#F1EEE6;--S:#D8361C;--A:#F5B400;--B:#2563C9;--C:#D3CDBF;--T:#2B2233;--focus:#2563C9}
+:root{--e-snap:cubic-bezier(.7,0,.2,1);--e-out:cubic-bezier(.2,0,0,1);--e-in:cubic-bezier(.3,0,1,1);--bg:#F5F2EA;--ink:#17150F;--sub:#5E5A50;--line:#E2DDD0;--soft:#F1EEE6;--S:#D8361C;--A:#F5B400;--B:#2563C9;--C:#D3CDBF;--T:#2B2233;--focus:#2563C9}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:'Zen Kaku Gothic New',system-ui,sans-serif}
@@ -83,7 +83,55 @@ section{display:flex;flex-direction:column;gap:10px}
 /* カード：上 = 商品（画像＋名前）を押すとショップへ、下 = 価格を押すと詳細。2 つは別の部品 */
 .card{position:relative;display:flex;flex-direction:column;container-type:inline-size;background:#fff;border:1.5px solid var(--line);border-radius:14px}
 .card.tS{border-color:#E9B8AE}
-.card.tT{border-color:var(--T)}
+/* TRAP（アリジゴク）：裏返した暗いカード。上に注意の縞、ホバーで沈む（+2px） */
+.card.tT{--ink:#F5F2EA;--sub:#C9C1D6;--line:#4A3F57;--soft:#3A3046;background:var(--T);border-color:var(--T);color:#F5F2EA;overflow:hidden}
+.card.tT::before{content:"";position:absolute;left:0;right:0;top:0;height:6px;z-index:3;background:repeating-linear-gradient(-45deg,#F5B400 0 8px,#17150F 8px 16px)}
+.card.tT .go{color:#F5F2EA;padding-top:12px}
+.card.tT .ph{box-shadow:0 0 0 1px #4A3F57}
+.card.tT .ab{background:#3A3046;color:#F5F2EA;box-shadow:0 1px 0 1.5px #F5F2EA}
+.card.tT .ari[aria-pressed=true] .ab{background:#F5F2EA;color:var(--T)}
+.card.tT .w.warn{color:#FFB199}
+.card.tT .pb b{text-decoration-color:#8E84A0}
+.card.tT .price{color:#F5F2EA}
+.card.tT .chev{color:#C9C1D6}
+.card.tT .off{background:#F5F2EA;color:var(--T)}
+@media (hover:hover){.card.tT:hover{transform:translateY(2px);transition:transform 120ms var(--e-out)}}
+/* 「盛り」：見せかけの値段（参考価格）を取り消し線で */
+.mori{display:inline-flex;align-items:baseline;gap:3px;font-size:11px;font-weight:700;color:#C9C1D6;white-space:nowrap}
+.mori s{text-decoration-thickness:1.5px}
+.mori b{padding:0 4px;border-radius:3px;background:#F5B400;color:#17150F;font-size:10px;font-weight:900}
+.tk.T .swirl{width:60%;height:60%}
+.hn .tk.T .swirl{width:15px;height:15px}
+/* アリジゴク（TRAP のカードでアリを押したとき）。初めての 1 回は 900ms、2 回目からは渦だけ 250ms */
+.al{position:absolute;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;pointer-events:none;overflow:hidden;border-radius:10px}
+.al .pit{display:flex;color:#C9A66B;animation:pit 250ms var(--e-snap) both}
+.al .pit .swirl{width:64px;height:64px}
+@keyframes pit{0%{transform:scale(.4) rotate(0);opacity:0}60%{opacity:1}100%{transform:scale(1) rotate(-180deg);opacity:0}}
+.al.first{background:radial-gradient(circle,rgba(201,166,107,.35),rgba(201,166,107,0) 70%)}
+.al.first .pit{animation:pitlong 900ms linear both}
+/* 1) 0–180ms 蟻が歩く 2) 180–360 渦が開く 3) 360–640 渦を回りながら沈む 4) 640–760 あごが閉じる 5) 760–900 飛び出す */
+@keyframes pitlong{0%,20%{transform:scale(.2) rotate(0);opacity:0}40%{transform:scale(1) rotate(-120deg);opacity:1}71%{transform:scale(1) rotate(-420deg);opacity:1}84%{transform:scale(.9) rotate(-470deg);opacity:1}100%{transform:scale(.6) rotate(-520deg);opacity:0}}
+.al .walker{position:absolute;left:50%;top:50%;display:flex;color:#F5F2EA;margin:-10px 0 0 -10px;animation:walker 900ms both}
+@keyframes walker{
+  0%{transform:translate(70px,-30px) rotate(200deg) scale(1);animation-timing-function:linear}
+  20%{transform:translate(28px,-8px) rotate(200deg) scale(1);animation-timing-function:cubic-bezier(.7,0,.2,1)}
+  40%{transform:translate(14px,0) rotate(250deg) scale(1);animation-timing-function:linear}
+  71%{transform:translate(0,0) rotate(700deg) scale(.15);opacity:1;animation-timing-function:linear}
+  84%{transform:translate(0,0) rotate(700deg) scale(0);opacity:0;animation-timing-function:cubic-bezier(.3,1.6,.5,1)}
+  92%{transform:translate(0,-22px) rotate(0) scale(1.15);opacity:1}
+  100%{transform:translate(0,-16px) rotate(0) scale(1);opacity:0}
+}
+.al .jaw{position:absolute;left:50%;top:50%;width:16px;height:22px;margin-top:-11px;border:3px solid #C9A66B;border-radius:50%;opacity:0}
+.al .jaw.l{margin-left:-17px;border-right-color:transparent;animation:jawl 900ms var(--e-snap) both}
+.al .jaw.r{margin-left:1px;border-left-color:transparent;animation:jawr 900ms var(--e-snap) both}
+@keyframes jawl{0%,70%{opacity:0;transform:rotate(-40deg)}74%{opacity:1;transform:rotate(-40deg)}84%{opacity:1;transform:rotate(0)}100%{opacity:0;transform:rotate(0)}}
+@keyframes jawr{0%,70%{opacity:0;transform:rotate(40deg)}74%{opacity:1;transform:rotate(40deg)}84%{opacity:1;transform:rotate(0)}100%{opacity:0;transform:rotate(0)}}
+@media (prefers-reduced-motion:reduce){.al{display:none}}
+/* はじめて巣に保存したときの知らせ */
+.toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));z-index:20;max-width:calc(100vw - 32px);padding:10px 16px;border-radius:12px;background:var(--ink);color:#fff;font-size:13px;font-weight:900;box-shadow:0 4px 0 rgba(0,0,0,.25);transform:translateX(-50%);animation:toastin 200ms var(--e-out) both}
+.toast.out{opacity:0;transform:translate(-50%,8px);transition:opacity 150ms var(--e-in),transform 150ms var(--e-in)}
+.toast[hidden]{display:none}
+@keyframes toastin{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translateX(-50%)}}
 .fresh .card{animation:in .25s ease-out both}
 @keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .go{display:flex;flex-direction:column;gap:8px;padding:8px 8px 6px;color:var(--ink);text-decoration:none;border-radius:13px 13px 0 0;-webkit-tap-highlight-color:transparent}
@@ -105,20 +153,35 @@ section{display:flex;flex-direction:column;gap:10px}
 /* アリ：画像の右上に重ねる（リンクの中には入れない） */
 .ari{position:absolute;top:12px;right:12px;z-index:2;display:flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:0;border:0;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .ab{position:relative;display:inline-flex;align-items:center;gap:3px;height:34px;min-width:34px;padding:0 8px;justify-content:center;border-radius:999px;background:#fff;color:var(--ink);box-shadow:0 1px 0 1.5px var(--ink);transition:transform .12s cubic-bezier(.3,1.6,.5,1),background .15s,color .15s}
-.an{font-size:14px;line-height:1}
+.an{display:inline-block;font-size:14px;line-height:1;overflow:hidden}
+/* 「アリ」の文字。押した状態は黒地に黄色、蟻は塗りつぶし＋パンくず */
+.at{font-size:12px;font-weight:900;line-height:1;letter-spacing:.02em}
+.ant .crumb{opacity:0}
+.ari[aria-pressed=true] .ant .crumb{opacity:1}
+/* 押したとき：蟻がパンくずを持ち上げ、文字の方へ 4px 運ぶ（360ms、--e-snap）。戻すときは 150ms で静かに */
+.ari.carry .ant{animation:carry 360ms var(--e-snap)}
+.ari.carry .ant .crumb{animation:crumb 360ms var(--e-snap)}
+.ari.undo .ant{animation:undo 150ms var(--e-in)}
+@keyframes carry{0%{transform:translateX(0)}40%{transform:translate(2px,-2px)}100%{transform:translateX(0)}}
+@keyframes crumb{0%{transform:translate(-6px,4px);opacity:0}35%{transform:translate(-2px,-3px);opacity:1}100%{transform:none;opacity:1}}
+@keyframes undo{50%{transform:scale(.92)}}
+/* 票数の桁送り（200ms、--e-snap） */
+.an.roll-up{animation:rollup 200ms var(--e-snap)}
+.an.roll-down{animation:rolldown 200ms var(--e-snap)}
+@keyframes rollup{from{transform:translateY(.7em);opacity:0}to{transform:none;opacity:1}}
+@keyframes rolldown{from{transform:translateY(-.7em);opacity:0}to{transform:none;opacity:1}}
+/* 「巣に保存」の吹き出し（マウスのある端末だけ） */
+@media (hover:hover){
+  .ari::after{content:attr(data-tip);position:absolute;right:0;top:calc(100% + 2px);padding:3px 7px;border-radius:5px;background:var(--ink);color:#fff;font-size:11px;font-weight:900;white-space:nowrap;opacity:0;transform:translateY(-2px);pointer-events:none;transition:opacity 120ms var(--e-out),transform 120ms var(--e-out)}
+  .ari:hover::after{opacity:1;transform:none}
+}
+@media (prefers-reduced-motion:reduce){.ari .ant,.ari .crumb,.an{animation:none!important}}
 .an:empty{display:none}
 .ic{display:block;transition:transform .2s}
 @media (hover:hover){.ari:hover .ab{transform:translateY(-1px) rotate(-6deg);box-shadow:0 2px 0 1.5px var(--ink)}}
 .ari:active .ab{transform:scale(.88)}
 .ari[aria-pressed=true] .ab{background:var(--ink);color:var(--A);--fill:1}
-.ari.boom .ic{animation:boom .5s cubic-bezier(.3,1.7,.5,1)}
-.ari.boom .an{animation:tick .35s ease-out}
-.ari.undo .ic{animation:undo .25s ease-out}
-@keyframes boom{0%{transform:scale(.6) rotate(0)}45%{transform:scale(1.45) rotate(-16deg)}100%{transform:scale(1) rotate(0)}}
-@keyframes undo{50%{transform:scale(.8)}}
 @keyframes tick{from{transform:translateY(8px);opacity:0}to{transform:none;opacity:1}}
-.spk{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:var(--c);pointer-events:none;animation:spk .6s cubic-bezier(.2,.8,.3,1) forwards}
-@keyframes spk{0%{transform:rotate(var(--a)) translateY(0) scale(1);opacity:1}100%{transform:rotate(var(--a)) translateY(-30px) scale(.2);opacity:0}}
 
 /* 価格：前の形（下線つきの大きな数字）。押すとカードの下に詳細が開く。PC はホバーで店舗別の価格をすぐ出す */
 .pw{position:relative;margin:2px 10px 8px}
@@ -239,7 +302,6 @@ section{display:flex;flex-direction:column;gap:10px}
 
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
-  .spk{display:none}
 }
 
 .foot{font-size:11px;color:var(--sub);line-height:1.7;border-top:1.5px solid var(--line);padding-top:12px}
