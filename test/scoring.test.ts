@@ -81,9 +81,11 @@ describe('Tier', () => {
     expect(tierOf(m(40, 90, 0.1), 70)).toBe('C'); // D<45 は C
     expect(tierOf(m(90, 90, 0, { kind: 'list', weeks: 0 }), 90)).toBe('T');
   });
-  it('履歴が無い商品は相場より 15% 以上安くないと S にしない', () => {
+  it('履歴が無い商品は S にしない。相場より極端に安い物はデータの食い違いとして C', () => {
     expect(tierOf({ D: 80, Q: 80, trap: null, usualSrc: 'market', real: 0.12 }, 80)).toBe('A');
-    expect(tierOf({ D: 80, Q: 80, trap: null, usualSrc: 'market', real: 0.2 }, 80)).toBe('S');
+    expect(tierOf({ D: 80, Q: 80, trap: null, usualSrc: 'market', real: 0.3 }, 80)).toBe('A');
+    expect(tierOf({ D: 85, Q: 89, trap: null, usualSrc: 'market', real: 0.66 }, 85)).toBe('C');
+    expect(tierOf({ D: 85, Q: 89, trap: null, usualSrc: 'history', real: 0.66 }, 85)).toBe('S');
   });
   it('同類比 V：同じジャンルの中で相対評価し、旧モデルは減点', () => {
     const m = (D: number) => computeMetrics(base({ hist: [[today, 10000]], now: 10000, regular: 10000 / (1 - D / 212.5) }));

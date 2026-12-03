@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { saleName } from '../src/domains/shopping/saleNames';
-import { currentSale, detectFromIndex, detectFromPeriods, mergeEvent, windows, type SaleEvent } from '../src/engine/sale';
+import { currentSale, detectFromIndex, detectFromPeriods, mergeEvent, siteMode, windows, type SaleEvent } from '../src/engine/sale';
 
 const t = (s: string) => Math.floor(Date.parse(s) / 1000);
 const now = t('2026-12-03T13:00:00+09:00');
@@ -89,5 +89,24 @@ describe('名前と比較期間', () => {
     expect(w.pre).toEqual([67, 95]);
     expect(w.baseline).toEqual([5, 67]);
     expect(windows(null, 100).ref).toBe(100);
+  });
+});
+
+describe('サイトのモード', () => {
+  const s = { start: 1000, end: 2000 };
+  it('セール前は待機中、期間中はアクティブ、終了後とセールなしはアーカイブ', () => {
+    expect(siteMode(s, 999)).toBe('waiting');
+    expect(siteMode(s, 1000)).toBe('active');
+    expect(siteMode(s, 1999)).toBe('active');
+    expect(siteMode(s, 2000)).toBe('archive');
+    expect(siteMode(null, 1500)).toBe('archive');
+    expect(siteMode({ start: 1000, end: null as unknown as number }, 5000)).toBe('active'); // 終了時刻が分からないセール
+  });
+  it('フロントの判定と同じ', async () => {
+    const src = (await import('node:fs')).readFileSync('public/app.js', 'utf8');
+    const body = src.slice(src.indexOf('function siteMode'), src.indexOf('// ───────── 描画'));
+    const front = new Function(`${body}; return siteMode;`)() as typeof siteMode;
+    for (const now of [999, 1000, 1999, 2000]) expect(front(s, now)).toBe(siteMode(s, now));
+    expect(front(null, 1)).toBe('archive');
   });
 });
