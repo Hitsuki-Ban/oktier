@@ -15,6 +15,8 @@ export interface ScoringConfig {
   trap: { hikeRatio: number; hikeMinDays: number; hikeMaxShare: number; revertRatio: number; listShown: number; listReal: number };
   /** 履歴がまだ無い品目を S にするのに要る、相場比の割引率 */
   marketOnlyMinReal: number;
+  /** 履歴が無いのに相場よりこれ以上安いのは、セット違い・別の型などのデータの食い違いとみなす */
+  marketOnlyMaxReal: number;
   /** この振れ幅（普段価格比）より値動きが小さい品目は「過去の中での位置」を軽く扱う */
   flatSpread: number;
   labels: { old: string; new: string };
@@ -26,6 +28,7 @@ export const DEFAULT_SCORING: ScoringConfig = {
   quality: { priorMean: 4.0, priorWeight: 200, floor: 3.6, span: 1.0 },
   trap: { hikeRatio: 1.1, hikeMinDays: 3, hikeMaxShare: 0.6, revertRatio: 0.97, listShown: 0.3, listReal: 0.05 },
   marketOnlyMinReal: 0.15,
+  marketOnlyMaxReal: 0.5,
   flatSpread: 0.15,
   labels: { old: '旧モデル（後継機あり）', new: '最新モデル' }
 };
@@ -178,8 +181,12 @@ export function tierOf(m: Pick<Metrics, 'D' | 'Q' | 'trap' | 'usualSrc' | 'real'
   let t: Tier = S >= c.S && m.D >= c.SminD ? 'S' : S >= c.A ? 'A' : S >= c.B ? 'B' : 'C';
   if (m.Q < c.minQ && (t === 'S' || t === 'A')) t = 'B';
   if (m.D < c.minD) t = 'C';
-  // 履歴がまだ無い品目は、相場より一定以上安くないと S にしない
-  if (t === 'S' && m.usualSrc === 'market' && m.real < cfg.marketOnlyMinReal) t = 'A';
+  // 履歴がまだ無い品目は「本物の値下げ」と言い切れないので S にしない（実データで、セット違いの価格が S に入った）。
+  // 相場より極端に安いものは、データの食い違いとみなして C に
+  if (m.usualSrc === 'market') {
+    if (m.real > cfg.marketOnlyMaxReal) t = 'C';
+    else if (t === 'S') t = 'A';
+  }
   return t;
 }
 
@@ -188,6 +195,7 @@ export function reasonOf(m: Metrics, ser: Series, tier: Tier, reviews: number, c
   if (m.Q < cfg.tier.minQ) return '割引は大きいが、レビューの評価が弱い';
   if (ser === 'old') return (m.D >= cfg.tier.SminD ? '最安値だが' : '安いが') + cfg.labels.old;
   if (m.D < cfg.tier.minD) return '普段とほぼ同じ値段';
+  if (m.usualSrc === 'market' && m.real > cfg.marketOnlyMaxReal) return '相場と差が大きすぎる（セット違いかも）';
   if (m.usualSrc === 'market') return tier === 'S' || tier === 'A' ? '他店の相場よりはっきり安い' : '他店の相場より少し安い';
   if (reviews > 0 && reviews < 100 && m.Q >= 60) return 'ニッチ分野の上位品が本物の値下げ';
   if (m.D < 60) return '割引は小さめだが、高評価の定番';
