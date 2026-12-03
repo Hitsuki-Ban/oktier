@@ -26,12 +26,13 @@ export interface Card {
   real: number;         // 実質割引率 %
   shown?: number;       // 表示割引率 %
   desc?: string;
+  q?: number;           // 比べている出品が何個分か（2 以上のときだけ。カードに 1 個あたりの価格を出す）
 }
 
 export function makeCard(p: {
   id: number; key: string; title: string; originalTitle?: string; image?: string; rootGenre: string; leafGenre?: string; firstSeen: number; now: number;
   rating?: number; reviews: number; rank?: number; sellers: SellerBest[]; links?: { label: string; url: string }[];
-  hist: [number, number][]; m: Metrics; listPrice?: number; description?: string;
+  hist: [number, number][]; m: Metrics; listPrice?: number; description?: string; packQty?: number;
 }): Card {
   const pts = p.hist.map(([, v]) => v);
   const step = Math.max(1, Math.ceil(pts.length / 40));
@@ -56,7 +57,8 @@ export function makeCard(p: {
     tr: p.m.trend,
     real: Math.round(p.m.real * 100),
     shown: p.m.shown !== undefined ? Math.round(p.m.shown * 100) : undefined,
-    desc: p.description
+    desc: p.description,
+    q: p.packQty && p.packQty > 1 ? p.packQty : undefined
   };
 }
 

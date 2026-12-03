@@ -21,6 +21,9 @@ interface KeepaProduct {
   eanList?: string[];
   imagesCSV?: string;           // 画像のファイル名（カンマ区切り）
   images?: { l?: string; m?: string }[];
+  /** 入数（まとめ売り・ケースのとき 2 以上） */
+  numberOfItems?: number;
+  packageQuantity?: number;
 }
 
 /** Amazon の商品画像の URL（無ければ undefined） */
@@ -202,7 +205,9 @@ export class KeepaAdapter implements ShopAdapter {
       listPrice: lastValue(p.csv?.[4]),
       image: keepaImage(p),
       jan,
-      past
+      past,
+      // 入数が 2 以上なら、まとめ売りとして別に比べる（-1 や 0 は不明）
+      qty: Math.max(p.numberOfItems ?? 0, p.packageQuantity ?? 0) > 1 ? Math.max(p.numberOfItems ?? 0, p.packageQuantity ?? 0) : undefined
     }];
   }
 }
