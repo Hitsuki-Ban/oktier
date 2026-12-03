@@ -1,0 +1,32 @@
+{
+  "name": "oktier",
+  "version": "1.0.0",
+  "description": "お買い得Tier: セールで本当に安くなった物だけを Tier 表示する",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc",
+    "test": "vitest run",
+    "demo:build": "tsx scripts/build-demo.ts",
+    "db:migrate:local": "wrangler d1 migrations apply oktier --local",
+    "db:migrate:remote": "wrangler d1 migrations apply oktier --remote"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Hitsuki-Ban/oktier.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Hitsuki-Ban/oktier/issues"
+  },
+  "homepage": "https://github.com/Hitsuki-Ban/oktier#readme",
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.170.0"
+  },
+  "private": true,
+  "type": "module"
+}

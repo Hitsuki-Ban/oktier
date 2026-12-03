@@ -1,0 +1,55 @@
+# お買い得Tier — Cloudflare Workers 設定
+# API キー・トークンはここに書かない。`wrangler secret put <NAME>`（本番）か .dev.vars（ローカル、git 管理外）で渡す。
+# D1 / KV の ID はアカウント内のリソース ID（秘密ではない）。CI では GitHub の Variables から差し替える。
+name = "oktier"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "oktier"
+database_id = "__D1_DATABASE_ID__"
+migrations_dir = "migrations"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "__KV_NAMESPACE_ID__"
+
+[[queues.producers]]
+binding = "JOBS"
+queue = "oktier-jobs"
+
+[[queues.consumers]]
+queue = "oktier-jobs"
+max_batch_size = 1
+max_batch_timeout = 5
+max_retries = 2
+max_concurrency = 1
+
+[triggers]
+# 無料枠は 1 アカウント 5 本まで。
+#  - 取得ジョブの投入（3時間ごと）
+#  - Tier の組み立て（取得の 50 分後）
+crons = ["10 */3 * * *", "0 1-23/3 * * *"]
+
+[vars]
+# 公開 URL（楽天 API の Referer チェックと、アプリ登録の「WebサイトURL」に合わせる）
+SITE_URL = "https://oktier.example.workers.dev"
+# 楽天の新エンドポイント（2026 年移行後）。仕様が変わったらここだけ直す。
+RAKUTEN_SEARCH_URL = "https://openapi.rakuten.co.jp/ichibams/api/IchibaItem/Search/20220601"
+RAKUTEN_RANKING_URL = "https://openapi.rakuten.co.jp/ichibaranking/api/IchibaItem/Ranking/20220601"
+YAHOO_SEARCH_URL = "https://shopping.yahooapis.jp/ShoppingWebService/V3/itemSearch"
+OPENAI_MODEL = "gpt-5-mini"
+# 1 回の取得で更新する商品数 / 探索するジャンル数（Queues 無料枠 1 万 ops/日に収める）
+REFRESH_PER_RUN = "200"
+DISCOVER_GENRES_PER_RUN = "4"
+ENRICH_PER_RUN = "20"
+# 送料別で金額が不明なときに足す見込み送料（円）
+SHIPPING_ESTIMATE = "660"

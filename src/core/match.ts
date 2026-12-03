@@ -1,0 +1,135 @@
+// 出品の突き合わせと集約
+import { effective, type Offer, type ShopKey } from '../adapters/types';
+
+export const median = (xs: number[]): number | undefined => {
+  if (!xs.length) return undefined;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2);
+};
+
+/** 商品名からショップの宣伝文句を落とす */
+export function cleanTitle(t: string): string {
+  return t
+    .replace(/【[^】]*】|\[[^\]]*\]|［[^］]*］|＼[^／]*／|《[^》]*》|<[^>]*>/g, ' ')
+    .replace(/(送料無料|ポイント\d+倍|P\d+倍|\d+%OFF|クーポン[^ ]*|あす楽|即納|正規品|国内正規品|楽天\S*|期間限定|SALE|セール)/gi, ' ')
+    .replace(/[★☆◆◇■□●○※!！]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const bigrams = (s: string): Set<string> => {
+  const t = s.toLowerCase().normalize('NFKC').replace(/\s+/g, '');
+  const out = new Set<string>();
+  for (let i = 0; i + 1 < t.length; i++) out.add(t.slice(i, i + 2));
+  return out;
+};
+
+/** 文字 bigram の Jaccard 係数（0〜1） */
+export function similarity(a: string, b: string): number {
+  const A = bigrams(a);
+  const B = bigrams(b);
+  if (!A.size || !B.size) return 0;
+  let n = 0;
+  for (const x of A) if (B.has(x)) n++;
+  return n / (A.size + B.size - n);
+}
+
+/**
+ * 楽天のランキング商品に対応する JAN を、Yahoo! の検索結果から選ぶ。
+ * 名前が近く、価格が大きく外れていない出品のうち、いちばん多く出てくる JAN。
+ */
+export function pickJan(title: string, price: number, hits: Offer[]): string | undefined {
+  const score = new Map<string, number>();
+  const clean = cleanTitle(title);
+  for (const h of hits) {
+    if (!h.jan) continue;
+    if (h.price < price * 0.6 || h.price > price * 1.6) continue;
+    const sim = similarity(clean, cleanTitle(h.title));
+    if (sim < 0.2) continue;
+    score.set(h.jan, (score.get(h.jan) ?? 0) + sim);
+  }
+  let best: string | undefined;
+  let bestScore = 0;
+  for (const [jan, s] of score) if (s > bestScore) { best = jan; bestScore = s; }
+  return bestScore >= 0.35 ? best : undefined;
+}
+
+export interface ShopBest {
+  shop: ShopKey;
+  price: number;
+  points: number;
+  ship: number;
+  shipKnown: boolean;
+  url: string;
+  listPrice?: number;
+  regularPrice?: number;
+  rating?: number;
+  reviews?: number;
+  offersN: number;
+}
+
+export interface Aggregate {
+  shops: ShopBest[];          // 実質価格の安い順
+  marketMedian?: number;      // 出品価格（本体＋送料）の中央値
+  regular?: number;           // ショップの「通常価格」の中央値
+  listPrice?: number;         // 参考価格
+  rating?: number;
+  reviews: number;
+  title?: string;
+  image?: string;
+  genreName?: string;
+  rootGenreName?: string;
+  description?: string;
+  periods: { shop: ShopKey; start: number; end: number }[];
+}
+
+/** 同じ JAN の出品を、ショップ別の最安と市場の目安価格にまとめる */
+export function aggregate(offers: Offer[]): Aggregate {
+  const center = median(offers.map((o) => o.price));
+  // 部品・付属品・まとめ売りなどの外れ値を落とす
+  const ok = center ? offers.filter((o) => o.price >= center * 0.45 && o.price <= center * 2.5) : [];
+  const byShop = new Map<ShopKey, Offer[]>();
+  for (const o of ok) byShop.set(o.shop, [...(byShop.get(o.shop) ?? []), o]);
+
+  const shops: ShopBest[] = [];
+  for (const [shop, list] of byShop) {
+    const best = list.reduce((a, b) => (effective(b) < effective(a) ? b : a));
+    const rated = list.filter((o) => o.rating && o.reviews);
+    const reviews = rated.reduce((s, o) => s + (o.reviews ?? 0), 0);
+    shops.push({
+      shop,
+      price: best.price,
+      points: best.points,
+      ship: best.ship,
+      shipKnown: best.shipKnown,
+      url: best.url,
+      listPrice: best.listPrice,
+      regularPrice: best.regularPrice,
+      rating: reviews ? rated.reduce((s, o) => s + (o.rating ?? 0) * (o.reviews ?? 0), 0) / reviews : undefined,
+      reviews,
+      offersN: list.length
+    });
+  }
+  shops.sort((a, b) => effective(a) - effective(b));
+
+  const rated = ok.filter((o) => o.rating && o.reviews);
+  const reviews = rated.reduce((s, o) => s + (o.reviews ?? 0), 0);
+  const lists = ok.map((o) => o.listPrice).filter((x): x is number => !!x && !!center && x <= center * 3);
+  const regulars = ok.map((o) => o.regularPrice).filter((x): x is number => !!x);
+  const rep = ok.find((o) => o.shop === 'y') ?? ok[0];
+  return {
+    shops,
+    marketMedian: median(ok.map((o) => o.price + o.ship)),
+    regular: median(regulars),
+    listPrice: lists.length ? Math.max(...lists) : undefined,
+    rating: reviews ? rated.reduce((s, o) => s + (o.rating ?? 0) * (o.reviews ?? 0), 0) / reviews : undefined,
+    reviews,
+    title: rep?.title,
+    image: ok.find((o) => o.image)?.image,
+    genreName: ok.find((o) => o.genreName)?.genreName,
+    rootGenreName: ok.find((o) => o.rootGenreName)?.rootGenreName,
+    description: ok.find((o) => o.description)?.description,
+    periods: ok.filter((o) => o.period).map((o) => ({ shop: o.shop, ...o.period! }))
+  };
+}

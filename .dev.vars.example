@@ -1,0 +1,12 @@
+# ローカル開発用。これを .dev.vars にコピーして値を入れる（.dev.vars は git 管理外）。
+# 値をこのファイルに書いてコミットしないこと。
+RAKUTEN_APP_ID=
+RAKUTEN_ACCESS_KEY=
+YAHOO_CLIENT_ID=
+OPENAI_API_KEY=
+# Keepa は後から接続する。空なら Amazon の価格取得は無効。
+KEEPA_API_KEY=
+# /api/admin/* を叩くためのトークン（自分で決めた長いランダム文字列）
+ADMIN_TOKEN=
+# 投票者 ID のハッシュ用ソルト（長いランダム文字列）
+VOTE_SALT=

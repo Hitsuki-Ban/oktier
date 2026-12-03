@@ -1,0 +1,67 @@
+// OpenAI で、カードの詳細に出す短い名前・タグ・説明・スペックと、新旧モデルの見当を作る。
+// 1 商品 1 回だけ作って D1 に保存する（再生成は 30 日ごと）。
+import { getJson } from './adapters/http';
+
+export interface AiInfo {
+  name: string;
+  tags: string[];
+  desc: string;
+  specs: [string, string][];
+  ser: 'new' | 'old' | 'unknown';
+}
+
+const SYSTEM = `あなたは日本の通販商品の情報を短く整理する編集者です。
+与えられた商品名と説明から、次の JSON だけを返してください。
+{"name": 商品名を全角20字以内に（ブランド名と型番の要点。宣伝文句・送料・ポイントの話は入れない）,
+ "tags": 特徴を表す短い語を最大4つ（各8字以内）,
+ "desc": どんな人・場面に向くかを60字以内で1文,
+ "specs": [["項目","値"], ...] 主な仕様を最大3つ（説明文に書いてあることだけ。推測しない）,
+ "ser": この型番に後継機がすでに出ていると分かっていれば "old"、発売1年以内の最新型と分かっていれば "new"、分からなければ "unknown"}
+誇張せず、説明文にない数値は書かないでください。`;
+
+export function parseAi(text: string): AiInfo | null {
+  try {
+    const j = JSON.parse(text);
+    const str = (v: unknown, n: number) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
+    const specs = Array.isArray(j.specs)
+      ? j.specs.filter((x: unknown) => Array.isArray(x) && x.length >= 2).slice(0, 3).map((x: unknown[]) => [str(x[0], 12), str(x[1], 24)] as [string, string])
+      : [];
+    return {
+      name: str(j.name, 30),
+      tags: Array.isArray(j.tags) ? j.tags.map((t: unknown) => str(t, 10)).filter(Boolean).slice(0, 4) : [],
+      desc: str(j.desc, 80),
+      specs,
+      ser: j.ser === 'new' || j.ser === 'old' ? j.ser : 'unknown'
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function enrich(
+  apiKey: string,
+  model: string,
+  p: { title: string; genre: string; description?: string; price: number }
+): Promise<AiInfo | null> {
+  const user = `商品名: ${p.title}\nジャンル: ${p.genre}\n価格: ${p.price}円\n説明: ${(p.description ?? '').slice(0, 600)}`;
+  const data = await getJson<{ choices?: { message?: { content?: string } }[] }>(
+    'OpenAI',
+    'https://api.openai.com/v1/chat/completions',
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: 'system', content: SYSTEM },
+          { role: 'user', content: user }
+        ],
+        response_format: { type: 'json_object' },
+        max_completion_tokens: 600
+      })
+    },
+    { timeoutMs: 30000 }
+  );
+  const text = data.choices?.[0]?.message?.content;
+  return text ? parseAi(text) : null;
+}

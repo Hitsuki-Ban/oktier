@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>お買い得TIER</title>
+<meta name="description" content="セールで本当に安くなった物だけを Tier で。表示割引ではなく、過去の価格と他店の相場で判定します。">
+<meta name="theme-color" content="#F5F2EA">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Zen+Kaku+Gothic+New:wght@400;700;900&display=swap">
+<link rel="stylesheet" href="/style.css">
+<link rel="preload" href="/api/tiers" as="fetch" crossorigin>
+</head>
+<body>
+<div class="wrap">
+  <header class="head">
+    <div class="bar">
+      <span class="sale" id="sale" hidden></span>
+      <span class="meta">
+        <span id="updated"></span>
+        <button type="button" class="pts" id="pts" aria-pressed="true">ポイント込み<span class="sw" aria-hidden="true"><span></span></span></button>
+      </span>
+    </div>
+    <h1>お買い得<span class="tierword">TIER</span></h1>
+  </header>
+  <div class="chips" role="group" aria-label="絞り込み" id="chips"></div>
+  <main id="main" aria-live="polite"><p class="loading">読み込み中…</p></main>
+  <footer class="foot">
+    <p>価格・ポイントは更新時点のもの。買う前に各ショップで確かめてください。ポイントは通常会員の付与分、送料は東京都宛ての目安です。</p>
+    <p><a href="https://webservice.rakuten.co.jp/" target="_blank" rel="noopener">Supported by Rakuten Developers</a>　<a href="https://developer.yahoo.co.jp/sitemap/" target="_blank" rel="noopener">Web Services by Yahoo! JAPAN</a></p>
+  </footer>
+</div>
+<script src="/app.js" type="module"></script>
+</body>
+</html>
