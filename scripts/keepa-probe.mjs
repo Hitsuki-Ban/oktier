@@ -42,6 +42,7 @@ if (YID) {
 if (!items.length) items = [{ jan: '4902370548495', yahooPrice: undefined, name: '(固定 JAN)' }];
 
 let before = t0.j.tokensLeft;
+let extraDone = false;
 for (const [i, it] of items.entries()) {
   // A: 本番と同じ呼び方
   const a = await keepa('product', { domain: '5', code: it.jan, stats: '90', history: '1', days: '120' });
@@ -58,7 +59,8 @@ for (const [i, it] of items.entries()) {
   console.log(`  履歴: Amazon 点数=${amazon.length / 2} 最初=${firstT(amazon)} / 新品 点数=${newp.length / 2} 最初=${firstT(newp)}`);
   const ints = [...amazon, ...newp].filter((_, k) => k % 2 === 1 && _ > 0);
   console.log(`  価格は整数か: ${ints.every(Number.isInteger)}（例 ${ints.slice(-3).join(',')}）`);
-  if (i > 0) continue;
+  if (extraDone || !p?.asin) continue;
+  extraDone = true;
   // B: stats も履歴も無し（基本の費用）
   const b = await keepa('product', { domain: '5', code: it.jan, history: '0' });
   const costB = b.j.tokensConsumed ?? (before - b.j.tokensLeft);
@@ -69,7 +71,7 @@ for (const [i, it] of items.entries()) {
   const pc = c.j.products?.[0];
   const costC = c.j.tokensConsumed ?? (before - c.j.tokensLeft);
   before = c.j.tokensLeft ?? before;
-  console.log(`  C(days 指定なし): HTTP ${c.status} 消費=${costC} Amazon 点数=${(pc?.csv?.[0]?.length ?? 0) / 2} 最初=${firstT(pc?.csv?.[0] ?? [])}`);
+  console.log(`  C(days 指定なし): HTTP ${c.status} 消費=${costC} Amazon 点数=${(pc?.csv?.[0]?.length ?? 0) / 2} 最初=${firstT(pc?.csv?.[0] ?? [])} / 新品 最初=${firstT(pc?.csv?.[1] ?? [])}`);
 }
 const t1 = await keepa('token', {});
 console.log(`\n終了時の残り=${t1.j.tokensLeft}（開始 ${t0.j.tokensLeft}、補充 ${t0.j.refillRate}/分）`);
