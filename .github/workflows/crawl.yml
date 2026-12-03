@@ -3,7 +3,7 @@ name: Crawl
 # Worker は配信・投票・カウントダウンだけ（Worker の cron・Queue による巡回は wrangler.toml の CRAWL_IN_WORKER で止めてある）。
 # キー・トークンは Secrets から環境変数で渡すだけで、ログには出さない。
 #   Secrets:   CLOUDFLARE_API_TOKEN（D1・KV の編集）, CLOUDFLARE_ACCOUNT_ID, YAHOO_CLIENT_ID, KEEPA_API_KEY, OPENAI_API_KEY,（任意）RAKUTEN_APP_ID, RAKUTEN_ACCESS_KEY
-#   Variables: D1_DATABASE_ID, KV_NAMESPACE_ID
+#             D1_DATABASE_ID, KV_NAMESPACE_ID（リソース ID も Secrets に置く。ログでは *** になる）
 on:
   schedule:
     - cron: '17 * * * *'
@@ -20,7 +20,6 @@ permissions:
   contents: read
 jobs:
   crawl:
-    if: ${{ vars.D1_DATABASE_ID != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -30,13 +29,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: リソース ID をログで伏せる
+      - name: リソース ID の Secrets があるか（値は出さない）
         env:
-          D1: ${{ vars.D1_DATABASE_ID }}
-          KV: ${{ vars.KV_NAMESPACE_ID }}
+          D1: ${{ secrets.D1_DATABASE_ID }}
+          KV: ${{ secrets.KV_NAMESPACE_ID }}
         run: |
-          echo "::add-mask::$D1"
-          echo "::add-mask::$KV"
+          [ -n "$D1" ] || { echo "::error::Secrets に D1_DATABASE_ID がありません"; exit 1; }
+          [ -n "$KV" ] || { echo "::error::Secrets に KV_NAMESPACE_ID がありません"; exit 1; }
+          echo "D1_DATABASE_ID・KV_NAMESPACE_ID とも Secrets から読めた"
       - name: 巡回（キーは出力しない）
         env:
           CRAWL_MODE: ${{ inputs.mode || 'crawl' }}
@@ -50,8 +50,8 @@ jobs:
           CRAWL_ENRICH_PER_RUN: '60'
           CRAWL_BUILD_LIMIT: '20000'
           D1_WRITES_PER_DAY: '85000'
-          D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
-          KV_NAMESPACE_ID: ${{ vars.KV_NAMESPACE_ID }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           YAHOO_CLIENT_ID: ${{ secrets.YAHOO_CLIENT_ID }}
