@@ -1,0 +1,34 @@
+name: E2E (live keys, local only)
+# 実キーで巡回から表示 JSON まで一通り動かす。wrangler dev とローカル D1 だけを使い、デプロイ・本番 D1 への書き込みはしない。
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/initial-implementation]
+    paths: [scripts/e2e-live.sh]
+permissions:
+  contents: read
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 実キーでローカル実行（キーは出力しない）
+        env:
+          YAHOO_CLIENT_ID: ${{ secrets.YAHOO_CLIENT_ID }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          KEEPA_API_KEY: ${{ secrets.KEEPA_API_KEY }}
+          RAKUTEN_APP_ID: ${{ secrets.RAKUTEN_APP_ID }}
+          RAKUTEN_ACCESS_KEY: ${{ secrets.RAKUTEN_ACCESS_KEY }}
+        run: bash scripts/e2e-live.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tiers
+          path: tiers.json
+          retention-days: 3
