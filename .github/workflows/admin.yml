@@ -1,10 +1,11 @@
 name: Admin
-# 本番の管理 API を手動で呼ぶ（最初の巡回、Tier の組み立て、セールの手動登録）。ADMIN_TOKEN は出力しない。
+# 本番の管理 API を手動で呼ぶ（Tier の組み立て、セールの手動登録）。ADMIN_TOKEN は出力しない。
+# 巡回は Crawl ワークフローで行う（Worker の crawl は CRAWL_IN_WORKER="true" のときだけ動く）。
 on:
   workflow_dispatch:
     inputs:
       action:
-        description: crawl / build / sale
+        description: build / sale（巡回は Crawl ワークフロー）
         required: true
         default: build
       sale_name:

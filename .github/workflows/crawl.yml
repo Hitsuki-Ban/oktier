@@ -13,9 +13,6 @@ on:
         description: crawl（巡回＋組み立て）/ build（組み立てだけ）/ dry（実キーで巡回するが D1・KV に書かない）/ probe（D1・KV の読み書きの確認だけ）
         required: true
         default: crawl
-  # 一時的：ブランチでの確認用（dry：本番の D1・KV には書かない）。マージ前に外す
-  push:
-    branches: [feat/actions-crawl]
 concurrency:
   group: crawl
   cancel-in-progress: false
@@ -42,11 +39,11 @@ jobs:
           echo "::add-mask::$KV"
       - name: 巡回（キーは出力しない）
         env:
-          CRAWL_MODE: ${{ github.event_name == 'push' && 'dry' || inputs.mode || 'crawl' }}
+          CRAWL_MODE: ${{ inputs.mode || 'crawl' }}
           # 1 回の上限。D1 の書き込み（無料枠 10 万行/日）と Keepa（20 トークン/分）に合わせる
-          CRAWL_MINUTES: ${{ github.event_name == 'push' && '8' || '45' }}
-          CRAWL_REFRESH_PER_RUN: ${{ github.event_name == 'push' && '17' || '450' }}
-          CRAWL_DISCOVER_GENRES_PER_RUN: ${{ github.event_name == 'push' && '1' || '6' }}
+          CRAWL_MINUTES: '45'
+          CRAWL_REFRESH_PER_RUN: '450'
+          CRAWL_DISCOVER_GENRES_PER_RUN: '6'
           CRAWL_DISCOVER_WORDS_PER_GENRE: '2'
           CRAWL_ENRICH_PER_RUN: '30'
           CRAWL_BUILD_LIMIT: '20000'
