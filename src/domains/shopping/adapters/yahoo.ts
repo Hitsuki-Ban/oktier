@@ -82,34 +82,42 @@ export function parseYahooHit(h: YahooHit, shippingEstimate: number): Offer | nu
   };
 }
 
+export const YAHOO_GAP_MS = 1000;
+/** 429 のあと、試し直す前に待つ時間 */
+export const YAHOO_BACKOFF_MS = [5_000, 20_000, 60_000];
+
 export class YahooAdapter implements ShopAdapter {
   key = 'y' as const;
   name = 'Yahoo!ショッピング';
-  private last = 0;
   constructor(private c: YahooConfig) {}
 
   private async call(params: Record<string, string>): Promise<Offer[]> {
-    // 429（AppID の呼び出し回数の上限）が一度出たら、この回は Yahoo! を呼ばない。1 回の呼び出し数にも上限を置く
+    // 429（AppID の呼び出し回数の上限）は、待つ時間を伸ばして 3 回まで試し直す。それでも 429 なら、この回は Yahoo! を呼ばない
     const u = usage.yahoo;
     if (u.stopped) throw new SkipError('Yahoo!（429 のため、この回は停止中）');
     if (u.calls >= u.max) throw new SkipError(`Yahoo!（この回の上限 ${u.max} 回に達した）`);
     const q = new URLSearchParams({ condition: 'new', in_stock: 'true', ...params });
-    // 連続で叩くと失敗する（実キーの確認で、間を空けない価格取得が続けて失敗した）。1 回ごとに 1 秒あける
-    const wait = this.last + 1000 - Date.now();
-    if (wait > 0) await sleep(wait);
-    let data: { hits?: YahooHit[] };
-    u.calls++;
-    try {
-      data = await getJson<{ hits?: YahooHit[] }>('Yahoo!', `${this.c.searchUrl}?${q}`, {
-        headers: { 'User-Agent': `Yahoo AppID: ${this.c.clientId}` }
-      }, { retries: 2, retry429: false });
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 429) { u.n429++; u.stopped = true; }
-      throw e;
-    } finally {
-      this.last = Date.now();
+    for (let attempt = 0; ; attempt++) {
+      // 1 秒に 1 回まで（前の呼び出しが終わってから 1 秒あける。ジョブをまたいでも守る）
+      const wait = u.last + YAHOO_GAP_MS - Date.now();
+      if (wait > 0) await sleep(wait);
+      u.calls++;
+      try {
+        const data = await getJson<{ hits?: YahooHit[] }>('Yahoo!', `${this.c.searchUrl}?${q}`, {
+          headers: { 'User-Agent': `Yahoo AppID: ${this.c.clientId}` }
+        }, { retries: 2, retry429: false });
+        return (data.hits ?? []).map((h) => parseYahooHit(h, this.c.shippingEstimate)).filter((o): o is Offer => !!o);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 429)) throw e;
+        u.n429++;
+        if (attempt >= YAHOO_BACKOFF_MS.length) { u.stopped = true; throw e; }
+        u.backoffs++;
+        u.last = Date.now();
+        await sleep(YAHOO_BACKOFF_MS[attempt]);
+      } finally {
+        u.last = Date.now();
+      }
     }
-    return (data.hits ?? []).map((h) => parseYahooHit(h, this.c.shippingEstimate)).filter((o): o is Offer => !!o);
   }
 
   offersByJan(jan: string): Promise<Offer[]> {

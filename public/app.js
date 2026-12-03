@@ -27,7 +27,8 @@ const st = {
   pts: store.get('oktier.pts', true),
   virt: store.get('oktier.virt', false),
   voted: new Set(store.get('oktier.voted', [])),
-  cOpen: false
+  cOpen: false,
+  open: null       // 詳細を開いている商品の id（1 件だけ）
 };
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -109,7 +110,7 @@ function shopRows(it, rows, mouseOnly = false) {
   const ti = mouseOnly ? ' tabindex="-1"' : '';
   const shops = rows.map((r, i) =>
     `<a class="row${i === 0 ? ' best' : ''}" href="${safeUrl(r.u)}" target="_blank" rel="noopener sponsored"${ti}>
-      <span class="rn">${esc(r.nm)}${i === 0 ? '<em class="lo">最安</em>' : ''}${r.sk ? '' : '<em>送料目安</em>'}</span>
+      <span class="rn"><span class="rs">${esc(r.nm)}</span>${i === 0 ? '<em class="lo">表示中</em>' : ''}${r.sk ? '' : '<em>送料目安</em>'}</span>
       <span class="rp"><span class="num">${yen(r.eff)}</span>${ARROW}</span></a>`).join('');
   const extra = (it.c.ex ?? []).map(({ nm, u }) =>
     `<a class="row sub" href="${safeUrl(u)}" target="_blank" rel="noopener"${ti}><span class="rn">${esc(nm)}</span><span class="rp">で検索${ARROW}</span></a>`).join('');
@@ -124,7 +125,8 @@ function cardHtml(it) {
   const voted = st.voted.has(c.id);
   const n = votes(it);
   const img = c.img ? `<img src="${safeUrl(c.img)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : TAG;
-  return `<article class="card t${it.t}" data-id="${c.id}">
+  const open = st.open === c.id;
+  return `<article class="card t${it.t}${open ? ' open' : ''}" data-id="${c.id}">
     <a class="go" href="${safeUrl(best.u)}" target="_blank" rel="noopener sponsored" aria-label="${esc(qname(it))}を${esc(best.nm)}で見る（新しいタブ）">
       <span class="ph">${img}
         <span class="shop">${esc(best.nm)}${ARROW}</span>
@@ -135,10 +137,9 @@ function cardHtml(it) {
     <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="アリ（${n}票）"><span class="ab">${THUMB}<span class="an num">${n || ''}</span></span></button>
     <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p></div>
     <div class="pw">
-      <button type="button" class="price" data-act="det" aria-haspopup="dialog" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}、実質${off(c)}%安い。店舗別の価格と詳しい情報を開く">
-        <span class="pl"><small><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}</small><b class="num">${yen(best.eff)}</b></span>
-        <span class="off ${it.t}">${trap && c.shown ? `<s>-${c.shown}%</s>` : ''}<span class="num">-${off(c)}%</span></span>
-        ${CHEV}
+      <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}、実質${off(c)}%安い。店舗別の価格と詳しい情報を${open ? '閉じる' : '開く'}">
+        <span class="pt"><small><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}</small></span>
+        <span class="pb"><b class="num">${yen(best.eff)}</b><span class="off ${it.t}">${trap && c.shown ? `<s>-${c.shown}%</s>` : ''}<span class="num">-${off(c)}%</span></span>${CHEV}</span>
       </button>
       <div class="hov" aria-hidden="true">${shopRows(it, shopsOf(c), true)}</div>
     </div>
@@ -180,20 +181,20 @@ function render() {
     const show = !fold || st.cOpen;
     html += `<section aria-label="${T.name}"><div class="th"><span class="tk ${k}">${k === 'T' ? '!' : k}</span><span class="tn"><small>${T.name}</small><b>${T.desc}</b></span>
       ${fold ? `<button type="button" class="fold" data-act="fold" aria-expanded="${st.cOpen}">${st.cOpen ? '閉じる' : list.length + '件を見る'}</button>` : `<span class="tc">${list.length}<small> 件</small></span>`}</div>
-      ${show ? `<div class="grid${k === 'S' ? ' gS' : ''}">${list.map(cardHtml).join('')}</div>` : ''}</section>`;
+      ${show ? `<div class="grid${k === 'S' ? ' gS' : ''}">${list.map((it) => cardHtml(it) + (st.open === it.c.id ? dtlHtml(it) : '')).join('')}</div>` : ''}</section>`;
   }
   if (!vis.length) html = '<p class="empty">該当なし</p>';
   $('#main').innerHTML = html;
 }
 
-// ───────── 詳細（シート） ─────────
+// ───────── 詳細（カードの下に開く） ─────────
 function sparkHtml(c, color) {
   const sp = sparkPaths(c);
   return `<div class="spark" style="color:${color}"><div class="sl"><b>${esc(c.tr)}</b><span>普段 ${yen(c.usual)}</span></div>
     <span class="sv"><svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path d="${sp.u}" fill="none" stroke="#B8B2A3" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><span class="dot" style="top:${sp.top};background:${color}"></span></span></div>`;
 }
 
-function sheetHtml(it) {
+function dtlHtml(it) {
   const c = it.c;
   const T = it.t === 'T' ? { name: 'TRAP', line: '#2B2233' } : TIERS[it.t];
   const ai = it.ai || {};
@@ -205,14 +206,14 @@ function sheetHtml(it) {
     return `<span class="ax${v < 35 ? ' low' : ''}"><span><span>${l}</span><b>${v}</b></span><i><i style="width:${v}%"></i></i></span>`;
   }).join('');
   const img = c.img ? `<img src="${safeUrl(c.img)}" alt="" decoding="async" referrerpolicy="no-referrer">` : TAG;
-  return `<div class="sh-in">
+  return `<section class="dtl t${it.t}" id="dtl-${c.id}" data-id="${c.id}" aria-label="${esc(qname(it))}の詳細"><div class="sh-in">
     <header class="sh-h">
       <span class="sh-ph">${img}</span>
       <div class="sh-t">
         <span class="sh-k"><span class="tk ${it.t}">${it.t === 'T' ? '!' : it.t}</span>${kind ? `<span class="kind">${esc(kind)}</span>` : ''}</span>
-        <h2 id="sheet-title">${esc(qname(it))}</h2>
+        <h2>${esc(qname(it))}</h2>
       </div>
-      <button type="button" class="x" data-act="close" aria-label="閉じる">${CLOSE}</button>
+      <button type="button" class="x" data-act="det" aria-label="詳細を閉じる">${CLOSE}</button>
     </header>
     <p class="why${it.ax[1] < 35 || it.ser === 'old' || it.t === 'T' ? ' warn' : ''}">${esc(it.why)}</p>
     <div class="rows" role="group" aria-label="ショップ別の実質価格">${shopRows(it, shopsOf(c))}</div>
@@ -223,25 +224,17 @@ function sheetHtml(it) {
     ${ai.specs?.length ? `<div class="specs">${ai.specs.map(([k, v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join('')}</div>` : ''}
     <p class="meta2">${c.r ? `★${c.r.toFixed(1)}（${c.rc.toLocaleString('ja-JP')}件）` : 'レビューなし'}${c.rk ? '・' + esc(c.rk) : ''}${ser ? '・' + ser : ''}・総合 ${it.s}</p>
     ${c.on ? `<p class="orig"><small>ショップでの商品名</small>${esc(c.on)}</p>` : ''}
-  </div>`;
+  </div></section>`;
 }
 
-let lastFocus = null;
-function openSheet(id) {
-  const it = st.data.items.find((x) => x.c.id === id);
-  if (!it) return;
-  const dlg = $('#sheet');
-  lastFocus = document.activeElement;
-  dlg.innerHTML = sheetHtml(it);
-  dlg.showModal();
-  dlg.querySelector('.x').focus();
-}
-function closeSheet() {
-  const dlg = $('#sheet');
-  if (!dlg.open) return;
-  if (reduced.matches) { dlg.close(); return; }
-  dlg.classList.add('closing');
-  setTimeout(() => { dlg.classList.remove('closing'); dlg.close(); }, 160);
+/** 詳細を開く・閉じる。開いたら見える位置へ、閉じたら価格のボタンへフォーカスを戻す */
+function toggleDetail(id) {
+  st.open = st.open === id ? null : id;
+  render();
+  const btn = $(`.card[data-id="${id}"] .price`);
+  btn?.focus({ preventScroll: true });
+  if (st.open !== null) $(`#dtl-${id}`)?.scrollIntoView({ block: 'nearest', behavior: reduced.matches ? 'auto' : 'smooth' });
+  else btn?.scrollIntoView({ block: 'nearest' });
 }
 
 // ───────── アリ ─────────
@@ -307,16 +300,11 @@ document.addEventListener('click', (e) => {
   const chip = e.target.closest('[data-flt]');
   if (chip) { st.flt = chip.dataset.flt; render(); return; }
   const btn = e.target.closest('[data-act]');
-  if (!btn) {
-    // シートの外側（背景）を押したら閉じる
-    if (e.target === $('#sheet')) closeSheet();
-    return;
-  }
+  if (!btn) return;
   const card = btn.closest('[data-id]');
   const id = card ? Number(card.dataset.id) : null;
   switch (btn.dataset.act) {
-    case 'det': openSheet(id); break;
-    case 'close': closeSheet(); break;
+    case 'det': toggleDetail(id); break;
     case 'fold': st.cOpen = !st.cOpen; render(); break;
     case 'ari': vote(btn, id); break;
   }
@@ -328,8 +316,7 @@ document.addEventListener('error', (e) => {
   img.insertAdjacentHTML('afterend', TAG);
   img.remove();
 }, true);
-$('#sheet').addEventListener('cancel', (e) => { e.preventDefault(); closeSheet(); });
-$('#sheet').addEventListener('close', () => { lastFocus?.focus?.(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && st.open !== null) toggleDetail(st.open); });
 const toggle = (key, el, field) => el.addEventListener('click', () => {
   st[field] = !st[field];
   store.set(key, st[field]);
