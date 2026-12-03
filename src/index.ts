@@ -1,5 +1,6 @@
 import { redact } from './lib/http';
 import { nowSec } from './engine/time';
+import { siteMode, type SaleState } from './engine/sale';
 import demo from './demo.json';
 import { crawlInWorker, type Env } from './env';
 import type { Job } from './jobs';
@@ -91,7 +92,11 @@ export default {
     try {
       if (path === '/api/tiers' && req.method === 'GET') return await tiers(req, env, ctx);
       if (path === '/api/vote' && req.method === 'POST') return await vote(req, env);
-      if (path === '/api/health') return json({ ok: true });
+      if (path === '/api/health') {
+        // mode：active（セール開催中）/ waiting（セール前）/ archive（セール終了・結果表示中）
+        const sale = (await env.KV.get('sale', 'json')) as SaleState | null;
+        return json({ ok: true, mode: siteMode(sale, nowSec()), sale: sale?.name ?? null }, 200, { 'Cache-Control': 'no-store' });
+      }
       if (path.startsWith('/api/admin/') && req.method === 'POST') return await admin(req, env, path);
       if (path.startsWith('/api/')) return json({ error: 'not found' }, 404);
       return env.ASSETS.fetch(req);
