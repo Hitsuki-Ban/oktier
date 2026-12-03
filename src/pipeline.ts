@@ -63,7 +63,7 @@ export async function runJob(env: Env, job: Job) {
     case 'deals': return deals(env, d);
     case 'resolve': return each('resolve', job.cands, (c) => resolve(env, d, c));
     case 'refresh': return each('refresh', job.productIds, (id) => refresh(env, d, id));
-    case 'enrich': return enrichProduct(env, job.productId, job.important);
+    case 'enrich': return enrichProduct(env, job.productId);
   }
 }
 
@@ -271,7 +271,7 @@ export function aiRoutes(env: Env): { bulk: Route; hard?: Route; budget: Pick<En
   };
 }
 
-async function enrichProduct(env: Env, productId: number, important?: boolean) {
+async function enrichProduct(env: Env, productId: number) {
   if (!env.OPENAI_API_KEY) return;
   const p = await env.DB.prepare('SELECT id, item_key, title, root_genre, leaf_genre, card, detail FROM products WHERE id = ?')
     .bind(productId).first<{ id: number; item_key: string; title: string; root_genre: string | null; leaf_genre: string | null; card: string | null; detail: string | null }>();
@@ -279,7 +279,7 @@ async function enrichProduct(env: Env, productId: number, important?: boolean) {
   const card = JSON.parse(p.card);
   const { bulk, hard, budget } = aiRoutes(env);
   const guess = domainFrom(env).classify?.({ title: p.title, leaf: p.leaf_genre, ai: null });
-  const info = await enrich(env.OPENAI_API_KEY, bulk, factsOf(p, card), { hard, important, guess, ...budget });
+  const info = await enrich(env.OPENAI_API_KEY, bulk, factsOf(p, card), { hard, guess, ...budget });
   if (!info) return;
   // 検査に通らなかった（name が空）ときは、元の商品名に戻す
   card.n = info.name || p.title;
@@ -366,9 +366,6 @@ export async function buildAndStore(env: Env) {
   // まだ 1 件も無いうち（最初の取得前）は書き込まず、デモデータを出したままにする
   const tiersJson = results.length ? buildTiers(results, sale, now, { scoring: scoringOf(d) }) : null;
   if (tiersJson) await env.KV.put('tiers', tiersJson);
-  // TRAP と S/A の品目（AI 補足を強いモデルで作り直す対象）
-  const important = new Set<number>();
-  if (tiersJson) for (const x of (JSON.parse(tiersJson) as { items: { t: string; c: { id: number } }[] }).items) if (x.t === 'S' || x.t === 'A' || x.t === 'T') important.add(x.c.id);
 
   // 画面に出る品目に、短い名前・種類・性質（AI）を補う。まだ無い物、古い物、種類（kind）を持たない古い形式の物、
   // 別のモデル（OPENAI_MODEL・OPENAI_MODEL_HARD 以外）や前の版のプロンプト（PROMPT_VERSION）で作った物。TRAP と上位から。
@@ -383,7 +380,7 @@ export async function buildAndStore(env: Env) {
     ).bind(now - 86400, now - 30 * 86400, env.OPENAI_MODEL, env.OPENAI_MODEL_HARD || env.OPENAI_MODEL, PROMPT_VERSION, num(env.ENRICH_PER_RUN, 20)).all<{ id: number }>();
     // 今日の上限を超えていれば、00:00 UTC まで AI 補足を積まない
     const { bulk, budget } = aiRoutes(env);
-    if (await budget.allow!(bulk.model)) await sendAll(env, need.map((r): Job => ({ type: 'enrich', productId: r.id, important: important.has(r.id) })));
+    if (await budget.allow!(bulk.model)) await sendAll(env, need.map((r): Job => ({ type: 'enrich', productId: r.id })));
   }
   return { items: results.length, sale: sale?.name ?? null };
 }

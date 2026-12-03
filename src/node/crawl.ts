@@ -162,7 +162,7 @@ async function main() {
     // 比べるモデル（単体）と、本番の振り分け（bulk → 必要なら hard で 1 回作り直す）
     const { bulk, hard } = aiRoutes(env);
     const solo: Route[] = (e.EVAL_MODELS ?? 'gpt-5.6-luna,gpt-6-luna,gpt-6.1-sol').split(',').map((m: string) => ({ model: m.trim(), effort }));
-    // 今の Tier（作り直しの対象 TRAP・S/A の判定に使う）
+    // 今の Tier（比べる商品を Tier ごとに選ぶのに使う）
     const tiersNow = await kvGet(cf, 'tiers');
     const tierOf = new Map<number, string>(tiersNow ? (JSON.parse(tiersNow) as { items: { t: string; c: { id: number } }[] }).items.map((x) => [x.c.id, x.t]) : []);
     const fmt = (a: AiInfo | null) => (a ? `${cell(a.name || `（元の名前: ${a.issues?.join('、')}）`)} ／ ${cell(a.kind)}${a.confidence === 'low' ? ' ／ low' : ''}${a.virtual ? ' ／ 実体なし' : ''}${a.accessory ? ' ／ 付属品' : ''}` : '（失敗）');
@@ -190,8 +190,7 @@ async function main() {
         res.push(a);
       }
       const guess = d.classify?.({ title: r.title, leaf: r.leaf_genre, ai: null });
-      const important = ['S', 'A', 'T'].includes(tierOf.get(r.id) ?? '');
-      const routed = await enrich(key, bulk, facts, { hard, important, guess }).catch((err) => { log(`  #${r.id} 振り分け エラー: ${redact(String(err))}`); return null; });
+      const routed = await enrich(key, bulk, facts, { hard, guess }).catch((err) => { log(`  #${r.id} 振り分け エラー: ${redact(String(err))}`); return null; });
       if (routed?.esc) { esc++; for (const w of routed.esc) escWhy[w] = (escWhy[w] ?? 0) + 1; if (routed.model === hard?.model) escHard++; }
       out.push(`| ${i + 1} | ${g} | ${cell(r.title.slice(0, 40))} | ${cell(old.name)} ／ ${cell(old.kind)} | ${res.map(fmt).join(' | ')} | ${fmt(routed)}${routed?.esc ? `（${routed.model === hard?.model ? '作り直し' : '作り直し不採用'}: ${routed.esc.join('・')}）` : ''} |`);
       descs.push(`| ${i + 1} | ${cell(old.desc)} | ${res.map((a) => cell(a?.desc)).join(' | ')} |`);
