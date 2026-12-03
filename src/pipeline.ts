@@ -215,7 +215,7 @@ export async function refresh(env: Env, d: Domain, productId: number) {
     id: p.id, key: p.item_key, title: ai?.name || p.title, originalTitle: p.title, image: col.image ?? p.image ?? undefined, rootGenre,
     leafGenre: col.leafGenre ?? p.leaf_genre ?? undefined, firstSeen: p.first_seen, now,
     rating: col.rating, reviews: col.reviews, rank, sellers: col.sellers, links: col.links, hist, m, listPrice: col.listPrice,
-    description: ai?.desc || col.description?.slice(0, 120)
+    description: ai?.desc || col.description?.slice(0, 120), packQty: col.packQty
   });
 
   const stmts: D1PreparedStatement[] = [
