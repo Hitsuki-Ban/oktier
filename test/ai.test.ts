@@ -63,6 +63,9 @@ describe('検査', () => {
     expect(validate({ ...base, name: 'Wi-Fi 6 ルーター' } as AiInfo, facts)).toEqual(['名前にブランドが無い']);
     expect(validate({ ...base, kind: 'ネット機器' } as AiInfo, facts)[0]).toMatch(/一覧に無い/);
   });
+  it('Yahoo! のブランド欄（互換品の対象名が入ることがある）は検査に使わない', () => {
+    expect(validate({ ...base, name: 'シリコン時計バンド 20mm' } as AiInfo, { title: 'x', detail: { brand: { v: 'GARMIN', src: 'Yahoo!' } } })).toEqual([]);
+  });
 });
 
 describe('作り方', () => {

@@ -27,6 +27,7 @@ describe('商品の事実（enrich v2 の入力）', () => {
     expect(d.category?.v).toBe('家電 > キッチン家電 > 電子レンジ');
     expect(d.desc?.v.startsWith('単機能 / x')).toBe(true);
     expect(d.desc?.v.length).toBe(800);
+    expect(yahooDetail({ brand: { id: 0, name: 'ブランド登録なし' }, headLine: 'x' } as never)?.brand).toBeUndefined();
   });
 
   it('まとめるときは項目ごとに優先するショップの値を取る（型番は Amazon、カテゴリは Yahoo!）', () => {

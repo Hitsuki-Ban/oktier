@@ -3,6 +3,7 @@
 // トークンが足りないときは呼ばずに空を返し、Yahoo!（・楽天）だけで続ける。
 // 注意：実キーでの動作確認はまだ。最初に動かすとき応答の形（csv の並び、円単位の価格）を確かめること。
 import { ApiError, getJson } from '../../../lib/http';
+import { NO_BRAND } from '../../../ai';
 import type { Detail, DetailKey } from '../../../engine/types';
 import { usage } from '../usage';
 import type { Offer, ShopAdapter } from './types';
@@ -41,7 +42,7 @@ const clean = (s: string | undefined, n: number) => (s ?? '').replace(/<[^>]+>/g
 export function keepaDetail(p: KeepaProduct): Detail | undefined {
   const d: Detail = {};
   const put = (k: DetailKey, v: string) => { if (v) d[k] = { v, src: 'Amazon' }; };
-  put('brand', clean(p.brand, 60));
+  put('brand', NO_BRAND.test(clean(p.brand, 60)) ? '' : clean(p.brand, 60));
   put('maker', clean(p.manufacturer, 60));
   put('model', clean(p.model, 40));
   put('part', clean(p.partNumber, 40));

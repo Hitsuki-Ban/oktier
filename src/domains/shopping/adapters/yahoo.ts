@@ -1,6 +1,7 @@
 // Yahoo!ショッピング 商品検索 API v3
 // Client ID は URL に入れず、User-Agent ヘッダ（"Yahoo AppID: <id>"）で渡す。
 import { ApiError, getJson, int, SkipError, sleep, toUnix } from '../../../lib/http';
+import { NO_BRAND } from '../../../ai';
 import type { Detail, DetailKey } from '../../../engine/types';
 import { usage } from '../usage';
 import type { Offer, ShopAdapter } from './types';
@@ -56,7 +57,7 @@ const text = (s: string | undefined, n: number) => (s ?? '').replace(/<[^>]+>/g,
 export function yahooDetail(h: YahooHit): Detail | undefined {
   const d: Detail = {};
   const put = (k: DetailKey, v: string) => { if (v) d[k] = { v, src: 'Yahoo!' }; };
-  put('brand', text(h.brand?.name, 60));
+  put('brand', NO_BRAND.test(text(h.brand?.name, 60)) ? '' : text(h.brand?.name, 60));
   const path = [...(h.parentGenreCategories ?? [])].sort((a, b) => (a.depth ?? 0) - (b.depth ?? 0)).map((g) => text(g.name, 40));
   if (h.genreCategory?.name) path.push(text(h.genreCategory.name, 40));
   put('category', path.filter(Boolean).join(' > ').slice(0, 160));

@@ -120,7 +120,8 @@ async function main() {
     const d = domainFrom(env);
     const groups: [string, string][] = [
       ['TRAP', "json_extract(metrics, '$.trap') IS NOT NULL"],
-      ['実体なし', "json_extract(ai, '$.virtual') = 1"],
+      // 実体のない物は AI の判定が少ないので、商品名・ジャンルの語でも拾う
+      ['実体なし', "json_extract(ai, '$.virtual') = 1 OR title LIKE '%レンタル%' OR title LIKE '%チャージ%' OR title LIKE '%ギフト券%' OR title LIKE '%ギフトカード%' OR title LIKE '%SIM%' OR title LIKE '%ダウンロード%' OR title LIKE '%保証%' OR title LIKE '%工事%' OR leaf_genre LIKE '%レンタル%' OR leaf_genre LIKE '%ギフト%' OR leaf_genre LIKE '%SIM%'"],
       ['付属品', "json_extract(ai, '$.accessory') = 1"],
       ['Amazonのみ', "json_array_length(card, '$.sh') = 1 AND json_extract(card, '$.sh[0].k') = 'a'"],
       ['Yahooのみ', "json_array_length(card, '$.sh') = 1 AND json_extract(card, '$.sh[0].k') = 'y'"],
@@ -139,6 +140,18 @@ async function main() {
       let n = 0;
       for (const r of rows) if (n < per && !seen.has(r.id)) { seen.add(r.id); picked.push([g, r]); n++; }
       log(`組 ${g}: ${n} 件`);
+    }
+    // 足りない組の分は「通常」から足して 6 組 × per 件にする
+    const fill = groups.length * per - picked.length;
+    if (fill > 0) {
+      const rows = db.db.prepare(
+        `SELECT id, item_key, title, root_genre, leaf_genre, card, ai, detail FROM products
+          WHERE ai IS NOT NULL AND card IS NOT NULL AND metrics IS NOT NULL AND last_refresh > ? AND (${groups[groups.length - 1][1]})
+          ORDER BY json_extract(metrics, '$.D') ASC LIMIT ?`
+      ).all(now - 3 * 86400, fill * 3) as Row[];
+      let n = 0;
+      for (const r of rows) if (n < fill && !seen.has(r.id)) { seen.add(r.id); picked.push(['通常（補充）', r]); n++; }
+      log(`組 通常（補充）: ${n} 件`);
     }
     const cell = (x: unknown) => String(x ?? '').replace(/\|/g, '／').replace(/\s+/g, ' ').trim() || '—';
     const out: string[] = [];
@@ -174,7 +187,7 @@ async function main() {
       `OpenAI: ${JSON.stringify(aiUsage)}`,
       '', ...out, '', '## 入力（事実）と出力', ...detailOut
     ];
-    for (const l of lines) console.log(`EVAL|${l}`);
+    for (const l of lines.join('\n').split('\n')) console.log(`EVAL|${l}`);
     const u = d.usage?.();
     if (u) log(`外部 API: ${JSON.stringify(u)}`);
     return;

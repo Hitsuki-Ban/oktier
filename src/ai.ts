@@ -5,14 +5,14 @@ import { getJson, redact } from './lib/http';
 import type { Detail } from './engine/types';
 
 /** プロンプト・スキーマ・検査を変えたら上げる。保存済みの ai.pv と違う物は作り直す */
-export const PROMPT_VERSION = 'v2.1';
+export const PROMPT_VERSION = 'v2.2';
 
 /** カードのバッジに使う種類。表記をそろえるため、この中から選ばせる（どれにも当たらなければ「その他」） */
 export const KINDS = [
   // 家電・PC・スマホ
   'スマートフォン', 'タブレット', 'ノートPC', 'デスクトップPC', 'モニター', 'キーボード', 'マウス', 'プリンター',
   'ストレージ', 'メモリーカード', 'ルーター', '充電器', 'モバイルバッテリー', 'ケーブル', 'イヤホン', 'ヘッドホン',
-  'スピーカー', 'テレビ', 'カメラ', 'スマートウォッチ', 'ゲーム機', 'ゲームソフト', 'PCパーツ', 'PC周辺機器',
+  'スピーカー', 'テレビ', 'カメラ', 'スマートウォッチ', '腕時計', 'ゲーム機', 'ゲームソフト', 'PCパーツ', 'PC周辺機器',
   'スマホアクセサリー', '電池',
   // 生活家電
   '冷蔵庫', '洗濯機', '掃除機', '電子レンジ', '炊飯器', '調理家電', 'エアコン', '空調家電', '照明', '理美容家電', '健康家電',
@@ -85,8 +85,8 @@ export const SYSTEM = `あなたは日本の通販サイトの商品情報を、
 
 # 規則
 1. 入力にある事実だけを使う。入力に無い数値・仕様・評判は書かない。
-2. brand: 「ブランド」欄の値をそのまま書く（括弧で英語表記が併記されていれば、どちらか一方）。ブランド欄が無ければ「メーカー」欄、それも無ければ空文字。
-3. name: 全角20字以内（英数字は半角で0.5字）。「ブランド＋商品の種類＋特徴1つ」の形。brand が空でなければ必ず含める。型番は「型番」欄にあり、かつ8文字以下のときだけ入れてよい。宣伝文句・送料・ポイント・セール・検索用の語の羅列は入れない。
+2. brand: 「ブランド」欄の値をそのまま書く（括弧で英語表記が併記されていれば、どちらか一方）。ブランド欄が無ければ「メーカー」欄、それも無ければ空文字。ただし出典が Yahoo のブランドで、商品名から別の製品向けの互換品・対応品・交換部品と読めるとき（「対応」「互換」「用」など）は、その値は対象の製品名なので brand にせず空文字にする。
+3. name: 全角20字以内（英数字は半角で0.5字）。「ブランド＋商品の種類＋特徴1つ」の形。brand が空でなければ必ず含める。互換品・対応品は「◯◯用」と対象を書く。ゲーム・本・映像・音楽など作品名がある物は、作品名を訳さずそのまま入れる。型番は「型番」欄にあり、かつ8文字以下のときだけ入れてよい。宣伝文句・送料・ポイント・セール・検索用の語の羅列は入れない。
 4. kind: 一覧から最も近い種類を1つ選ぶ。どれにも当たらなければ「その他」。
 5. virtual: 形のある物でなければ true（レンタル、回線、データチャージ、ギフト券、ダウンロード版、保証・工事などのサービス）。
 6. accessory: 特定の製品・サービス専用の付属品・交換部品・追加チャージなら true。単体で使える物なら false。
@@ -167,7 +167,7 @@ export function width(s: string): number {
 }
 
 const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s\-・_.]/g, '');
-const NO_BRAND = /^(ノーブランド|ノンブランド|no\s*brand|generic|不明|なし|その他|-)/i;
+export const NO_BRAND = /^(ノーブランド|ノンブランド|ブランド登録なし|ブランドなし|no\s*brand|non\s*brand|generic|unbranded|不明|なし|その他|-)/i;
 
 /** ブランド欄の表記ゆれ（「アイリスオーヤマ(IRIS OHYAMA)」なら両方） */
 export function brandForms(brand: string): string[] {
@@ -182,7 +182,9 @@ export function validate(info: AiInfo, f: Facts): string[] {
   if (!info.name) issues.push('名前が空');
   else if (width(info.name) > 20) issues.push(`名前が長い（${width(info.name)}字）`);
   if (!(KINDS as readonly string[]).includes(info.kind)) issues.push(`種類が一覧に無い（${info.kind}）`);
-  const known = brandForms(f.detail?.brand?.v ?? '');
+  // Yahoo! のブランド欄はショップが付けるので、互換品の対象（「GARMIN」「Nintendo Switch」など）が入ることがある。検査は Amazon のブランドだけ
+  const b = f.detail?.brand;
+  const known = b && /amazon/i.test(b.src) ? brandForms(b.v) : [];
   if (known.length && info.name) {
     const n = norm(info.name);
     if (!known.some((b) => n.includes(b))) issues.push('名前にブランドが無い');
