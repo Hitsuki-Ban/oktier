@@ -216,7 +216,7 @@ function dtlHtml(it) {
     </header>
     <p class="why${it.ax[1] < 35 || it.ser === 'old' || it.t === 'T' ? ' warn' : ''}">${esc(it.why)}</p>
     <div class="rows" role="group" aria-label="ショップ別の実質価格">${shopRows(it, shopsOf(c))}</div>
-    ${hasHist ? sparkHtml(c, T.line) : `<p class="nohist">価格履歴なし${c.us === 'market' ? `（他店の相場 ${yen(c.usual)} と比べています）` : ''}</p>`}
+    ${graphHtml(it, T.line, hasHist)}
     <div class="axes">${ax}</div>
     ${ai.tags?.length ? `<div class="tags">${ai.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
     ${c.desc || ai.desc ? `<p class="desc">${esc(ai.desc || c.desc)}</p>` : ''}
@@ -225,6 +225,93 @@ function dtlHtml(it) {
     ${c.on ? `<p class="orig"><small>ショップでの商品名</small>${esc(c.on)}</p>` : ''}
   </div></section>`;
 }
+
+// ───────── 価格のグラフ（詳細） ─────────
+// なぞる（マウス・指・矢印キー）と、その日の価格を出す。セール期間は帯、点線は普段の価格、点は今の価格。
+// 履歴が無いときは、今の価格の平らな線と「記録はこれから」
+const DAY0 = Date.UTC(2020, 0, 1);  // 日インデックス 0（src/engine/time.ts の dayIndex と同じ）
+const dayOf = (t) => Math.floor((t + 9 * 3600 - DAY0 / 1000) / 86400);
+const md = (d) => { const x = new Date(DAY0 + d * 864e5); return `${x.getUTCMonth() + 1}/${x.getUTCDate()}`; };
+function graphPts(c) {
+  const h = c.h;
+  const days = c.hd && c.hd.length === h.length ? c.hd.map((x) => c.d0 + x) : h.map((_, i) => i);
+  return h.map((p, i) => ({ d: days[i], p, dated: !!c.hd }));
+}
+function graphHtml(it, color, hasHist) {
+  const c = it.c;
+  const now = bestOf(it).eff;
+  if (!hasHist) {
+    return `<div class="gr flat" style="color:${color}"><div class="gl"><b>記録はこれから</b><span>${c.us === 'market' ? `他店の相場 ${yen(c.usual)}` : ''}</span></div>
+      <div class="gp"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${c.us === 'market' ? '<path d="M0 12 H100" class="gu"/>' : ''}<path d="M0 26 H100" class="gline"/></svg>
+      <span class="gnow" style="left:100%;top:65%;background:${color}"></span></div>
+      <p class="gc">今 ${yen(now)}・価格の記録が 3 日分たまると、ここに推移が出ます</p></div>`;
+  }
+  const pts = graphPts(c);
+  const lo = Math.min(...pts.map((x) => x.p), c.usual);
+  const hi = Math.max(...pts.map((x) => x.p), c.usual);
+  const d0 = pts[0].d, d1 = pts[pts.length - 1].d;
+  const X = (d) => ((d - d0) / (d1 - d0 || 1)) * 100;
+  const Y = (v) => 36 - ((v - lo) / (hi - lo || 1)) * 32;
+  const line = pts.map((q, i) => `${i ? 'L' : 'M'}${X(q.d).toFixed(2)} ${Y(q.p).toFixed(2)}`).join(' ');
+  // セール期間の帯（グラフの範囲に入る分だけ）
+  let band = '';
+  const s = st.data?.sale;
+  if (s && pts[0].dated) {
+    const a = Math.max(d0, dayOf(s.start)), b = Math.min(d1, s.end ? dayOf(s.end) : d1);
+    if (b >= a && a <= d1) band = `<rect x="${X(a).toFixed(2)}" y="0" width="${Math.max(0.8, X(b) - X(a)).toFixed(2)}" height="40" class="gband"/>`;
+  }
+  const minP = Math.min(...pts.map((x) => x.p));
+  const minQ = pts.find((x) => x.p === minP);
+  const label = `価格の推移。今 ${yen(now)}、普段 ${yen(c.usual)}、記録の最安 ${yen(minP)}${minQ.dated ? `（${md(minQ.d)}）` : ''}。左右の矢印キーで日ごとの価格`;
+  return `<div class="gr" style="color:${color}" data-n="${pts.length}"><div class="gl"><b>${esc(c.rec || c.tr)}</b><span>普段 ${yen(c.usual)}</span></div>
+    <div class="gp" tabindex="0" role="slider" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="${pts.length - 1}" aria-valuenow="${pts.length - 1}" aria-valuetext="今 ${yen(now)}"
+      data-pts='${JSON.stringify(pts.map((q) => [q.dated ? md(q.d) : '', q.p, +X(q.d).toFixed(2), +((Y(q.p) / 40) * 100).toFixed(1)]))}'>
+      <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${band}<path d="M0 ${Y(c.usual).toFixed(2)} H100" class="gu"/><path d="${line}" class="gline"/></svg>
+      <span class="gnow" style="left:100%;top:${((Y(pts[pts.length - 1].p) / 40) * 100).toFixed(1)}%;background:${color}"></span>
+      <span class="gx" hidden><i></i><b></b></span>
+      ${band ? '<span class="gbl">セール</span>' : ''}
+    </div>
+    <div class="gax"><span>${pts[0].dated ? md(d0) : ''}</span><span>${pts[0].dated ? md(d1) : '今'}</span></div></div>`;
+}
+// なぞった位置の点を出す
+function scrub(gp, i) {
+  const pts = JSON.parse(gp.dataset.pts);
+  const k = Math.max(0, Math.min(pts.length - 1, i));
+  const [d, p, x, y] = pts[k];
+  const gx = gp.querySelector('.gx');
+  gx.hidden = false;
+  gx.style.left = x + '%';
+  gx.querySelector('i').style.top = y + '%';
+  gx.querySelector('b').textContent = `${d ? d + ' ' : ''}${yen(p)}`;
+  gx.classList.toggle('flip', x > 70);
+  gp.dataset.k = k;
+  gp.setAttribute('aria-valuenow', k);
+  gp.setAttribute('aria-valuetext', `${d ? d + ' ' : ''}${yen(p)}`);
+}
+function scrubAt(gp, clientX) {
+  const r = gp.getBoundingClientRect();
+  const pts = JSON.parse(gp.dataset.pts);
+  const fx = ((clientX - r.left) / r.width) * 100;
+  let best = 0;
+  pts.forEach((q, i) => { if (Math.abs(q[2] - fx) < Math.abs(pts[best][2] - fx)) best = i; });
+  scrub(gp, best);
+}
+document.addEventListener('pointermove', (e) => { const gp = e.target.closest?.('.gp[data-pts]'); if (gp) scrubAt(gp, e.clientX); });
+document.addEventListener('pointerdown', (e) => { const gp = e.target.closest?.('.gp[data-pts]'); if (gp) scrubAt(gp, e.clientX); });
+document.addEventListener('pointerout', (e) => {
+  // 指で触ったときは、指を離しても出したままにする（次に触るまで読めるように）
+  const gp = e.target.closest?.('.gp[data-pts]');
+  if (gp && e.pointerType !== 'touch' && !gp.contains(e.relatedTarget) && document.activeElement !== gp) gp.querySelector('.gx').hidden = true;
+});
+document.addEventListener('keydown', (e) => {
+  const gp = e.target.closest?.('.gp[data-pts]');
+  if (!gp || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+  e.preventDefault();
+  const n = Number(gp.closest('.gr').dataset.n);
+  const k = gp.dataset.k === undefined ? n - 1 : Number(gp.dataset.k);
+  scrub(gp, e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : k + (e.key === 'ArrowLeft' ? -1 : 1));
+});
+document.addEventListener('focusout', (e) => { const gp = e.target.closest?.('.gp[data-pts]'); if (gp) gp.querySelector('.gx').hidden = true; });
 
 /** 詳細を開く・閉じる。開いたら見える位置へ、閉じたら価格のボタンへフォーカスを戻す */
 function toggleDetail(id) {
@@ -299,7 +386,12 @@ document.addEventListener('click', (e) => {
   const chip = e.target.closest('[data-flt]');
   if (chip) { st.flt = chip.dataset.flt; render(); return; }
   const btn = e.target.closest('[data-act]');
-  if (!btn) return;
+  if (!btn) {
+    // カードの本文（商品へのリンク・ボタン以外）を押したら詳細を開く。文字を選んでいるときは開かない
+    const card = e.target.closest('.card');
+    if (card && !e.target.closest('a, button') && !String(getSelection()).length) toggleDetail(Number(card.dataset.id));
+    return;
+  }
   const card = btn.closest('[data-id]');
   const id = card ? Number(card.dataset.id) : null;
   switch (btn.dataset.act) {
