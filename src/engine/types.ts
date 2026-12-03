@@ -75,6 +75,8 @@ export interface Domain {
   deals?(limit: number, known: (codes: string[]) => Promise<Set<string>>): Promise<{ cands: Candidate[]; checked: string[] }>;
   /** この回に外部 API をどれだけ使ったか（ログ用） */
   usage?(): Record<string, unknown>;
+  /** 確かめる用：JAN の出品をまとめずに返す */
+  offers?(code: string): Promise<{ shop: string; price: number; ship: number; regularPrice?: number; listPrice?: number; title: string }[]>;
   /** 候補を、売り手をまたいで同じ物と分かる ID（JAN、ゲームの ID など）に解決する */
   resolve(c: Candidate): Promise<{ key: string; title: string } | undefined>;
   /** ID から売り手ごとの価格などを集める */
