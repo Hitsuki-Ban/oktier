@@ -50,7 +50,7 @@ crons = ["10 */3 * * *", "0 1-23/3 * * *"]
 # 公開 URL（楽天 API の Referer チェックと、アプリ登録の「WebサイトURL」に合わせる）
 SITE_URL = "https://oktier.hitsuki.space"
 # 楽天の新エンドポイント（2026 年移行後）。仕様が変わったらここだけ直す。
-RAKUTEN_SEARCH_URL = "https://openapi.rakuten.co.jp/ichibams/api/IchibaItem/Search/20220601"
+RAKUTEN_SEARCH_URL = "https://openapi.rakuten.co.jp/ichibams/api/IchibaItem/Search/20260701"
 RAKUTEN_RANKING_URL = "https://openapi.rakuten.co.jp/ichibaranking/api/IchibaItem/Ranking/20220601"
 YAHOO_SEARCH_URL = "https://shopping.yahooapis.jp/ShoppingWebService/V3/itemSearch"
 OPENAI_MODEL = "gpt-5-mini"
