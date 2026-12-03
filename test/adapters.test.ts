@@ -108,3 +108,12 @@ describe('Keepa の履歴の縮め方', () => {
     expect(cleanTitle('12/6までP最大11倍 国産 もち麦 900g ポイント消化 ギフトにも。 ポイント利用')).toBe('国産 もち麦 900g');
   });
 });
+
+describe('Keepa の履歴の縮め方（Amazon が今だけ値上げ中）', () => {
+  it('今日の Amazon が普段より高いときは、普段の値段を基準にする', () => {
+    const o = (shop: 'a' | 'y', price: number, past?: [number, number][]) => ({ shop, title: 't', url: 'u', price, points: 0, ship: 0, shipKnown: true, past });
+    const past: [number, number][] = Array.from({ length: 60 }, (_, i) => [i, 11500]);
+    const a = aggregate([o('a', 17956, past), o('y', 12800)]);
+    expect(a.past?.[0][1]).toBe(11500); // Yahoo! は Amazon の普段より高い → 縮めない
+  });
+});

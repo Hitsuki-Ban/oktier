@@ -214,6 +214,9 @@ async function load() {
   try {
     const res = await fetch('/api/tiers');
     st.data = await res.json();
+    // 追跡を始めたばかり（大半が 3 日以内）のうちは、全部が NEW になって意味が無いので付けない
+    const its = st.data.items ?? [];
+    if (its.filter((it) => it.c.nw).length > its.length / 2) for (const it of its) it.c.nw = false;
     // 投票済みの分はサーバーの数に含まれているので、二重に足さない
     if (!st.data.demo) for (const it of st.data.items) if (st.voted.has(it.c.id) && it.v > 0) it.v -= 1;
   } catch {

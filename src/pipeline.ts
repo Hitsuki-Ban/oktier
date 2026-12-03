@@ -264,11 +264,11 @@ export async function buildAndStore(env: Env) {
   // まだ 1 件も無いうち（最初の取得前）は書き込まず、デモデータを出したままにする
   if (results.length) await env.KV.put('tiers', buildTiers(results, sale, now, { scoring: scoringOf(d) }));
 
-  // 上位に出ていて、まだ AI の説明が無い品目を補う
+  // 上位か TRAP に出ていて、まだ AI の説明が無い品目を補う（短い名前で見せたいもの）
   if (env.OPENAI_API_KEY) {
     const { results: need } = await env.DB.prepare(
       `SELECT id FROM products WHERE last_refresh > ? AND metrics IS NOT NULL AND (ai_at IS NULL OR ai_at < ?)
-         AND json_extract(metrics, '$.D') >= 45 ORDER BY json_extract(metrics, '$.D') DESC LIMIT ?`
+         AND (json_extract(metrics, '$.D') >= 45 OR json_extract(metrics, '$.trap') IS NOT NULL) ORDER BY json_extract(metrics, '$.D') DESC LIMIT ?`
     ).bind(now - 86400, now - 30 * 86400, num(env.ENRICH_PER_RUN, 20)).all<{ id: number }>();
     await sendAll(env, need.map((r): Job => ({ type: 'enrich', productId: r.id })));
   }

@@ -61,6 +61,7 @@ export function pickJan(title: string, price: number, hits: Offer[]): string | u
 
 /**
  * 履歴を持つ売り手（Keepa の Amazon）の過去の価格を、今日の実質最安に合わせて縮める。
+ * 他店の過去の価格は分からないので、Amazon と他店の差はいつも同じとみなす（店の違いを値下げと見なさない、控えめな見方）。
  * Amazon が他店より普段から高い商品で、「他店の方が安い」だけを値下げと見なさないため。
  * （Amazon が最安なら縮めない。今日 Amazon の出品が無ければ使わない）
  */
@@ -69,7 +70,10 @@ export function scalePast(offers: Offer[], sellers: SellerBest[]): [number, numb
   if (!src?.past || !sellers.length) return undefined;
   const own = sellers.find((s) => s.seller === src.shop);
   if (!own) return undefined;
-  const r = Math.min(1, effective(sellers[0]) / effective(own));
+  // 基準にする Amazon の価格：今日の価格と過去 90 日の中央値の低い方（Amazon が今だけ値上げ中のとき、縮めすぎないため）
+  const recent = median(src.past.slice(-90).map(([, p]) => p));
+  const ref = Math.min(effective(own), recent ?? Infinity);
+  const r = Math.min(1, effective(sellers[0]) / ref);
   return r === 1 ? src.past : src.past.map(([t, p]) => [t, Math.round(p * r)]);
 }
 
