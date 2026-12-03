@@ -105,11 +105,13 @@ section{display:flex;flex-direction:column;gap:10px}
 /* アリ：画像の右上に重ねる（リンクの中には入れない） */
 .ari{position:absolute;top:12px;right:12px;z-index:2;display:flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:0;border:0;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .ab{position:relative;display:inline-flex;align-items:center;gap:3px;height:34px;min-width:34px;padding:0 8px;justify-content:center;border-radius:999px;background:#fff;color:var(--ink);box-shadow:0 1px 0 1.5px var(--ink);transition:transform .12s cubic-bezier(.3,1.6,.5,1),background .15s,color .15s}
+.al{font-size:13px;font-weight:900;line-height:1;letter-spacing:.02em}
 .an{font-size:14px;line-height:1}
 .an:empty{display:none}
 .ic{display:block;transition:transform .2s}
 @media (hover:hover){.ari:hover .ab{transform:translateY(-1px) rotate(-6deg);box-shadow:0 2px 0 1.5px var(--ink)}}
 .ari:active .ab{transform:scale(.88)}
+/* 押した状態：蟻を塗りつぶし、地を黒・文字と蟻を強調色に（動きが無くても分かるように） */
 .ari[aria-pressed=true] .ab{background:var(--ink);color:var(--A);--fill:1}
 .ari.boom .ic{animation:boom .5s cubic-bezier(.3,1.7,.5,1)}
 .ari.boom .an{animation:tick .35s ease-out}

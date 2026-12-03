@@ -14,7 +14,8 @@ const ARROW = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" strok
 const CHEV = '<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
 const CLOSE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
 const TAG = '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#9A9486" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg>';
-const THUMB = '<svg class="ic" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 21H4a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3m0 10V11m0 10h9.3a2 2 0 0 0 2-1.6l1.4-7A2 2 0 0 0 17.7 10H14V5.5A2.5 2.5 0 0 0 11.5 3L7 11" fill="currentColor" fill-opacity="var(--fill,0)" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>';
+// アリ（上から見た蟻：頭・胸・腹と 6 本の脚・触角）。押すと塗りつぶす（--fill）
+const ANT = '<svg class="ic" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor" fill-opacity="var(--fill,0)" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.6 3 9 1M13.4 3 15 1M10.3 9.3 5.5 6.8M10.1 10.6H4.6M10.4 11.8l-4.2 3.6M13.7 9.3l4.8-2.5M13.9 10.6h5.5M13.6 11.8l4.2 3.6" fill="none"/><circle cx="12" cy="4.8" r="2.1"/><ellipse cx="12" cy="10.5" rx="1.7" ry="2.1"/><ellipse cx="12" cy="17.8" rx="3.3" ry="4.2"/></svg>';
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
@@ -133,7 +134,7 @@ function cardHtml(it) {
       </span>
       <span class="ttl">${kind ? `<span class="kind">${esc(kind)}</span>` : ''}<span class="nm">${esc(qname(it))}</span></span>
     </a>
-    <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="アリ（${n}票）"><span class="ab">${THUMB}<span class="an num">${n || ''}</span></span></button>
+    <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="アリ（巣に保存）" title="アリ（巣に保存）"><span class="ab">${ANT}<span class="al">アリ</span><span class="an num">${n || ''}</span></span></button>
     <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p></div>
     <div class="pw">
       <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}、実質${off(c)}%安い。店舗別の価格と詳しい情報を${open ? '閉じる' : '開く'}">
@@ -244,7 +245,6 @@ function vote(btn, id) {
   const it = st.data.items.find((x) => x.c.id === id);
   const n = it ? votes(it) : 0;
   btn.setAttribute('aria-pressed', String(on));
-  btn.setAttribute('aria-label', `アリ（${n}票）`);
   btn.querySelector('.an').textContent = n || '';
   btn.classList.remove('boom', 'undo');
   void btn.offsetWidth; // アニメーションをやり直す
