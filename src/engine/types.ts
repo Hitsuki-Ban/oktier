@@ -31,6 +31,7 @@ export interface PeriodHint { source: string; start: number; end: number }
 export interface Collected {
   sellers: SellerBest[];       // 実質価格の安い順
   marketMedian?: number;       // 出品価格の中央値（履歴が無いうちの普段価格の代わり）
+  packQty?: number;            // 比べている出品が何個分か（1 個の出品が無く、まとめ売りだけのとき）
   regular?: number;            // 売り手の「通常価格」の中央値
   listPrice?: number;          // 参考価格
   rating?: number;
@@ -75,6 +76,8 @@ export interface Domain {
   deals?(limit: number, known: (codes: string[]) => Promise<Set<string>>): Promise<{ cands: Candidate[]; checked: string[] }>;
   /** この回に外部 API をどれだけ使ったか（ログ用） */
   usage?(): Record<string, unknown>;
+  /** 確かめる用：JAN の出品をまとめずに返す */
+  offers?(code: string): Promise<{ shop: string; price: number; ship: number; regularPrice?: number; listPrice?: number; title: string }[]>;
   /** 候補を、売り手をまたいで同じ物と分かる ID（JAN、ゲームの ID など）に解決する */
   resolve(c: Candidate): Promise<{ key: string; title: string } | undefined>;
   /** ID から売り手ごとの価格などを集める */

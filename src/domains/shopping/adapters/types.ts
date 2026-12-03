@@ -27,6 +27,8 @@ export interface Offer {
   period?: { start: number; end: number };
   /** 過去の日ごとの価格 [日の始まりの UNIX 秒, 円]（Keepa のように履歴を持つデータ源だけ） */
   past?: [number, number][];
+  /** 何個分か（データ源が数を持つとき。無ければ商品名から読む） */
+  qty?: number;
 }
 
 /** ランキング上の 1 件（探索の起点） */

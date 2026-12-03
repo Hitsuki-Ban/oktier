@@ -109,6 +109,12 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
 
     usage: () => ({ ...usage, yahoo: { ...usage.yahoo, max: Number.isFinite(usage.yahoo.max) ? usage.yahoo.max : null } }),
 
+    /** 確かめる用：JAN の出品をまとめずにそのまま返す */
+    async offers(jan: string): Promise<Offer[]> {
+      const settled = await Promise.allSettled(shops.map((a) => a.offersByJan(jan)));
+      return settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+    },
+
     async collect(jan): Promise<Collected> {
       // Yahoo! が止まっている回は、Amazon だけの値で上書きしないよう取得ごと飛ばす（Keepa のトークンも使わない）
       if (yahoo && (usage.yahoo.stopped || usage.yahoo.calls >= usage.yahoo.max)) throw new SkipError('Yahoo! が止まっているので価格の取得を飛ばす');
