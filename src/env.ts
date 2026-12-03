@@ -24,6 +24,9 @@ export interface Env {
   KEEPA_API_KEY?: string;
   KEEPA_RESERVE?: string;
   KEEPA_MISS_DAYS?: string;
+  DISCOVER_WORDS_PER_GENRE?: string;
+  JOB_BATCH?: string;
+  BUILD_LIMIT?: string;
   KEEPA_URL?: string;
   ADMIN_TOKEN?: string;
   VOTE_SALT?: string;

@@ -104,7 +104,7 @@ export class YahooAdapter implements ShopAdapter {
   }
 
   offersByJan(jan: string): Promise<Offer[]> {
-    return this.call({ jan_code: jan, results: '50', sort: '+price' });
+    return this.call({ jan_code: jan, results: '20', sort: '+price' }); // 同じ JAN の安い順 20 件で足りる（応答を小さくして CPU を節約）
   }
 
   /** 探索用：言葉で検索し、レビュー件数の多い順（人気の目安）に返す */

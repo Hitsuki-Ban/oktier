@@ -55,9 +55,16 @@ RAKUTEN_RANKING_URL = "https://openapi.rakuten.co.jp/ichibaranking/api/IchibaIte
 YAHOO_SEARCH_URL = "https://shopping.yahooapis.jp/ShoppingWebService/V3/itemSearch"
 OPENAI_MODEL = "gpt-5-mini"
 # 1 回の取得で更新する商品数 / 探索するジャンル数（Queues 無料枠 1 万 ops/日に収める）
-REFRESH_PER_RUN = "200"
-DISCOVER_GENRES_PER_RUN = "4"
+REFRESH_PER_RUN = "900"
+DISCOVER_GENRES_PER_RUN = "16"
 ENRICH_PER_RUN = "20"
+# 楽天なしの探索で、1 ジャンル 1 回に使う検索語の数（1 語 = Yahoo! 1 回）
+DISCOVER_WORDS_PER_GENRE = "2"
+# 解決・価格更新を 1 メッセージに何件まとめるか（Queues の無料枠 1 日 1 万 ops 対策）。
+# 無料プランで CPU 超過（Exceeded CPU）が出たら 2〜3 に下げる。Workers Paid なら 10 まで上げてよい
+JOB_BATCH = "4"
+# Tier の組み立てで読む最大件数（無料プランの CPU 10ms 対策）
+BUILD_LIMIT = "1500"
 # 送料別で金額が不明なときに足す見込み送料（円）
 SHIPPING_ESTIMATE = "660"
 # Keepa のトークン残りがこれより少なければ Keepa を呼ばない（Yahoo!・楽天だけで続ける）
