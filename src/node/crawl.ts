@@ -9,6 +9,7 @@ import type { Env } from '../env';
 import type { Job } from '../jobs';
 import { jstDay, nowSec } from '../engine';
 import { redact } from '../lib/http';
+import { enrich, type AiInfo, type Effort } from '../ai';
 import { domainFrom } from '../domain';
 import { buildAndStore, runJob, scheduleCrawl } from '../pipeline';
 import { d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
@@ -62,7 +63,7 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const mode = (['probe', 'build', 'dry', 'aicompare'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   const started = Date.now();
@@ -108,6 +109,37 @@ async function main() {
     OPENAI_API_KEY: e.OPENAI_API_KEY || undefined,
     KEEPA_API_KEY: e.KEEPA_API_KEY || undefined
   } as unknown as Env;
+
+  if (mode === 'aicompare') {
+    // AI 補足のモデル・reasoning_effort を比べる（読むだけ。D1・KV には書かない）。
+    // 画面に出ている上位の品目について、今の AI 情報と、AI_COMPARE（例 "gpt-6-luna:none,gpt-6-luna:low"）の各設定の結果を並べる
+    const key = env.OPENAI_API_KEY;
+    if (!key) throw new Error('OPENAI_API_KEY がありません');
+    const n = Number(e.AI_COMPARE_N ?? 10);
+    const confs = (e.AI_COMPARE ?? 'gpt-6-luna:low').split(',').map((s: string) => s.trim().split(':') as [string, Effort]);
+    const rows = db.db.prepare(
+      `SELECT id, title, root_genre, leaf_genre, card, ai FROM products WHERE ai IS NOT NULL AND card IS NOT NULL AND metrics IS NOT NULL
+         ORDER BY (json_extract(ai, '$.virtual') = 1 OR json_extract(ai, '$.accessory') = 1) DESC, json_extract(metrics, '$.D') DESC LIMIT ?`
+    ).all(n) as { id: number; title: string; root_genre: string | null; leaf_genre: string | null; card: string; ai: string }[];
+    const fmt = (a: AiInfo | null) => (a ? `${a.name}｜${a.kind}｜v=${a.virtual ? 1 : 0} a=${a.accessory ? 1 : 0}｜${a.ser}` : '（失敗）');
+    const stat: Record<string, { ok: number; ms: number; long: number }> = {};
+    for (const r of rows) {
+      const card = JSON.parse(r.card);
+      const input = { title: r.title, genre: r.leaf_genre ?? r.root_genre ?? '', description: card.desc, price: card.sh?.[0]?.p ?? 0 };
+      log(`#${r.id} ${r.title.slice(0, 60)}`);
+      log(`  今      : ${fmt(JSON.parse(r.ai) as AiInfo)}`);
+      for (const [model, effort] of confs) {
+        const t = Date.now();
+        const a = await enrich(key, model, input, effort).catch((err) => { log(`  ${model}:${effort} エラー: ${redact(String(err))}`); return null; });
+        const k = `${model}:${effort}`;
+        const s = (stat[k] ??= { ok: 0, ms: 0, long: 0 });
+        s.ms += Date.now() - t; if (a) s.ok++; if (a && [...a.name].length > 20) s.long++;
+        log(`  ${k.padEnd(8)}: ${fmt(a)}（${Date.now() - t}ms）`);
+      }
+    }
+    for (const [k, s] of Object.entries(stat)) log(`集計 ${k}: 成功 ${s.ok}/${rows.length}、平均 ${Math.round(s.ms / rows.length)}ms、20 字を超えた名前 ${s.long}`);
+    return;
+  }
 
   if (mode === 'probe') {
     // 読み込みと書き込みの通り道だけ確かめる（外部 API は呼ばない・本番の行は変えない）
