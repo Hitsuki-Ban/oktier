@@ -212,7 +212,7 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   const ai = p.ai ? (JSON.parse(p.ai) as { name?: string; desc?: string }) : null;
   const rootGenre = p.root_genre ?? col.rootGenre ?? 'その他';
   const card = makeCard({
-    id: p.id, key: p.item_key, title: ai?.name || p.title, image: col.image ?? p.image ?? undefined, rootGenre,
+    id: p.id, key: p.item_key, title: ai?.name || p.title, originalTitle: p.title, image: col.image ?? p.image ?? undefined, rootGenre,
     leafGenre: col.leafGenre ?? p.leaf_genre ?? undefined, firstSeen: p.first_seen, now,
     rating: col.rating, reviews: col.reviews, rank, sellers: col.sellers, links: col.links, hist, m, listPrice: col.listPrice,
     description: ai?.desc || col.description?.slice(0, 120)
@@ -253,7 +253,7 @@ async function enrichProduct(env: Env, productId: number) {
     title: p.title, genre: p.leaf_genre ?? p.root_genre ?? '', description: card.desc, price: card.sh?.[0]?.p ?? 0
   });
   if (!info) return;
-  if (info.name) card.n = info.name;
+  if (info.name) { card.on = p.title !== info.name ? p.title : undefined; card.n = info.name; }
   if (info.desc) card.desc = info.desc;
   await env.DB.prepare('UPDATE products SET ai = ?, ai_at = ?, ser = ?, card = ? WHERE id = ?')
     .bind(JSON.stringify(info), nowSec(), info.ser === 'unknown' ? null : info.ser, JSON.stringify(card), p.id).run();
@@ -296,13 +296,18 @@ export async function buildAndStore(env: Env) {
   const now = nowSec();
   const sale = await detectSale(env);
   const { results } = await env.DB.prepare(
-    `SELECT p.id, COALESCE(p.root_genre, 'その他') AS genre, p.metrics, p.card, p.ai, p.ser,
-            COALESCE(json_extract(p.card, '$.rc'), 0) AS reviews, COALESCE(v.n, 0) AS votes
+    `SELECT p.id, COALESCE(p.root_genre, 'その他') AS genre, p.metrics, p.card, p.ai, p.ser, p.title, p.leaf_genre AS leaf,
+            COALESCE(json_extract(p.card, '$.rc'), 0) AS reviews, COALESCE(v.n, 0) AS votes, COALESCE(json_array_length(p.card, '$.sh'), 1) AS shops
        FROM products p LEFT JOIN (SELECT product_id, COUNT(*) AS n FROM votes GROUP BY product_id) v ON v.product_id = p.id
       WHERE p.last_refresh > ? AND p.card IS NOT NULL AND p.metrics IS NOT NULL
       ORDER BY (json_extract(p.metrics, '$.trap') IS NOT NULL) DESC, json_extract(p.metrics, '$.D') DESC
       LIMIT ?`
-  ).bind(now - 3 * 86400, num(env.BUILD_LIMIT, 1500)).all<BuildRow>();
+  ).bind(now - 3 * 86400, num(env.BUILD_LIMIT, 1500)).all<BuildRow & { title: string; leaf: string | null }>();
+  // 実体のない物・付属品の見当（AI の判定があれば優先）
+  for (const r of results) {
+    const k = d.classify?.({ title: r.title, leaf: r.leaf, ai: r.ai ? JSON.parse(r.ai) : null });
+    if (k) { r.virtual = k.virtual; r.accessory = k.accessory; }
+  }
   // 追跡が増えても Worker の CPU（無料プランは 10ms）に収まるよう、お得度の高い順・TRAP を優先して BUILD_LIMIT 件だけ読む。
   // 画面に出すのは各 Tier の上限（S120・A200・B200・C150・TRAP40）までなので足りる。
 
@@ -317,11 +322,12 @@ export async function buildAndStore(env: Env) {
   // まだ 1 件も無いうち（最初の取得前）は書き込まず、デモデータを出したままにする
   if (results.length) await env.KV.put('tiers', buildTiers(results, sale, now, { scoring: scoringOf(d) }));
 
-  // 上位か TRAP に出ていて、まだ AI の説明が無い品目を補う（短い名前で見せたいもの）
+  // 画面に出る品目に、短い名前・種類・性質（AI）を補う。まだ無い物、古い物、種類（kind）を持たない古い形式の物。TRAP と上位から
   if (env.OPENAI_API_KEY) {
     const { results: need } = await env.DB.prepare(
-      `SELECT id FROM products WHERE last_refresh > ? AND metrics IS NOT NULL AND (ai_at IS NULL OR ai_at < ?)
-         AND (json_extract(metrics, '$.D') >= 45 OR json_extract(metrics, '$.trap') IS NOT NULL) ORDER BY json_extract(metrics, '$.D') DESC LIMIT ?`
+      `SELECT id FROM products WHERE last_refresh > ? AND metrics IS NOT NULL AND card IS NOT NULL
+         AND (ai_at IS NULL OR ai_at < ? OR json_extract(ai, '$.kind') IS NULL)
+       ORDER BY (json_extract(metrics, '$.trap') IS NOT NULL) DESC, json_extract(metrics, '$.D') DESC LIMIT ?`
     ).bind(now - 86400, now - 30 * 86400, num(env.ENRICH_PER_RUN, 20)).all<{ id: number }>();
     await sendAll(env, need.map((r): Job => ({ type: 'enrich', productId: r.id })));
   }

@@ -204,8 +204,47 @@ export function reasonOf(m: Metrics, ser: Series, tier: Tier, reviews: number, c
   return m.P >= 60 ? '高評価の売れ筋が本物の値下げ' : '本物の値下げ';
 }
 
-export interface Scored { id: number; genre: string; m: Metrics; ser: Series; reviews: number }
-export interface Final { V: number; S: number; tier: Tier; reason: string }
+export interface Scored {
+  id: number; genre: string; m: Metrics; ser: Series; reviews: number;
+  /** 実体のない物（サービス・回線・チャージ・ギフト券など） */
+  virtual?: boolean;
+  /** 特定の製品・サービスに依存する付属品 */
+  accessory?: boolean;
+  /** 価格を比べられた売り手の数 */
+  shops?: number;
+}
+
+/**
+ * S・A は「物として本当に値下がりした」と言える物だけにする。
+ *  - 実体のない物・特定の製品に依存する付属品は最高 B
+ *  - S は価格履歴があり、2 店以上で比べられた物だけ（それ以外は最高 A）
+ */
+export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm'>): Tier {
+  if (t === 'T' || t === 'C') return t;
+  if ((it.virtual || it.accessory) && (t === 'S' || t === 'A')) return 'B';
+  if (t === 'S' && (it.m.usualSrc !== 'history' || (it.shops ?? 1) < 2)) return 'A';
+  return t;
+}
+export interface Final { V: number; S: number; tier: Tier; reason: string; short: string }
+
+/** カードに出す短い理由の上限（全角）。幅 320px の 2 列でも 2 行に収まる長さ */
+export const SHORT_MAX = 16;
+const SHORT: [RegExp, string][] = [
+  [/^セール直前の\d+週間だけ値上げしてから値下げ$/, '直前に値上げ→値下げ'],
+  [/^参考価格が高いだけ.*$/, '参考価格だけ高い'],
+  [/^割引は大きいが、レビューの評価が弱い$/, '割引大・評価が弱い'],
+  [/^ニッチ分野の上位品が本物の値下げ$/, 'ニッチ上位品が値下げ'],
+  [/^割引は小さめだが、高評価の定番$/, '高評価の定番・小幅値下げ'],
+  [/^(最安値|安い)だが(.+)$/, '$1だが$2']
+];
+/** カード用の短い理由：括弧の補足を外し、長い文は決まった短文に。それでも長ければ読点の前まで */
+export function shortReason(reason: string): string {
+  let s = reason;
+  for (const [re, to] of SHORT) if (re.test(s)) { s = s.replace(re, to); break; }
+  s = s.replace(/（[^）]*）/g, '').trim();
+  if ([...s].length > SHORT_MAX) s = s.split('、')[0];
+  return [...s].slice(0, SHORT_MAX).join('');
+}
 
 /** 同じジャンルの中での位置（同類比 V）を足して、総合スコアと Tier を決める */
 export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING): Map<number, Final> {
@@ -224,8 +263,11 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
     const adj = it.ser === 'old' ? (it.m.real >= 0.3 ? -5 : -15) : it.ser === 'new' ? 5 : 0;
     const V = clamp(peer + adj);
     const S = w.D * it.m.D + w.Q * it.m.Q + w.P * it.m.P + w.V * V;
-    const tier = tierOf(it.m, S, cfg);
-    out.set(it.id, { V, S, tier, reason: reasonOf(it.m, it.ser, tier, it.reviews, cfg) });
+    const tier = capTier(tierOf(it.m, S, cfg), it);
+    const reason = tier !== 'T' && it.virtual ? 'サービス・チャージ類（物の値下げではない）'
+      : tier !== 'T' && it.accessory ? '特定の製品向けの付属品'
+      : reasonOf(it.m, it.ser, tier, it.reviews, cfg);
+    out.set(it.id, { V, S, tier, reason, short: shortReason(reason) });
   }
   return out;
 }

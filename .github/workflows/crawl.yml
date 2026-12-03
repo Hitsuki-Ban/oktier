@@ -47,7 +47,7 @@ jobs:
           CRAWL_DISCOVER_WORDS_PER_GENRE: '2'
           CRAWL_DEALS_PER_RUN: '20'
           CRAWL_YAHOO_CALLS_PER_RUN: '600'
-          CRAWL_ENRICH_PER_RUN: '30'
+          CRAWL_ENRICH_PER_RUN: '60'
           CRAWL_BUILD_LIMIT: '20000'
           D1_WRITES_PER_DAY: '85000'
           D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}

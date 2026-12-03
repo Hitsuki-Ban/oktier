@@ -4,6 +4,12 @@ import { getJson } from './lib/http';
 
 export interface AiInfo {
   name: string;
+  /** 商品の種類（「ルーター」「イヤホン」など、カードのバッジ） */
+  kind: string;
+  /** 実体のない物（サービス・回線・チャージ・ギフト券など） */
+  virtual: boolean;
+  /** 特定の製品・サービス専用の付属品・交換部品・追加チャージ */
+  accessory: boolean;
   tags: string[];
   desc: string;
   specs: [string, string][];
@@ -12,7 +18,10 @@ export interface AiInfo {
 
 const SYSTEM = `あなたは日本の通販商品の情報を短く整理する編集者です。
 与えられた商品名と説明から、次の JSON だけを返してください。
-{"name": 商品名を全角20字以内に（ブランド名と型番の要点。宣伝文句・送料・ポイントの話は入れない）,
+{"name": 何の商品か一目で分かる短い名前を全角20字以内で（「ブランド＋商品の種類＋特徴1つ」の形。例「TP-Link Wi-Fi 6 ルーター」「アイリスオーヤマ 単機能レンジ 17L」。宣伝文句・送料・ポイント・型番や検索語の羅列は入れない）,
+ "kind": 商品の種類を一般名詞1語で、全角8字以内（例「ルーター」「イヤホン」「電子レンジ」「WiFiレンタル」）,
+ "virtual": 形のある商品でなければ true（レンタル、回線、データチャージ、ギフト券、ポイント、会員権、利用券、ダウンロード版、保証・工事などのサービス）。物なら false,
+ "accessory": 特定の製品・サービス専用の付属品・交換部品・追加チャージなら true（例: 特定機種のケース、交換用フィルター）。単体で使える物なら false,
  "tags": 特徴を表す短い語を最大4つ（各8字以内）,
  "desc": どんな人・場面に向くかを60字以内で1文,
  "specs": [["項目","値"], ...] 主な仕様を最大3つ（説明文に書いてあることだけ。推測しない）,
@@ -28,6 +37,9 @@ export function parseAi(text: string): AiInfo | null {
       : [];
     return {
       name: str(j.name, 30),
+      kind: str(j.kind, 10),
+      virtual: j.virtual === true,
+      accessory: j.accessory === true,
       tags: Array.isArray(j.tags) ? j.tags.map((t: unknown) => str(t, 10)).filter(Boolean).slice(0, 4) : [],
       desc: str(j.desc, 80),
       specs,

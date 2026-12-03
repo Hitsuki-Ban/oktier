@@ -9,6 +9,7 @@ import { YahooAdapter } from './adapters/yahoo';
 import { GENRES, wordsFor } from './genres';
 import { aggregate, cleanTitle, pickJan } from './match';
 import { saleName } from './saleNames';
+import { classify } from './kind';
 import { usage } from './usage';
 
 export interface ShoppingConfig {
@@ -128,6 +129,7 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
     },
 
     saleName,
+    classify,
   };
 }
 
