@@ -321,6 +321,13 @@ document.addEventListener('click', (e) => {
     case 'ari': vote(btn, id); break;
   }
 });
+// 商品画像が読めなかったら、壊れた画像の印ではなく、タグの絵に替える
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement) || !img.closest('.ph, .sh-ph')) return;
+  img.insertAdjacentHTML('afterend', TAG);
+  img.remove();
+}, true);
 $('#sheet').addEventListener('cancel', (e) => { e.preventDefault(); closeSheet(); });
 $('#sheet').addEventListener('close', () => { lastFocus?.focus?.(); });
 const toggle = (key, el, field) => el.addEventListener('click', () => {
