@@ -1,16 +1,90 @@
-import { describe, expect, it } from 'vitest';
-import { AI_SCHEMA, parseAi } from '../src/ai';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AI_SCHEMA, KINDS, PROMPT_VERSION, SYSTEM, brandForms, buildInput, enrich, parseAi, validate, width, type AiInfo, type Facts } from '../src/ai';
+
+const base = { name: 'TP-Link Wi-Fi 6 ルーター', brand: 'TP-Link', kind: 'ルーター', virtual: false, accessory: false, tags: ['Wi-Fi 6'], desc: '家の回線を速くしたい人に', specs: [], ser: 'new', confidence: 'high' };
+const facts: Facts = {
+  title: '【送料無料】TP-Link WiFi ルーター Archer AX23 AX1800',
+  detail: { brand: { v: 'TP-Link', src: 'amazon' }, model: { v: 'Archer AX23', src: 'amazon' }, category: { v: 'パソコン > ネットワーク > ルーター', src: 'yahoo' } },
+  jan: '4897098687918',
+  price: 6980
+};
 
 describe('AI の応答を読む', () => {
   it('構造化出力の仕様（{k, v}）も、前の形（[項目, 値]）も読む', () => {
-    const base = { name: 'TP-Link Wi-Fi 6 ルーター', kind: 'ルーター', virtual: false, accessory: false, tags: ['Wi-Fi 6'], desc: '家の回線を速くしたい人に', ser: 'new' };
     expect(parseAi(JSON.stringify({ ...base, specs: [{ k: '規格', v: 'Wi-Fi 6' }, { k: '', v: 'x' }] }))?.specs).toEqual([['規格', 'Wi-Fi 6']]);
     expect(parseAi(JSON.stringify({ ...base, specs: [['規格', 'Wi-Fi 6']] }))?.specs).toEqual([['規格', 'Wi-Fi 6']]);
     expect(parseAi('{"name":')).toBeNull();
   });
 
-  it('スキーマは strict で、必須の項目がそろっている', () => {
+  it('スキーマは strict で、必須の項目がそろい、種類は一覧（その他を含む）から選ぶ', () => {
     expect(AI_SCHEMA.strict).toBe(true);
     expect([...AI_SCHEMA.schema.required].sort()).toEqual(Object.keys(AI_SCHEMA.schema.properties).sort());
+    expect(AI_SCHEMA.schema.properties.kind.enum).toContain('その他');
+    expect(KINDS.length).toBeGreaterThanOrEqual(55);
+    expect(new Set(KINDS).size).toBe(KINDS.length);
+  });
+
+  it('指示は商品によらず同じ（キャッシュが効くよう、事実はユーザー側にだけ入る）', () => {
+    expect(SYSTEM).not.toContain(facts.title);
+    for (const k of KINDS) expect(SYSTEM).toContain(k);
+  });
+});
+
+describe('入力', () => {
+  it('見出しと出典つきの行にする', () => {
+    const s = buildInput(facts);
+    expect(s.split('\n')).toEqual([
+      '商品名(元): 【送料無料】TP-Link WiFi ルーター Archer AX23 AX1800',
+      'ブランド: TP-Link 〔Amazon〕',
+      '型番: Archer AX23 〔Amazon〕',
+      'カテゴリ: パソコン > ネットワーク > ルーター 〔Yahoo〕',
+      'JAN: 4897098687918',
+      '価格: 6980円'
+    ]);
+  });
+  it('事実にカテゴリが無ければジャンル名を使う', () => {
+    expect(buildInput({ title: 'x', genre: '家電 > 掃除機' })).toContain('カテゴリ: 家電 > 掃除機');
+  });
+});
+
+describe('検査', () => {
+  it('幅は全角 1、半角 0.5', () => {
+    expect(width('TP-Link')).toBe(3.5);
+    expect(width('電子レンジ')).toBe(5);
+  });
+  it('ブランドの表記ゆれ（括弧の英語表記）と、ブランドなしの扱い', () => {
+    expect(brandForms('アイリスオーヤマ(IRIS OHYAMA)')).toEqual(expect.arrayContaining(['アイリスオーヤマ', 'irisohyama']));
+    expect(brandForms('ノーブランド品')).toEqual([]);
+    expect(validate({ ...base, name: 'IRIS OHYAMA 電子レンジ 17L' } as AiInfo, { title: 'x', detail: { brand: { v: 'アイリスオーヤマ(IRIS OHYAMA)', src: 'amazon' } } })).toEqual([]);
+  });
+  it('長すぎる名前・ブランドの無い名前・一覧に無い種類を見つける', () => {
+    expect(validate(base as AiInfo, facts)).toEqual([]);
+    expect(validate({ ...base, name: 'TP-Link 高速で安定したWi-Fi 6対応のデュアルバンドルーター' } as AiInfo, facts)[0]).toMatch(/長い/);
+    expect(validate({ ...base, name: 'Wi-Fi 6 ルーター' } as AiInfo, facts)).toEqual(['名前にブランドが無い']);
+    expect(validate({ ...base, kind: 'ネット機器' } as AiInfo, facts)[0]).toMatch(/一覧に無い/);
+  });
+});
+
+describe('作り方', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const reply = (o: object) => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(o) } }], usage: { prompt_tokens: 1200, completion_tokens: 80, prompt_tokens_details: { cached_tokens: 1024 } } }));
+
+  it('検査に通らなければ medium で 1 回だけやり直す', async () => {
+    const bodies: { reasoning_effort: string; verbosity: string; prompt_cache_key: string }[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_u: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return bodies.length === 1 ? reply({ ...base, name: 'Wi-Fi 6 ルーター' }) : reply(base);
+    }));
+    const a = await enrich('k', 'gpt-6-luna', facts);
+    expect(bodies.map((b) => b.reasoning_effort)).toEqual(['low', 'medium']);
+    expect(bodies[0].verbosity).toBe('low');
+    expect(bodies[0].prompt_cache_key).toContain(PROMPT_VERSION);
+    expect(a).toMatchObject({ name: 'TP-Link Wi-Fi 6 ルーター', confidence: 'high', effort: 'medium', pv: PROMPT_VERSION, model: 'gpt-6-luna' });
+  });
+
+  it('やり直しても通らなければ、名前は空（元の商品名のまま）にして confidence を low にする', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => reply({ ...base, name: 'Wi-Fi 6 ルーター' })));
+    const a = await enrich('k', 'gpt-6-luna', facts);
+    expect(a).toMatchObject({ name: '', confidence: 'low', issues: ['名前にブランドが無い'] });
   });
 });

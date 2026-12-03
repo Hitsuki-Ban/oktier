@@ -1,6 +1,6 @@
 // 取得パイプライン（Cloudflare 層）：cron でジョブを積み、Queue で 1 件ずつ処理し、cron で Tier を組み立てる。
 // ドメイン（通販・ゲームなど）の違いは Domain 越しにだけ扱う。ここにはショップ名も API も出てこない。
-import { enrich, type Effort } from './ai';
+import { enrich, PROMPT_VERSION, type Effort, type Facts } from './ai';
 import { domainFrom, scoringOf } from './domain';
 import {
   buildTiers, computeMetrics, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
@@ -220,8 +220,8 @@ export async function refresh(env: Env, d: Domain, productId: number) {
 
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare(
-      'UPDATE products SET last_refresh = ?, hist = ?, metrics = ?, card = ?, image = COALESCE(?, image), root_genre = ?, leaf_genre = COALESCE(?, leaf_genre) WHERE id = ?'
-    ).bind(now, JSON.stringify(hist), JSON.stringify(m), JSON.stringify(card), col.image ?? null, rootGenre, col.leafGenre ?? null, p.id)
+      'UPDATE products SET last_refresh = ?, hist = ?, metrics = ?, card = ?, image = COALESCE(?, image), root_genre = ?, leaf_genre = COALESCE(?, leaf_genre), detail = COALESCE(?, detail) WHERE id = ?'
+    ).bind(now, JSON.stringify(hist), JSON.stringify(m), JSON.stringify(card), col.image ?? null, rootGenre, col.leafGenre ?? null, col.detail && Object.keys(col.detail).length ? JSON.stringify(col.detail) : null, p.id)
   ];
   for (const s of col.sellers) {
     stmts.push(env.DB.prepare(
@@ -245,18 +245,32 @@ export async function refresh(env: Env, d: Domain, productId: number) {
 
 async function enrichProduct(env: Env, productId: number) {
   if (!env.OPENAI_API_KEY) return;
-  const p = await env.DB.prepare('SELECT id, title, root_genre, leaf_genre, card FROM products WHERE id = ?')
-    .bind(productId).first<{ id: number; title: string; root_genre: string | null; leaf_genre: string | null; card: string | null }>();
+  const p = await env.DB.prepare('SELECT id, item_key, title, root_genre, leaf_genre, card, detail FROM products WHERE id = ?')
+    .bind(productId).first<{ id: number; item_key: string; title: string; root_genre: string | null; leaf_genre: string | null; card: string | null; detail: string | null }>();
   if (!p?.card) return;
   const card = JSON.parse(p.card);
-  const info = await enrich(env.OPENAI_API_KEY, env.OPENAI_MODEL, {
-    title: p.title, genre: p.leaf_genre ?? p.root_genre ?? '', description: card.desc, price: card.sh?.[0]?.p ?? 0
-  }, (env.OPENAI_EFFORT || 'low') as Effort);
+  const info = await enrich(env.OPENAI_API_KEY, env.OPENAI_MODEL, factsOf(p, card), (env.OPENAI_EFFORT || 'low') as Effort);
   if (!info) return;
-  if (info.name) { card.on = p.title !== info.name ? p.title : undefined; card.n = info.name; }
+  // 検査に通らなかった（name が空）ときは、元の商品名に戻す
+  card.n = info.name || p.title;
+  card.on = info.name && info.name !== p.title ? p.title : undefined;
   if (info.desc) card.desc = info.desc;
   await env.DB.prepare('UPDATE products SET ai = ?, ai_at = ?, ser = ?, card = ? WHERE id = ?')
     .bind(JSON.stringify(info), nowSec(), info.ser === 'unknown' ? null : info.ser, JSON.stringify(card), p.id).run();
+}
+
+/** enrich に渡す事実（D1 の行とカードから） */
+export function factsOf(
+  p: { item_key: string; title: string; root_genre: string | null; leaf_genre: string | null; detail: string | null },
+  card: { sh?: { p: number }[] }
+): Facts {
+  return {
+    title: p.title,
+    detail: p.detail ? JSON.parse(p.detail) : null,
+    jan: /^\d{8,14}$/.test(p.item_key) ? p.item_key : undefined,
+    price: card.sh?.[0]?.p,
+    genre: [p.root_genre, p.leaf_genre].filter(Boolean).join(' > ') || undefined
+  };
 }
 
 // ───────────────────────── cron: セール判定と Tier の組み立て ─────────────────────────
@@ -323,13 +337,16 @@ export async function buildAndStore(env: Env) {
   if (results.length) await env.KV.put('tiers', buildTiers(results, sale, now, { scoring: scoringOf(d) }));
 
   // 画面に出る品目に、短い名前・種類・性質（AI）を補う。まだ無い物、古い物、種類（kind）を持たない古い形式の物、
-  // 別のモデル（OPENAI_MODEL を替える前）で作った物。TRAP と上位から
+  // 別のモデル（OPENAI_MODEL を替える前）や前の版のプロンプト（PROMPT_VERSION）で作った物。TRAP と上位から。
+  // 作り直しは事実（detail）を取り直した後にする（v2 にする前の商品は、次の取り直しで detail が入る）
   if (env.OPENAI_API_KEY) {
     const { results: need } = await env.DB.prepare(
       `SELECT id FROM products WHERE last_refresh > ? AND metrics IS NOT NULL AND card IS NOT NULL
-         AND (ai_at IS NULL OR ai_at < ? OR json_extract(ai, '$.kind') IS NULL OR COALESCE(json_extract(ai, '$.model'), '') != ?)
+         AND (ai_at IS NULL OR ai_at < ? OR json_extract(ai, '$.kind') IS NULL OR COALESCE(json_extract(ai, '$.model'), '') != ?
+              OR COALESCE(json_extract(ai, '$.pv'), '') != ?)
+         AND (detail IS NOT NULL OR ai_at IS NULL)
        ORDER BY (json_extract(metrics, '$.trap') IS NOT NULL) DESC, json_extract(metrics, '$.D') DESC LIMIT ?`
-    ).bind(now - 86400, now - 30 * 86400, env.OPENAI_MODEL, num(env.ENRICH_PER_RUN, 20)).all<{ id: number }>();
+    ).bind(now - 86400, now - 30 * 86400, env.OPENAI_MODEL, PROMPT_VERSION, num(env.ENRICH_PER_RUN, 20)).all<{ id: number }>();
     await sendAll(env, need.map((r): Job => ({ type: 'enrich', productId: r.id })));
   }
   return { items: results.length, sale: sale?.name ?? null };

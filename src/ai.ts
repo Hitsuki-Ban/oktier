@@ -1,10 +1,37 @@
-// OpenAI で、カードの詳細に出す短い名前・タグ・説明・スペックと、新旧モデルの見当を作る。
-// 1 商品 1 回だけ作って D1 に保存する（再生成は 30 日ごと）。
-import { getJson } from './lib/http';
+// OpenAI で、カードの詳細に出す短い名前・種類・タグ・説明・スペックと、新旧モデルの見当を作る（enrich v2）。
+// 入力は商品名だけでなく、Keepa・Yahoo から集めた事実（ブランド・メーカー・型番・カテゴリ・特徴・説明）を項目ごとに出典つきで渡す。
+// 1 商品 1 回だけ作って D1 に保存する。再生成は 30 日ごと・モデルを替えたとき・PROMPT_VERSION を上げたとき。
+import { getJson, redact } from './lib/http';
+import type { Detail } from './engine/types';
+
+/** プロンプト・スキーマ・検査を変えたら上げる。保存済みの ai.pv と違う物は作り直す */
+export const PROMPT_VERSION = 'v2.1';
+
+/** カードのバッジに使う種類。表記をそろえるため、この中から選ばせる（どれにも当たらなければ「その他」） */
+export const KINDS = [
+  // 家電・PC・スマホ
+  'スマートフォン', 'タブレット', 'ノートPC', 'デスクトップPC', 'モニター', 'キーボード', 'マウス', 'プリンター',
+  'ストレージ', 'メモリーカード', 'ルーター', '充電器', 'モバイルバッテリー', 'ケーブル', 'イヤホン', 'ヘッドホン',
+  'スピーカー', 'テレビ', 'カメラ', 'スマートウォッチ', 'ゲーム機', 'ゲームソフト', 'PCパーツ', 'PC周辺機器',
+  'スマホアクセサリー', '電池',
+  // 生活家電
+  '冷蔵庫', '洗濯機', '掃除機', '電子レンジ', '炊飯器', '調理家電', 'エアコン', '空調家電', '照明', '理美容家電', '健康家電',
+  // 生活用品・食品
+  '日用品', '洗剤', 'キッチン用品', '収納用品', '寝具', '家具', 'インテリア', '文房具', '工具', 'カー用品',
+  '食品', '飲料', 'お酒', 'サプリメント', '化粧品', 'ヘアケア', 'ボディケア', '医薬品',
+  // 衣料・趣味・その他
+  'ファッション', 'バッグ', '靴', 'スポーツ用品', 'アウトドア用品', 'おもちゃ', 'ベビー用品', 'ペット用品', '本', '楽器',
+  // 形のない物
+  'WiFiレンタル', 'SIM・回線', 'ギフト券', 'ソフトウェア', 'サービス',
+  'その他'
+] as const;
+export type Kind = (typeof KINDS)[number];
 
 export interface AiInfo {
   name: string;
-  /** 商品の種類（「ルーター」「イヤホン」など、カードのバッジ） */
+  /** 商品のブランド（事実のブランド欄から。無ければ空） */
+  brand: string;
+  /** 商品の種類（KINDS のどれか、カードのバッジ） */
   kind: string;
   /** 実体のない物（サービス・回線・チャージ・ギフト券など） */
   virtual: boolean;
@@ -14,8 +41,16 @@ export interface AiInfo {
   desc: string;
   specs: [string, string][];
   ser: 'new' | 'old' | 'unknown';
+  /** 事実が足りて言い切れるか。検査に通らず元の商品名に戻したときも low */
+  confidence: 'high' | 'low';
   /** 作ったモデル。OPENAI_MODEL と違えば作り直す */
   model?: string;
+  /** 作ったプロンプトの版。PROMPT_VERSION と違えば作り直す */
+  pv?: string;
+  /** 最後に使った推論の強さ（検査に通らず medium でやり直したら medium） */
+  effort?: Effort;
+  /** 検査に通らなかった理由（やり直しても通らなかったとき） */
+  issues?: string[];
 }
 
 export type Effort = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -27,31 +62,133 @@ export const AI_SCHEMA = {
   schema: {
     type: 'object',
     additionalProperties: false,
-    required: ['name', 'kind', 'virtual', 'accessory', 'tags', 'desc', 'specs', 'ser'],
+    required: ['name', 'brand', 'kind', 'virtual', 'accessory', 'tags', 'desc', 'specs', 'ser', 'confidence'],
     properties: {
       name: { type: 'string' },
-      kind: { type: 'string' },
+      brand: { type: 'string' },
+      kind: { type: 'string', enum: [...KINDS] },
       virtual: { type: 'boolean' },
       accessory: { type: 'boolean' },
       tags: { type: 'array', items: { type: 'string' } },
       desc: { type: 'string' },
       specs: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['k', 'v'], properties: { k: { type: 'string' }, v: { type: 'string' } } } },
-      ser: { type: 'string', enum: ['new', 'old', 'unknown'] }
+      ser: { type: 'string', enum: ['new', 'old', 'unknown'] },
+      confidence: { type: 'string', enum: ['high', 'low'] }
     }
   }
 } as const;
 
-const SYSTEM = `あなたは日本の通販商品の情報を短く整理する編集者です。
-与えられた商品名と説明から、次の JSON だけを返してください。
-{"name": 何の商品か一目で分かる短い名前を全角20字以内で（「ブランド＋商品の種類＋特徴1つ」の形。例「TP-Link Wi-Fi 6 ルーター」「アイリスオーヤマ 単機能レンジ 17L」。宣伝文句・送料・ポイント・型番や検索語の羅列は入れない）,
- "kind": 商品の種類を一般名詞1語で、全角8字以内（例「ルーター」「イヤホン」「電子レンジ」「WiFiレンタル」）,
- "virtual": 形のある商品でなければ true（レンタル、回線、データチャージ、ギフト券、ポイント、会員権、利用券、ダウンロード版、保証・工事などのサービス）。物なら false,
- "accessory": 特定の製品・サービス専用の付属品・交換部品・追加チャージなら true（例: 特定機種のケース、交換用フィルター）。単体で使える物なら false,
- "tags": 特徴を表す短い語を最大4つ（各8字以内）,
- "desc": どんな人・場面に向くかを60字以内で1文,
- "specs": [{"k":"項目","v":"値"}, ...] 主な仕様を最大3つ（説明文に書いてあることだけ。推測しない）,
- "ser": この型番に後継機がすでに出ていると分かっていれば "old"、発売1年以内の最新型と分かっていれば "new"、分からなければ "unknown"}
-誇張せず、説明文にない数値は書かないでください。`;
+// 変わらない指示を先に置く（OpenAI のプロンプトキャッシュは先頭の一致で効く）。商品ごとの事実はユーザー側に置く。
+// 規則は 1 か所に 1 回だけ書く。
+export const SYSTEM = `あなたは日本の通販サイトの商品情報を、短く正確に整理する編集者です。
+入力は 1 商品の事実です。各行は「項目: 値 〔出典〕」の形で、出典は Amazon（Keepa）か Yahoo! ショッピングです。
+
+# 規則
+1. 入力にある事実だけを使う。入力に無い数値・仕様・評判は書かない。
+2. brand: 「ブランド」欄の値をそのまま書く（括弧で英語表記が併記されていれば、どちらか一方）。ブランド欄が無ければ「メーカー」欄、それも無ければ空文字。
+3. name: 全角20字以内（英数字は半角で0.5字）。「ブランド＋商品の種類＋特徴1つ」の形。brand が空でなければ必ず含める。型番は「型番」欄にあり、かつ8文字以下のときだけ入れてよい。宣伝文句・送料・ポイント・セール・検索用の語の羅列は入れない。
+4. kind: 一覧から最も近い種類を1つ選ぶ。どれにも当たらなければ「その他」。
+5. virtual: 形のある物でなければ true（レンタル、回線、データチャージ、ギフト券、ダウンロード版、保証・工事などのサービス）。
+6. accessory: 特定の製品・サービス専用の付属品・交換部品・追加チャージなら true。単体で使える物なら false。
+7. tags: 特徴を表す短い語を最大4つ（各全角8字以内）。
+8. desc: どんな人・場面に向くかを全角60字以内の1文で。宣伝文句・送料・ポイントは書かない。
+9. specs: 主な仕様を最大3つ（{"k":"項目","v":"値"}）。入力に書いてある値だけ。
+10. ser: この製品に後継機が出ていると入力から分かれば "old"、最新型と分かれば "new"、それ以外は "unknown"。
+11. confidence: 何の商品か事実から言い切れるなら "high"。商品名が検索語の羅列だけ・事実が矛盾する・何の商品か分からないときは "low"。
+
+# 例
+入力:
+商品名(元): 【P10倍】アイリスオーヤマ 電子レンジ 17L 単機能 フラットテーブル ホワイト IMB-F1701-W 送料無料 〔Yahoo〕
+ブランド: アイリスオーヤマ(IRIS OHYAMA) 〔Amazon〕
+型番: IMB-F1701-W 〔Amazon〕
+カテゴリ: 家電 > キッチン家電 > 電子レンジ・オーブン > 電子レンジ 〔Amazon〕
+特徴: 庫内容量17L / フラットテーブルで手入れが簡単 / 50Hz・60Hz対応 〔Amazon〕
+価格: 9980円
+出力:
+{"name":"アイリスオーヤマ 単機能電子レンジ 17L","brand":"アイリスオーヤマ","kind":"電子レンジ","virtual":false,"accessory":false,"tags":["単機能","17L","フラット庫内"],"desc":"温めが中心の一人暮らしや、手入れを楽にしたい家庭に","specs":[{"k":"容量","v":"17L"},{"k":"周波数","v":"50/60Hz"}],"ser":"unknown","confidence":"high"}
+
+入力:
+商品名(元): ポケットWiFi レンタル 30日 無制限 5G WiFi レンタル 往復送料無料 即日発送 〔Yahoo〕
+カテゴリ: スマホ、タブレット、パソコン > モバイルWi-Fi > レンタルWi-Fi 〔Yahoo〕
+説明: 5G対応のモバイルルーターを30日間レンタル。データ容量無制限。 〔Yahoo〕
+価格: 5980円
+出力:
+{"name":"5G ポケットWiFi 30日レンタル","brand":"","kind":"WiFiレンタル","virtual":true,"accessory":false,"tags":["5G","30日","容量無制限"],"desc":"出張や旅行、引っ越し直後など短期間だけネットが必要な人に","specs":[{"k":"期間","v":"30日"},{"k":"データ容量","v":"無制限"}],"ser":"unknown","confidence":"high"}
+
+入力:
+商品名(元): ダイソン 掃除機 交換用 フィルター V8 V7 対応 互換品 2個セット 〔Yahoo〕
+ブランド: GREENTECH 〔Yahoo〕
+カテゴリ: 家電 > 掃除機 > 掃除機用アクセサリー > フィルター 〔Yahoo〕
+価格: 1280円
+出力:
+{"name":"GREENTECH ダイソン用互換フィルター 2個","brand":"GREENTECH","kind":"掃除機","virtual":false,"accessory":true,"tags":["互換品","V7/V8用","2個入り"],"desc":"ダイソンV7・V8の吸引力が落ちてきたときの交換用に","specs":[{"k":"対応機種","v":"V7/V8"},{"k":"入数","v":"2個"}],"ser":"unknown","confidence":"high"}
+
+# 種類の一覧
+${KINDS.join('、')}`;
+
+/** 事実の項目と、入力での見出し（この順で並べる） */
+const LABELS: [keyof NonNullable<Detail>, string][] = [
+  ['brand', 'ブランド'], ['maker', 'メーカー'], ['model', '型番'], ['part', '部品番号'], ['category', 'カテゴリ'],
+  ['group', '商品グループ'], ['features', '特徴'], ['desc', '説明'], ['color', '色'], ['size', 'サイズ']
+];
+const SRC: Record<string, string> = { amazon: 'Amazon', yahoo: 'Yahoo' };
+
+export interface Facts {
+  title: string;
+  /** 商品名の出典（ショップ） */
+  titleSrc?: string;
+  detail?: Detail | null;
+  jan?: string;
+  price?: number;
+  /** 事実にカテゴリが無いときのジャンル名 */
+  genre?: string;
+}
+
+/** 1 商品分の、見出しと出典つきの入力 */
+export function buildInput(f: Facts): string {
+  const src = (s?: string) => (s ? ` 〔${SRC[s] ?? s}〕` : '');
+  const lines = [`商品名(元): ${f.title}${src(f.titleSrc)}`];
+  const d = f.detail ?? {};
+  for (const [k, label] of LABELS) {
+    const x = d[k];
+    if (x?.v) lines.push(`${label}: ${x.v.replace(/\s+/g, ' ').trim()}${src(x.src)}`);
+  }
+  if (!d.category && f.genre) lines.push(`カテゴリ: ${f.genre}`);
+  if (f.jan) lines.push(`JAN: ${f.jan}`);
+  if (f.price) lines.push(`価格: ${f.price}円`);
+  return lines.join('\n');
+}
+
+/** 全角を 1、半角（英数字・半角カナ）を 0.5 と数えた幅 */
+export function width(s: string): number {
+  let w = 0;
+  for (const ch of s) w += /[ -~｡-ﾟ]/.test(ch) ? 0.5 : 1;
+  return w;
+}
+
+const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s\-・_.]/g, '');
+const NO_BRAND = /^(ノーブランド|ノンブランド|no\s*brand|generic|不明|なし|その他|-)/i;
+
+/** ブランド欄の表記ゆれ（「アイリスオーヤマ(IRIS OHYAMA)」なら両方） */
+export function brandForms(brand: string): string[] {
+  if (!brand || NO_BRAND.test(brand.trim())) return [];
+  const parts = [brand, ...brand.split(/[()（）［］\[\]/／|｜,、]/)];
+  return [...new Set(parts.map(norm).filter((x) => x.length >= 2))];
+}
+
+/** 出力の検査。問題があれば理由を返す（空なら合格） */
+export function validate(info: AiInfo, f: Facts): string[] {
+  const issues: string[] = [];
+  if (!info.name) issues.push('名前が空');
+  else if (width(info.name) > 20) issues.push(`名前が長い（${width(info.name)}字）`);
+  if (!(KINDS as readonly string[]).includes(info.kind)) issues.push(`種類が一覧に無い（${info.kind}）`);
+  const known = brandForms(f.detail?.brand?.v ?? '');
+  if (known.length && info.name) {
+    const n = norm(info.name);
+    if (!known.some((b) => n.includes(b))) issues.push('名前にブランドが無い');
+  }
+  return issues;
+}
 
 export function parseAi(text: string): AiInfo | null {
   try {
@@ -66,28 +203,33 @@ export function parseAi(text: string): AiInfo | null {
         .filter(([k, v]: [string, string]) => k && v)
       : [];
     return {
-      name: str(j.name, 30),
-      kind: str(j.kind, 10),
+      // 名前は検査で長さを見るので、ここでは切らない（切ると検査をすり抜ける）
+      name: str(j.name, 60),
+      brand: str(j.brand, 30),
+      kind: str(j.kind, 12),
       virtual: j.virtual === true,
       accessory: j.accessory === true,
       tags: Array.isArray(j.tags) ? j.tags.map((t: unknown) => str(t, 10)).filter(Boolean).slice(0, 4) : [],
       desc: str(j.desc, 80),
       specs,
-      ser: j.ser === 'new' || j.ser === 'old' ? j.ser : 'unknown'
+      ser: j.ser === 'new' || j.ser === 'old' ? j.ser : 'unknown',
+      confidence: j.confidence === 'high' ? 'high' : 'low'
     };
   } catch {
     return null;
   }
 }
 
-export async function enrich(
-  apiKey: string,
-  model: string,
-  p: { title: string; genre: string; description?: string; price: number },
-  effort: Effort = 'low'
-): Promise<AiInfo | null> {
-  const user = `商品名: ${p.title}\nジャンル: ${p.genre}\n価格: ${p.price}円\n説明: ${(p.description ?? '').slice(0, 600)}`;
-  const data = await getJson<{ choices?: { message?: { content?: string }; finish_reason?: string }[] }>(
+type ChatResponse = {
+  choices?: { message?: { content?: string; refusal?: string }; finish_reason?: string }[];
+  usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
+};
+
+/** 呼び出し回数とトークン（ログ用。キーや本文は持たない） */
+export const aiUsage = { calls: 0, retries: 0, fallbacks: 0, input: 0, cached: 0, output: 0 };
+
+async function ask(apiKey: string, model: string, input: string, effort: Effort): Promise<AiInfo | null> {
+  const data = await getJson<ChatResponse>(
     'OpenAI',
     'https://api.openai.com/v1/chat/completions',
     {
@@ -97,20 +239,51 @@ export async function enrich(
         model,
         messages: [
           { role: 'system', content: SYSTEM },
-          { role: 'user', content: user }
+          { role: 'user', content: input }
         ],
         response_format: { type: 'json_schema', json_schema: AI_SCHEMA },
-        // 推論モデルは考える分も上限に数えるので、少なすぎると本文が空で返る
         reasoning_effort: effort,
+        verbosity: 'low',
+        // 同じ指示を使う呼び出しを同じキャッシュに寄せる
+        prompt_cache_key: `oktier-enrich-${PROMPT_VERSION}`,
+        // 推論モデルは考える分も上限に数えるので、少なすぎると本文が空で返る
         max_completion_tokens: 2000
       })
     },
     { timeoutMs: 30000 }
   );
+  aiUsage.calls++;
+  aiUsage.input += data.usage?.prompt_tokens ?? 0;
+  aiUsage.cached += data.usage?.prompt_tokens_details?.cached_tokens ?? 0;
+  aiUsage.output += data.usage?.completion_tokens ?? 0;
   const text = data.choices?.[0]?.message?.content;
   if (!text) console.warn(`OpenAI の応答が空でした（finish_reason: ${data.choices?.[0]?.finish_reason ?? '-'}）`);
   const info = text ? parseAi(text) : null;
-  if (info) info.model = model;
   if (text && !info) console.warn('OpenAI の応答を JSON として読めませんでした');
   return info;
+}
+
+/**
+ * 1 商品分を作る。検査に通らなければ medium で 1 回だけやり直し、それでも通らなければ
+ * 名前は空（＝カードは元の商品名のまま）にして confidence を low にする。
+ */
+export async function enrich(apiKey: string, model: string, f: Facts, effort: Effort = 'low'): Promise<AiInfo | null> {
+  const input = buildInput(f);
+  let used: Effort = effort;
+  let info = await ask(apiKey, model, input, effort);
+  let issues = info ? validate(info, f) : ['応答なし'];
+  if (issues.length && effort !== 'medium') {
+    aiUsage.retries++;
+    used = 'medium';
+    // やり直しが失敗しても、1 回目の結果は捨てない
+    const again = await ask(apiKey, model, input, 'medium').catch((err) => { console.warn(`OpenAI のやり直しに失敗: ${redact(String(err))}`); return null; });
+    const againIssues = again ? validate(again, f) : ['応答なし'];
+    if (again && (!againIssues.length || !info)) { info = again; issues = againIssues; }
+  }
+  if (!info) return null;
+  if (issues.length) {
+    aiUsage.fallbacks++;
+    info = { ...info, name: '', kind: (KINDS as readonly string[]).includes(info.kind) ? info.kind : 'その他', confidence: 'low', issues };
+  }
+  return { ...info, model, pv: PROMPT_VERSION, effort: used };
 }

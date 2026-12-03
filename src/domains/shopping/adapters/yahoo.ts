@@ -1,6 +1,7 @@
 // Yahoo!ショッピング 商品検索 API v3
 // Client ID は URL に入れず、User-Agent ヘッダ（"Yahoo AppID: <id>"）で渡す。
 import { ApiError, getJson, int, SkipError, sleep, toUnix } from '../../../lib/http';
+import type { Detail, DetailKey } from '../../../engine/types';
 import { usage } from '../usage';
 import type { Offer, ShopAdapter } from './types';
 
@@ -30,6 +31,7 @@ export interface YahooHit {
   point?: Record<string, unknown>;
   shipping?: { code?: number | string; name?: string };
   genreCategory?: { id?: number | string; name?: string; depth?: number };
+  brand?: { id?: number | string; name?: string };
   parentGenreCategories?: { id?: number | string; name?: string; depth?: number }[];
 }
 
@@ -46,6 +48,20 @@ export function yahooPoints(point: Record<string, unknown> | undefined): number 
   const ly = amountKeys.filter((k) => /^lyLimited/i.test(k));
   const keys = ly.length ? ly : amountKeys;
   return keys.reduce((s, k) => s + (int(point[k]) ?? 0), 0);
+}
+
+const text = (s: string | undefined, n: number) => (s ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+
+/** Yahoo! の出品から、AI 補足に渡す事実を取る（ブランド、ジャンルの階層、見出しと説明は 800 字まで） */
+export function yahooDetail(h: YahooHit): Detail | undefined {
+  const d: Detail = {};
+  const put = (k: DetailKey, v: string) => { if (v) d[k] = { v, src: 'Yahoo!' }; };
+  put('brand', text(h.brand?.name, 60));
+  const path = [...(h.parentGenreCategories ?? [])].sort((a, b) => (a.depth ?? 0) - (b.depth ?? 0)).map((g) => text(g.name, 40));
+  if (h.genreCategory?.name) path.push(text(h.genreCategory.name, 40));
+  put('category', path.filter(Boolean).join(' > ').slice(0, 160));
+  put('desc', text([h.headLine, h.description].filter(Boolean).join(' / '), 800));
+  return Object.keys(d).length ? d : undefined;
 }
 
 export function parseYahooHit(h: YahooHit, shippingEstimate: number): Offer | null {
@@ -78,6 +94,7 @@ export function parseYahooHit(h: YahooHit, shippingEstimate: number): Offer | nu
     genreName: leaf?.name,
     rootGenreName: (h.parentGenreCategories ?? []).find((g) => g.depth === 1)?.name?.split(/[、・,]/)[0],
     description: (h.headLine || h.description || '').replace(/<[^>]+>/g, '').slice(0, 400),
+    detail: yahooDetail(h),
     period: pl.discountedPrice && ps && pe ? { start: ps, end: pe } : undefined
   };
 }

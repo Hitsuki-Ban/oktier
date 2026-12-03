@@ -3,6 +3,7 @@
 // トークンが足りないときは呼ばずに空を返し、Yahoo!（・楽天）だけで続ける。
 // 注意：実キーでの動作確認はまだ。最初に動かすとき応答の形（csv の並び、円単位の価格）を確かめること。
 import { ApiError, getJson } from '../../../lib/http';
+import type { Detail, DetailKey } from '../../../engine/types';
 import { usage } from '../usage';
 import type { Offer, ShopAdapter } from './types';
 
@@ -20,7 +21,37 @@ interface KeepaProduct {
   stats?: { current?: number[] };
   eanList?: string[];
   imagesCSV?: string;           // 画像のファイル名（カンマ区切り）
+  // 商品の事実（/product に最初から入っている。トークンは増えない）
+  brand?: string;
+  manufacturer?: string;
+  model?: string;
+  partNumber?: string;
+  productGroup?: string;
+  categoryTree?: { catId?: number; name?: string }[];
+  features?: string[];
+  description?: string;
+  color?: string;
+  size?: string;
   images?: { l?: string; m?: string }[];
+}
+
+const clean = (s: string | undefined, n: number) => (s ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+
+/** Keepa の商品から、AI 補足に渡す事実を取る（特徴は 5 つ・約 600 字まで、説明は約 600 字まで） */
+export function keepaDetail(p: KeepaProduct): Detail | undefined {
+  const d: Detail = {};
+  const put = (k: DetailKey, v: string) => { if (v) d[k] = { v, src: 'Amazon' }; };
+  put('brand', clean(p.brand, 60));
+  put('maker', clean(p.manufacturer, 60));
+  put('model', clean(p.model, 40));
+  put('part', clean(p.partNumber, 40));
+  put('group', clean(p.productGroup, 40));
+  put('category', (p.categoryTree ?? []).map((c) => clean(c.name, 40)).filter(Boolean).join(' > ').slice(0, 160));
+  put('features', (p.features ?? []).slice(0, 5).map((f) => clean(f, 200)).filter(Boolean).join(' / ').slice(0, 600));
+  put('desc', clean(p.description, 600));
+  put('color', clean(p.color, 40));
+  put('size', clean(p.size, 40));
+  return Object.keys(d).length ? d : undefined;
 }
 
 /** Amazon の商品画像の URL（無ければ undefined） */
@@ -201,6 +232,7 @@ export class KeepaAdapter implements ShopAdapter {
       shipKnown: true,
       listPrice: lastValue(p.csv?.[4]),
       image: keepaImage(p),
+      detail: keepaDetail(p),
       jan,
       past
     }];
