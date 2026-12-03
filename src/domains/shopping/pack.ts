@@ -11,7 +11,7 @@ const MEASURE = /^\s*(?:mm|cm|m|ml|mL|L|l|g|kg|枚|錠|粒|包|回|cc|インチ|
 export function packQty(title: string): number {
   const t = title.normalize('NFKC');
   let best = 1;
-  const take = (n: number) => { if (n >= 2 && n <= 200) best = Math.max(best, n); };
+  const take = (n: number) => { if (n >= 2 && n <= 999) best = Math.max(best, n); };
   // ×N / xN / *N（後ろが寸法・量の単位でないもの）
   for (const m of t.matchAll(/[×xX*]\s*(\d{1,3})(?!\d)/g)) {
     const rest = t.slice((m.index ?? 0) + m[0].length);

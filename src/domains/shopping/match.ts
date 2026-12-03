@@ -143,8 +143,19 @@ export function pickPack(all: Offer[]): { offers: Offer[]; qty: number } {
     const q = o.qty && o.qty > 1 ? o.qty : packQty(o.title);
     groups.set(q, [...(groups.get(q) ?? []), o]);
   }
-  if (groups.has(1) || groups.size === 0) return { offers: groups.get(1) ?? [], qty: 1 };
-  const [qty, offers] = [...groups].sort((a, b) => b[1].length - a[1].length || a[0] - b[0])[0];
+  if (groups.size === 0) return { offers: [], qty: 1 };
+  // いちばん多い塊を選ぶ。1 個の塊は、いちばん多い塊の半分以上あれば優先（1 個の出品で比べたいため）
+  const sorted = [...groups].sort((a, b) => b[1].length - a[1].length || a[0] - b[0]);
+  const one = groups.get(1);
+  const [qty, chosen] = one && one.length * 2 >= sorted[0][1].length ? [1, one] as const : sorted[0];
+  // 個数の読み違い（「180組／箱 1パック（5箱）」が 1、「18g×10袋」が 10 など）：値段がほぼ同じ塊は同じ物とみなして足す
+  const mid = median(chosen.map((o) => o.price))!;
+  const offers = [...chosen];
+  for (const [q, g] of groups) {
+    if (q === qty) continue;
+    const r = median(g.map((o) => o.price))! / mid;
+    if (r >= 0.7 && r <= 1.4) offers.push(...g);
+  }
   return { offers, qty };
 }
 
