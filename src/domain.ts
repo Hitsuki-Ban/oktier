@@ -22,6 +22,7 @@ export function domainFrom(env: Env): Domain {
     },
     keepaMissDays: num(env.KEEPA_MISS_DAYS, 7),
     wordsPerGenre: num(env.DISCOVER_WORDS_PER_GENRE, 2),
+    yahooMaxCalls: Number(env.YAHOO_CALLS_PER_RUN) || undefined,
     keepaReserve: num(env.KEEPA_RESERVE, 5),
     keepaUrl: env.KEEPA_URL,
     rakutenSearchUrl: env.RAKUTEN_SEARCH_URL,

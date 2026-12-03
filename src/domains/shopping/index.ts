@@ -1,6 +1,6 @@
 // 通販ドメイン（日本の通販：楽天市場・Yahoo!ショッピング・Amazon〔Keepa〕）。
 // エンジンの Domain を実装する。Cloudflare の Env には依存せず、設定値だけを受け取る。
-import { sleep } from '../../lib/http';
+import { SkipError, sleep } from '../../lib/http';
 import type { Candidate, Collected, Domain } from '../../engine/types';
 import { KeepaAdapter, type MissStore, type TokenStore } from './adapters/keepa';
 import { RakutenAdapter } from './adapters/rakuten';
@@ -9,6 +9,7 @@ import { YahooAdapter } from './adapters/yahoo';
 import { GENRES, wordsFor } from './genres';
 import { aggregate, cleanTitle, pickJan } from './match';
 import { saleName } from './saleNames';
+import { usage } from './usage';
 
 export interface ShoppingConfig {
   rakutenAppId?: string;
@@ -23,6 +24,8 @@ export interface ShoppingConfig {
   keepaMisses?: MissStore;
   /** Amazon に無かった JAN を何日呼ばないか */
   keepaMissDays?: number;
+  /** 1 回の巡回で Yahoo! を呼ぶ上限（無ければ上限なし） */
+  yahooMaxCalls?: number;
   /** 楽天なしの探索で、1 ジャンル 1 回に使う検索語の数 */
   wordsPerGenre?: number;
   /** ローカルの偽 API 用（普段は未設定） */
@@ -45,6 +48,7 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
     : undefined;
   const yahoo = c.yahooClientId ? new YahooAdapter({ clientId: c.yahooClientId, searchUrl: c.yahooSearchUrl, shippingEstimate: c.shippingEstimate }) : undefined;
   const keepa = c.keepaApiKey ? new KeepaAdapter(c.keepaApiKey, c.keepaTokens, c.keepaReserve, c.keepaUrl || undefined, c.keepaMisses, c.keepaMissDays) : undefined;
+  if (c.yahooMaxCalls) usage.yahoo.max = c.yahooMaxCalls;
   const shops = [yahoo, rakuten, keepa].filter((a): a is NonNullable<typeof a> => !!a) as ShopAdapter[];
 
   return {
@@ -54,14 +58,14 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
     canDiscover: !!yahoo,
     canCollect: shops.length > 0,
 
-    async discover(genreId) {
+    async discover(genreId, visit) {
       if (rakuten) {
         const items = await rakuten.ranking(genreId);
         return items.map((i) => ({ code: i.itemCode, title: i.title, price: i.offer.price, genreId, rank: i.rank }));
       }
       if (!yahoo) return [];
-      // 3 時間ごとに言葉を替える（総合は楽天ランキングでしか探せないので空）
-      const words = wordsFor(genreId, Math.floor(Date.now() / 10_800_000), c.wordsPerGenre ?? 2);
+      // そのジャンルを回るたびに次の言葉へ進む（総合は楽天ランキングでしか探せないので空）
+      const words = wordsFor(genreId, visit ?? Math.floor(Date.now() / 10_800_000), c.wordsPerGenre ?? 2);
       const seen = new Set<string>();
       const norm = (s: string) => s.normalize('NFKC').toLowerCase();
       const out: Candidate[] = [];
@@ -89,7 +93,24 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
       return jan ? { key: jan, title: cleanTitle(cand.title).slice(0, 120) } : undefined;
     },
 
+    // 目玉枠：Keepa Deals（Amazon で 1 日に 20% 以上下がった物）→ ASIN から JAN を引いて、普通の候補にする
+    deals: keepa && yahoo ? async (limit, known) => {
+      const list = await keepa.deals();
+      const codes = list.map((d) => 'asin:' + d.asin);
+      const skip = await known(codes);
+      const pick = list.filter((d) => !skip.has('asin:' + d.asin)).slice(0, limit);
+      const found = await keepa.byAsin(pick.map((d) => d.asin));
+      return {
+        cands: found.map((f) => ({ code: 'jan:' + f.jan, title: f.title, price: 0, genreId: 'deals' })),
+        checked: pick.map((d) => 'asin:' + d.asin)
+      };
+    } : undefined,
+
+    usage: () => ({ ...usage, yahoo: { ...usage.yahoo, max: Number.isFinite(usage.yahoo.max) ? usage.yahoo.max : null } }),
+
     async collect(jan): Promise<Collected> {
+      // Yahoo! が止まっている回は、Amazon だけの値で上書きしないよう取得ごと飛ばす（Keepa のトークンも使わない）
+      if (yahoo && (usage.yahoo.stopped || usage.yahoo.calls >= usage.yahoo.max)) throw new SkipError('Yahoo! が止まっているので価格の取得を飛ばす');
       const settled = await Promise.allSettled(shops.map((a) => a.offersByJan(jan)));
       const offers: Offer[] = [];
       const failed: string[] = [];
