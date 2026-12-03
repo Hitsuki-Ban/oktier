@@ -69,8 +69,8 @@ describe('トークンの残りを見て呼ぶ', () => {
   });
 });
 
-describe('Amazon に無い JAN は 30 日呼ばない', () => {
-  it('見つからなければ覚えて、次からはトークンを使わない。30 日たてばまた呼ぶ', async () => {
+describe('Amazon に無い JAN は 7 日（設定で変更可）呼ばない', () => {
+  it('見つからなければ覚えて、次からはトークンを使わない。7 日たてばまた呼ぶ', async () => {
     vi.useFakeTimers({ now: now * 1000 });
     const f = vi.fn(async () => new Response(JSON.stringify({ tokensLeft: 500, refillRate: 20, products: [] })));
     vi.stubGlobal('fetch', f);
@@ -81,7 +81,10 @@ describe('Amazon に無い JAN は 30 日呼ばない', () => {
     expect(seen.has('4900000000001')).toBe(true);
     expect(await k.offersByJan('4900000000001')).toEqual([]);
     expect(f).toHaveBeenCalledTimes(1);
-    vi.setSystemTime((now + 31 * 86400) * 1000);
+    vi.setSystemTime((now + 6 * 86400) * 1000);
+    await k.offersByJan('4900000000001');
+    expect(f).toHaveBeenCalledTimes(1);
+    vi.setSystemTime((now + 8 * 86400) * 1000);
     await k.offersByJan('4900000000001');
     expect(f).toHaveBeenCalledTimes(2);
   });

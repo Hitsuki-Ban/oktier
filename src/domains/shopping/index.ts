@@ -21,6 +21,8 @@ export interface ShoppingConfig {
   keepaReserve?: number;
   /** Amazon に無かった JAN を覚える場所 */
   keepaMisses?: MissStore;
+  /** Amazon に無かった JAN を何日呼ばないか */
+  keepaMissDays?: number;
   /** ローカルの偽 API 用（普段は未設定） */
   keepaUrl?: string;
   rakutenSearchUrl: string;
@@ -40,7 +42,7 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
     ? new RakutenAdapter({ appId: c.rakutenAppId, accessKey: c.rakutenAccessKey, searchUrl: c.rakutenSearchUrl, rankingUrl: c.rakutenRankingUrl, siteUrl: c.siteUrl, shippingEstimate: c.shippingEstimate })
     : undefined;
   const yahoo = c.yahooClientId ? new YahooAdapter({ clientId: c.yahooClientId, searchUrl: c.yahooSearchUrl, shippingEstimate: c.shippingEstimate }) : undefined;
-  const keepa = c.keepaApiKey ? new KeepaAdapter(c.keepaApiKey, c.keepaTokens, c.keepaReserve, c.keepaUrl || undefined, c.keepaMisses) : undefined;
+  const keepa = c.keepaApiKey ? new KeepaAdapter(c.keepaApiKey, c.keepaTokens, c.keepaReserve, c.keepaUrl || undefined, c.keepaMisses, c.keepaMissDays) : undefined;
   const shops = [yahoo, rakuten, keepa].filter((a): a is NonNullable<typeof a> => !!a) as ShopAdapter[];
 
   return {

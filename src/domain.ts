@@ -20,6 +20,7 @@ export function domainFrom(env: Env): Domain {
       checkedAt: async (jan) => (await env.DB.prepare('SELECT checked_at FROM keepa_miss WHERE jan = ?').bind(jan).first<{ checked_at: number }>())?.checked_at ?? null,
       add: async (jan, at) => { await env.DB.prepare('INSERT OR REPLACE INTO keepa_miss (jan, checked_at) VALUES (?, ?)').bind(jan, at).run(); }
     },
+    keepaMissDays: num(env.KEEPA_MISS_DAYS, 7),
     keepaReserve: num(env.KEEPA_RESERVE, 5),
     keepaUrl: env.KEEPA_URL,
     rakutenSearchUrl: env.RAKUTEN_SEARCH_URL,

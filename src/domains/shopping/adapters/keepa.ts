@@ -62,7 +62,7 @@ export interface TokenStore { get(): Promise<string | null>; set(v: string): Pro
 
 /** Amazon に無かった JAN を覚えておく場所（見つからなくても 1 トークンかかるので、しばらく呼ばない） */
 export interface MissStore { checkedAt(jan: string): Promise<number | null>; add(jan: string, at: number): Promise<void> }
-export const MISS_DAYS = 30;
+export const MISS_DAYS = 7;
 
 interface Bucket { left: number; rate: number; at: number }
 
@@ -74,7 +74,8 @@ export class KeepaAdapter implements ShopAdapter {
     private store?: TokenStore,
     private reserve = 5,
     private url = 'https://api.keepa.com/product',
-    private misses?: MissStore
+    private misses?: MissStore,
+    private missDays = MISS_DAYS
   ) {}
 
   /** いま使えそうなトークン数（前回の応答の残り＋その後の補充分）。分からなければ Infinity */
@@ -93,7 +94,7 @@ export class KeepaAdapter implements ShopAdapter {
 
   private async product(jan: string): Promise<KeepaProduct | undefined> {
     const missed = await this.misses?.checkedAt(jan).catch(() => null);
-    if (missed && missed > Date.now() / 1000 - MISS_DAYS * 86400) return undefined; // 最近 Amazon に無かった
+    if (missed && missed > Date.now() / 1000 - this.missDays * 86400) return undefined; // 最近 Amazon に無かった
     if ((await this.available()) < this.reserve) return undefined; // トークン切れ：今回は Amazon を飛ばす
     const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), code: jan, stats: '90', history: '1', days: String(HISTORY_DAYS) });
     let data: KeepaResp;
