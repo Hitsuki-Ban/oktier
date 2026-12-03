@@ -1,10 +1,10 @@
 -- お買い得Tier 初期スキーマ
 -- 価格は円（整数）。日付は JST の 'YYYY-MM-DD'、時刻は UNIX 秒。
 
--- 商品（JAN で同一性を取る。JAN が無い商品は追跡しない）
+-- 品目（売り手をまたいで同じ物と分かる ID で同一性を取る。通販ドメインでは JAN）
 CREATE TABLE products (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  jan           TEXT NOT NULL UNIQUE,
+  item_key      TEXT NOT NULL UNIQUE,
   title         TEXT NOT NULL,
   image         TEXT,
   root_genre    TEXT,          -- 探索の起点にした大ジャンル（チップ表示用）
@@ -21,11 +21,11 @@ CREATE TABLE products (
 );
 CREATE INDEX products_refresh ON products(last_refresh);
 
--- ショップ別の日次スナップショット（その日いちばん安かった出品）
+-- 売り手別の日次スナップショット（その日いちばん安かった出品）
 CREATE TABLE offers_daily (
   product_id    INTEGER NOT NULL,
   day           TEXT NOT NULL,
-  shop          TEXT NOT NULL,          -- 'r' 楽天 / 'y' Yahoo! / 'a' Amazon
+  seller        TEXT NOT NULL,          -- 通販ドメインでは 'r' 楽天 / 'y' Yahoo! / 'a' Amazon
   price         INTEGER NOT NULL,
   points        INTEGER NOT NULL,
   ship          INTEGER NOT NULL,
@@ -36,8 +36,8 @@ CREATE TABLE offers_daily (
   rating        REAL,
   reviews       INTEGER,
   offers_n      INTEGER,
-  market_median INTEGER,                -- 同じ JAN の出品の中央値（普段価格の代わり）
-  PRIMARY KEY (product_id, day, shop)
+  market_median INTEGER,                -- 同じ品目の出品の中央値（普段価格の代わり）
+  PRIMARY KEY (product_id, day, seller)
 );
 
 -- ランキング（人気 P の素）
@@ -49,28 +49,28 @@ CREATE TABLE rank_daily (
   PRIMARY KEY (product_id, day, genre_id)
 );
 
--- 楽天の商品コード → JAN の解決結果（同じ物を何度も解決しない）
-CREATE TABLE rakuten_codes (
-  item_code   TEXT PRIMARY KEY,
-  product_id  INTEGER,                  -- NULL = JAN が見つからなかった
+-- 探索元のコード → 品目の解決結果（同じ物を何度も解決しない）
+CREATE TABLE source_codes (
+  code        TEXT PRIMARY KEY,
+  product_id  INTEGER,                  -- NULL = 品目の ID が見つからなかった
   checked_at  INTEGER NOT NULL
 );
 
 -- セール期間の手がかり（出品に付いているセール価格・ポイント倍率の期間）
 CREATE TABLE sale_signals (
   day       TEXT NOT NULL,
-  shop      TEXT NOT NULL,
+  origin    TEXT NOT NULL,            -- 手がかりの出どころ（通販ではショップ）
   start_at  INTEGER NOT NULL,
   end_at    INTEGER NOT NULL,
   n         INTEGER NOT NULL DEFAULT 1,
-  PRIMARY KEY (day, shop, start_at, end_at)
+  PRIMARY KEY (day, origin, start_at, end_at)
 );
 
 -- 判定したセール（自動検出、または管理 API で手動登録）
 CREATE TABLE sale_events (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   name        TEXT NOT NULL,
-  shop        TEXT,
+  origin      TEXT,
   start_at    INTEGER NOT NULL,
   end_at      INTEGER,                  -- NULL = 終了時刻が分からない（値下がり指数だけで検出）
   source      TEXT NOT NULL,            -- 'period' / 'index' / 'manual'

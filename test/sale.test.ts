@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { currentSale, detectFromIndex, detectFromPeriods, mergeEvent, saleName, windows, type SaleEvent } from '../src/core/sale';
+import { saleName } from '../src/domains/shopping/saleNames';
+import { currentSale, detectFromIndex, detectFromPeriods, mergeEvent, windows, type SaleEvent } from '../src/engine/sale';
 
 const t = (s: string) => Math.floor(Date.parse(s) / 1000);
 const now = t('2026-12-03T13:00:00+09:00');
@@ -9,10 +10,10 @@ describe('期間の手がかりからセールを検出', () => {
     const start = t('2026-11-27T00:00:00+09:00');
     const end = t('2026-12-07T23:59:00+09:00');
     const evs = detectFromPeriods([
-      { shop: 'y', start, end, n: 40 },
-      { shop: 'y', start: t('2026-12-01T00:00:00+09:00'), end: t('2026-12-05T00:00:00+09:00'), n: 6 },
-      { shop: 'r', start: t('2026-12-02T10:00:00+09:00'), end: t('2026-12-03T23:59:00+09:00'), n: 3 }
-    ], now);
+      { origin: 'y', start, end, n: 40 },
+      { origin: 'y', start: t('2026-12-01T00:00:00+09:00'), end: t('2026-12-05T00:00:00+09:00'), n: 6 },
+      { origin: 'r', start: t('2026-12-02T10:00:00+09:00'), end: t('2026-12-03T23:59:00+09:00'), n: 3 }
+    ], now, saleName);
     expect(evs).toHaveLength(1);
     const ev = evs[0];
     expect(ev?.end).toBe(end);
@@ -22,19 +23,19 @@ describe('期間の手がかりからセールを検出', () => {
   });
   it('ショップごとに別のセールとして見つける（開催中の Yahoo! と明日からの楽天）', () => {
     const evs = detectFromPeriods([
-      { shop: 'y', start: t('2026-11-27T00:00:00+09:00'), end: t('2026-12-07T23:59:00+09:00'), n: 32 },
-      { shop: 'r', start: t('2026-12-04T20:00:00+09:00'), end: t('2026-12-11T01:59:00+09:00'), n: 32 }
-    ], now);
-    expect(evs.map((e) => [e.shop, e.name])).toEqual([['y', 'BLACK FRIDAY'], ['r', '楽天スーパーSALE']]);
+      { origin: 'y', start: t('2026-11-27T00:00:00+09:00'), end: t('2026-12-07T23:59:00+09:00'), n: 32 },
+      { origin: 'r', start: t('2026-12-04T20:00:00+09:00'), end: t('2026-12-11T01:59:00+09:00'), n: 32 }
+    ], now, saleName);
+    expect(evs.map((e) => [e.origin, e.name])).toEqual([['y', 'BLACK FRIDAY'], ['r', '楽天スーパーSALE']]);
     const s = currentSale(evs, now);
-    expect([s?.shop, s?.status]).toEqual(['y', 'active']);
+    expect([s?.origin, s?.status]).toEqual(['y', 'active']);
   });
   it('手がかりが少なすぎる・ばらばらなら検出しない', () => {
-    expect(detectFromPeriods([{ shop: 'y', start: now - 3600, end: now + 86400, n: 3 }], now)).toEqual([]);
+    expect(detectFromPeriods([{ origin: 'y', start: now - 3600, end: now + 86400, n: 3 }], now, saleName)).toEqual([]);
   });
   it('終わったもの・長すぎる期間は無視', () => {
-    expect(detectFromPeriods([{ shop: 'y', start: now - 10 * 86400, end: now - 3600, n: 100 }], now)).toEqual([]);
-    expect(detectFromPeriods([{ shop: 'y', start: now - 86400, end: now + 60 * 86400, n: 100 }], now)).toEqual([]);
+    expect(detectFromPeriods([{ origin: 'y', start: now - 10 * 86400, end: now - 3600, n: 100 }], now, saleName)).toEqual([]);
+    expect(detectFromPeriods([{ origin: 'y', start: now - 86400, end: now + 60 * 86400, n: 100 }], now, saleName)).toEqual([]);
   });
 });
 
@@ -45,13 +46,13 @@ describe('値下がり指数からセール開始を推定', () => {
       tracked: 400,
       discounted: i >= 17 ? 140 : 30
     }));
-    const ev = detectFromIndex(days);
+    const ev = detectFromIndex(days, saleName);
     expect(ev?.start).toBe(t('2026-11-27T00:00:00+09:00'));
     expect(ev?.end).toBeNull();
   });
   it('跳ねていなければ検出しない', () => {
     const days = Array.from({ length: 20 }, (_, i) => ({ day: `2026-11-${String(i + 10).padStart(2, '0')}`, tracked: 400, discounted: 30 }));
-    expect(detectFromIndex(days)).toBeNull();
+    expect(detectFromIndex(days, saleName)).toBeNull();
   });
 });
 
@@ -67,11 +68,11 @@ describe('表示するセールの選び方', () => {
     expect(currentSale([ev({ start: now + 9 * 86400, end: now + 12 * 86400 })], now)).toBeNull();
   });
   it('同じセールは更新、違うセールは追加', () => {
-    const existing = [ev({ id: 1, shop: 'y', end: now + 3600 })];
-    expect(mergeEvent(existing, ev({ shop: 'y', end: now + 7200 })).update?.id).toBe(1);
-    expect(mergeEvent(existing, ev({ shop: 'r' })).insert).toBeTruthy();
+    const existing = [ev({ id: 1, origin: 'y', end: now + 3600 })];
+    expect(mergeEvent(existing, ev({ origin: 'y', end: now + 7200 })).update?.id).toBe(1);
+    expect(mergeEvent(existing, ev({ origin: 'r' })).insert).toBeTruthy();
     // 指数だけの検出で、期間つきの検出を上書きしない
-    expect(mergeEvent(existing, ev({ shop: 'y', source: 'index', end: null }))).toEqual({});
+    expect(mergeEvent(existing, ev({ origin: 'y', source: 'index', end: null }))).toEqual({});
   });
 });
 

@@ -24,7 +24,7 @@ Cron（取得の 50 分後） ─▶ セール期間の判定 → スコア → 
        フロント（Workers の静的アセット）が /api/tiers を 1 回取って描く
 ```
 
-詳しくは [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+スコア・Tier・TRAP・セール期間判定の中核（`src/engine/`）は、ショップ固有のデータ取得（`src/domains/shopping/`）から切り離してある。ゲームセールなどの姉妹ツールは、データ取得のドメインを足すだけで同じ基盤に乗る。詳しくは [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ## セットアップ
 

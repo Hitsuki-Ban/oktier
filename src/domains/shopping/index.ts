@@ -1,0 +1,77 @@
+// 通販ドメイン（日本の通販：楽天市場・Yahoo!ショッピング・Amazon〔Keepa〕）。
+// エンジンの Domain を実装する。Cloudflare の Env には依存せず、設定値だけを受け取る。
+import { sleep } from '../../lib/http';
+import type { Collected, Domain } from '../../engine/types';
+import { KeepaAdapter } from './adapters/keepa';
+import { RakutenAdapter } from './adapters/rakuten';
+import type { Offer, ShopAdapter } from './adapters/types';
+import { YahooAdapter } from './adapters/yahoo';
+import { GENRES } from './genres';
+import { aggregate, cleanTitle, pickJan } from './match';
+import { saleName } from './saleNames';
+
+export interface ShoppingConfig {
+  rakutenAppId?: string;
+  rakutenAccessKey?: string;
+  yahooClientId?: string;
+  keepaApiKey?: string;
+  rakutenSearchUrl: string;
+  rakutenRankingUrl: string;
+  yahooSearchUrl: string;
+  siteUrl: string;
+  shippingEstimate: number;
+}
+
+const search = {
+  amazon: (q: string) => 'https://www.amazon.co.jp/s?k=' + encodeURIComponent(q),
+  yodobashi: (q: string) => 'https://www.yodobashi.com/?word=' + encodeURIComponent(q)
+};
+
+export function createShoppingDomain(c: ShoppingConfig): Domain {
+  const rakuten = c.rakutenAppId && c.rakutenAccessKey
+    ? new RakutenAdapter({ appId: c.rakutenAppId, accessKey: c.rakutenAccessKey, searchUrl: c.rakutenSearchUrl, rankingUrl: c.rakutenRankingUrl, siteUrl: c.siteUrl, shippingEstimate: c.shippingEstimate })
+    : undefined;
+  const yahoo = c.yahooClientId ? new YahooAdapter({ clientId: c.yahooClientId, searchUrl: c.yahooSearchUrl, shippingEstimate: c.shippingEstimate }) : undefined;
+  const keepa = c.keepaApiKey ? new KeepaAdapter(c.keepaApiKey) : undefined;
+  const shops = [yahoo, rakuten, keepa].filter((a): a is NonNullable<typeof a> => !!a) as ShopAdapter[];
+
+  return {
+    id: 'shopping',
+    genres: GENRES,
+    canDiscover: !!(rakuten && yahoo),
+    canCollect: shops.length > 0,
+
+    async discover(genreId) {
+      if (!rakuten) return [];
+      const items = await rakuten.ranking(genreId);
+      return items.map((i) => ({ code: i.itemCode, title: i.title, price: i.offer.price, genreId, rank: i.rank }));
+    },
+
+    // 楽天の商品には JAN が無いので、Yahoo! で名前を検索して JAN を選ぶ
+    async resolve(cand) {
+      if (!yahoo) return undefined;
+      const hits = await yahoo.search(cleanTitle(cand.title).slice(0, 60), 20);
+      const jan = pickJan(cand.title, cand.price, hits);
+      await sleep(1000); // 直後の価格取得で Yahoo! を連続して叩かないよう 1 秒あける
+      return jan ? { key: jan, title: cleanTitle(cand.title).slice(0, 120) } : undefined;
+    },
+
+    async collect(jan): Promise<Collected> {
+      const settled = await Promise.allSettled(shops.map((a) => a.offersByJan(jan)));
+      const offers: Offer[] = [];
+      const failed: string[] = [];
+      settled.forEach((r, i) => (r.status === 'fulfilled' ? offers.push(...r.value) : failed.push(shops[i].name)));
+      if (failed.length && !offers.length) throw new Error(`${failed.join('・')} の取得に失敗`);
+      const col = aggregate(offers);
+      const q = col.title ? cleanTitle(col.title).slice(0, 60) : jan;
+      col.links = [
+        ...(col.sellers.some((s) => s.seller === 'a') ? [] : [{ label: 'Amazon', url: search.amazon(q) }]),
+        { label: 'ヨドバシ', url: search.yodobashi(q) }
+      ];
+      return col;
+    },
+
+    saleName,
+  };
+}
+

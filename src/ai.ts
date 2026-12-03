@@ -1,6 +1,6 @@
 // OpenAI で、カードの詳細に出す短い名前・タグ・説明・スペックと、新旧モデルの見当を作る。
 // 1 商品 1 回だけ作って D1 に保存する（再生成は 30 日ごと）。
-import { getJson } from './adapters/http';
+import { getJson } from './lib/http';
 
 export interface AiInfo {
   name: string;

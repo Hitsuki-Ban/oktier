@@ -1,0 +1,223 @@
+// スコアリング（お得 D・品質 Q・人気 P・同類比 V → 総合 S → Tier / TRAP）。ドメイン非依存。
+//
+// 品目単体で決まる部分（D, Q, P、TRAP、値動き）は取得のたびに computeMetrics で計算して保存し、
+// 他の品目との比較が要る部分（V、Tier、理由文）は Tier の組み立て時に finalize で計算する。
+// しきい値や重みは ScoringConfig で変えられる（ドメインごとに Domain.scoring で上書き）。
+
+export type Series = 'new' | 'old' | null;
+export type Tier = 'S' | 'A' | 'B' | 'C' | 'T';
+
+export interface ScoringConfig {
+  weights: { D: number; Q: number; P: number; V: number };
+  tier: { S: number; SminD: number; A: number; B: number; minQ: number; minD: number };
+  /** 品質 Q：評価のベイズ平均を floor〜floor+span で 0〜100 に写す。評価の尺度（★5、% など）に合わせる */
+  quality: { priorMean: number; priorWeight: number; floor: number; span: number };
+  trap: { hikeRatio: number; hikeMinDays: number; hikeMaxShare: number; revertRatio: number; listShown: number; listReal: number };
+  /** 履歴がまだ無い品目を S にするのに要る、相場比の割引率 */
+  marketOnlyMinReal: number;
+  /** この振れ幅（普段価格比）より値動きが小さい品目は「過去の中での位置」を軽く扱う */
+  flatSpread: number;
+  labels: { old: string; new: string };
+}
+
+export const DEFAULT_SCORING: ScoringConfig = {
+  weights: { D: 0.4, Q: 0.2, P: 0.15, V: 0.25 },
+  tier: { S: 78, SminD: 75, A: 65, B: 50, minQ: 35, minD: 45 },
+  quality: { priorMean: 4.0, priorWeight: 200, floor: 3.6, span: 1.0 },
+  trap: { hikeRatio: 1.1, hikeMinDays: 3, hikeMaxShare: 0.6, revertRatio: 0.97, listShown: 0.3, listReal: 0.05 },
+  marketOnlyMinReal: 0.15,
+  flatSpread: 0.15,
+  labels: { old: '旧モデル（後継機あり）', new: '最新モデル' }
+};
+
+export function scoringConfig(over: Partial<ScoringConfig> = {}): ScoringConfig {
+  const d = DEFAULT_SCORING;
+  return {
+    ...d,
+    ...over,
+    weights: { ...d.weights, ...over.weights },
+    tier: { ...d.tier, ...over.tier },
+    quality: { ...d.quality, ...over.quality },
+    trap: { ...d.trap, ...over.trap },
+    labels: { ...d.labels, ...over.labels }
+  };
+}
+
+export interface MetricsInput {
+  hist: [number, number][];  // [日インデックス, 実質最安]。今日を含む
+  today: number;             // 今日の日インデックス
+  now: number;               // 今日の実質最安
+  nowBody: number;           // 今日の最安の売り手の本体価格（表示割引の計算用）
+  marketMedian?: number;
+  regular?: number;
+  listPrice?: number;
+  rating?: number;
+  reviews: number;
+  rank?: number;
+  rankPrev?: number;
+  windows: { baseline: readonly [number, number]; pre: readonly [number, number] };
+}
+
+export interface Trap { kind: 'hike' | 'list'; weeks: number }
+
+export interface Metrics {
+  usual: number;
+  usualSrc: 'history' | 'market';
+  low: number;
+  high: number;
+  histDays: number;
+  pct?: number;     // 過去の価格の中で今の価格が何 % の位置か（0 = 最安）
+  real: number;     // 実質割引率（普段価格比）
+  shown?: number;   // 表示割引率（参考価格比）
+  D: number;
+  Q: number;
+  P: number;
+  trap: Trap | null;
+  trend: string;
+}
+
+export const clamp = (x: number) => Math.max(0, Math.min(100, x));
+const med = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+export function qualityScore(rating: number | undefined, reviews: number, cfg: ScoringConfig = DEFAULT_SCORING): number {
+  const q = cfg.quality;
+  const bayes = rating && reviews ? (reviews * rating + q.priorWeight * q.priorMean) / (reviews + q.priorWeight) : q.priorMean;
+  return clamp(((bayes - q.floor) / q.span) * 100);
+}
+
+export function popularityScore(rank: number | undefined, rankPrev: number | undefined, reviews: number): number {
+  if (rank) {
+    const climb = rankPrev ? Math.max(-10, Math.min(10, rankPrev - rank)) : 0;
+    return clamp(100 - (rank - 1) * 1.5 + climb);
+  }
+  return clamp(20 + Math.log10(reviews + 1) * 20);
+}
+
+export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCORING): Metrics {
+  const past = x.hist.filter(([d]) => d < x.today);
+  const inWin = (w: readonly [number, number]) => past.filter(([d]) => d >= w[0] && d < w[1]).map(([, p]) => p);
+  const base = inWin(x.windows.baseline);
+  const pre = inWin(x.windows.pre);
+
+  let usual: number;
+  let usualSrc: Metrics['usualSrc'] = 'history';
+  if (base.length >= 7) usual = med(base);
+  else if (past.length >= 14) usual = med(past.slice(0, -7).map(([, p]) => p));
+  else {
+    usualSrc = 'market';
+    usual = x.regular ?? x.marketMedian ?? x.now;
+  }
+
+  const recent = past.filter(([d]) => d >= x.today - 180).map(([, p]) => p);
+  const all = [...recent, x.now];
+  const low = Math.min(...all);
+  const high = Math.max(...all);
+  const real = usual > 0 ? 1 - x.now / usual : 0;
+  const ref = x.listPrice ?? x.regular;
+  const shown = ref && ref > x.nowBody ? 1 - x.nowBody / ref : undefined;
+  const discount = Math.min(100, Math.max(0, real) * 250);
+
+  let D: number;
+  let pct: number | undefined;
+  if (recent.length >= 14) {
+    pct = (recent.filter((p) => p < x.now).length / recent.length) * 100;
+    // 値段がほとんど動かない品目は「過去最安」でも数%しか違わないので、位置の重みを振れ幅で割り引く
+    const spread = usual > 0 ? (high - low) / usual : 0;
+    const posW = Math.min(1, spread / cfg.flatSpread);
+    D = clamp(0.6 * posW * (100 - pct) + (1 - 0.6 * posW) * discount);
+  } else {
+    // 履歴が短いうちは相場との差だけで見る（控えめに 0.85 倍）
+    D = clamp(0.85 * discount);
+  }
+
+  const t = cfg.trap;
+  let trap: Trap | null = null;
+  if (usualSrc === 'history' && pre.length >= 7) {
+    const hikeDays = pre.filter((p) => p > usual * t.hikeRatio).length;
+    if (hikeDays >= t.hikeMinDays && hikeDays / pre.length <= t.hikeMaxShare && x.now >= usual * t.revertRatio) {
+      trap = { kind: 'hike', weeks: Math.max(1, Math.round(hikeDays / 7)) };
+    }
+  }
+  if (!trap && shown !== undefined && shown >= t.listShown && real < t.listReal) trap = { kind: 'list', weeks: 0 };
+
+  return {
+    usual: Math.round(usual),
+    usualSrc,
+    low,
+    high,
+    histDays: past.length,
+    pct,
+    real,
+    shown,
+    D,
+    Q: qualityScore(x.rating, x.reviews, cfg),
+    P: popularityScore(x.rank, x.rankPrev, x.reviews),
+    trap,
+    trend: trendOf(past, x.today, x.now, trap)
+  };
+}
+
+export function trendOf(past: [number, number][], today: number, now: number, trap: Trap | null): string {
+  if (trap?.kind === 'hike') return '値上げ→値下げ';
+  if (past.length < 3) return '記録開始';
+  if (past.length >= 7 && now < Math.min(...past.map(([, p]) => p))) return '最安値を更新';
+  const week = past.filter(([d]) => d >= today - 7).map(([, p]) => p);
+  if (week.length && 1 - now / (week.reduce((a, b) => a + b, 0) / week.length) > 0.1) return '直近で急落';
+  const month = past.filter(([d]) => d >= today - 35 && d < today - 25).map(([, p]) => p);
+  if (month.length && now < Math.min(...month) * 0.95) return 'じわじわ下落';
+  return '横ばい';
+}
+
+export function tierOf(m: Pick<Metrics, 'D' | 'Q' | 'trap' | 'usualSrc' | 'real'>, S: number, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
+  if (m.trap) return 'T';
+  const c = cfg.tier;
+  let t: Tier = S >= c.S && m.D >= c.SminD ? 'S' : S >= c.A ? 'A' : S >= c.B ? 'B' : 'C';
+  if (m.Q < c.minQ && (t === 'S' || t === 'A')) t = 'B';
+  if (m.D < c.minD) t = 'C';
+  // 履歴がまだ無い品目は、相場より一定以上安くないと S にしない
+  if (t === 'S' && m.usualSrc === 'market' && m.real < cfg.marketOnlyMinReal) t = 'A';
+  return t;
+}
+
+export function reasonOf(m: Metrics, ser: Series, tier: Tier, reviews: number, cfg: ScoringConfig = DEFAULT_SCORING): string {
+  if (m.trap) return m.trap.kind === 'hike' ? `セール直前の${m.trap.weeks}週間だけ値上げしてから値下げ` : '参考価格が高いだけで、実際は普段どおり';
+  if (m.Q < cfg.tier.minQ) return '割引は大きいが、レビューの評価が弱い';
+  if (ser === 'old') return (m.D >= cfg.tier.SminD ? '最安値だが' : '安いが') + cfg.labels.old;
+  if (m.D < cfg.tier.minD) return '普段とほぼ同じ値段';
+  if (m.usualSrc === 'market') return tier === 'S' || tier === 'A' ? '他店の相場よりはっきり安い' : '他店の相場より少し安い';
+  if (reviews > 0 && reviews < 100 && m.Q >= 60) return 'ニッチ分野の上位品が本物の値下げ';
+  if (m.D < 60) return '割引は小さめだが、高評価の定番';
+  if (ser === 'new') return `${cfg.labels.new}が本物の値下げ`;
+  if (m.trend === '最安値を更新') return '過去いちばん安い';
+  return m.P >= 60 ? '高評価の売れ筋が本物の値下げ' : '本物の値下げ';
+}
+
+export interface Scored { id: number; genre: string; m: Metrics; ser: Series; reviews: number }
+export interface Final { V: number; S: number; tier: Tier; reason: string }
+
+/** 同じジャンルの中での位置（同類比 V）を足して、総合スコアと Tier を決める */
+export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING): Map<number, Final> {
+  const byGenre = new Map<string, number[]>();
+  const base = (s: Scored) => 0.5 * s.m.D + 0.5 * s.m.Q;
+  for (const it of items) byGenre.set(it.genre, [...(byGenre.get(it.genre) ?? []), base(it)]);
+
+  const w = cfg.weights;
+  const out = new Map<number, Final>();
+  for (const it of items) {
+    const peers = byGenre.get(it.genre)!;
+    const b = base(it);
+    // 比較相手が少ないジャンルは真ん中（50）に寄せる
+    const rawPct = peers.length > 1 ? (peers.filter((x) => x < b).length / (peers.length - 1)) * 100 : 50;
+    const peer = 50 + (rawPct - 50) * Math.min(1, (peers.length - 1) / 5);
+    const adj = it.ser === 'old' ? (it.m.real >= 0.3 ? -5 : -15) : it.ser === 'new' ? 5 : 0;
+    const V = clamp(peer + adj);
+    const S = w.D * it.m.D + w.Q * it.m.Q + w.P * it.m.P + w.V * V;
+    const tier = tierOf(it.m, S, cfg);
+    out.set(it.id, { V, S, tier, reason: reasonOf(it.m, it.ser, tier, it.reviews, cfg) });
+  }
+  return out;
+}

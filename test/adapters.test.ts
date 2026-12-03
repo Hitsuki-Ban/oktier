@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { redact, toUnix } from '../src/adapters/http';
-import { parseKeepaHistory } from '../src/adapters/keepa';
-import { parseRakutenItem } from '../src/adapters/rakuten';
-import { parseYahooHit, yahooPoints } from '../src/adapters/yahoo';
-import { aggregate, cleanTitle, pickJan, similarity } from '../src/core/match';
-import { buildTiers } from '../src/core/card';
+import { parseKeepaHistory } from '../src/domains/shopping/adapters/keepa';
+import { parseRakutenItem } from '../src/domains/shopping/adapters/rakuten';
+import { parseYahooHit, yahooPoints } from '../src/domains/shopping/adapters/yahoo';
+import { aggregate, cleanTitle, pickJan, similarity } from '../src/domains/shopping/match';
+import { buildTiers } from '../src/engine/tiers';
+import { redact, toUnix } from '../src/lib/http';
 
 describe('楽天の商品を読む', () => {
   it('ポイント倍率・送料・期間', () => {
@@ -74,7 +74,7 @@ describe('突き合わせ', () => {
   it('部品などの外れ値を除いて、ショップ別の最安と相場を出す', () => {
     const o = (shop: 'r' | 'y', price: number, points = 0) => ({ shop, title: 't', url: 'u', price, points, ship: 0, shipKnown: true });
     const a = aggregate([o('r', 10000, 1000), o('r', 9800), o('y', 9500, 100), o('y', 1200), o('y', 10200)]);
-    expect(a.shops.map((s) => [s.shop, s.price])).toEqual([['r', 10000], ['y', 9500]]);
+    expect(a.sellers.map((s) => [s.seller, s.label, s.price])).toEqual([['r', '楽天', 10000], ['y', 'Yahoo!', 9500]]);
     expect(a.marketMedian).toBe(9900);
   });
 });

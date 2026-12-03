@@ -3,11 +3,7 @@
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildTiers, makeCard, type BuildRow } from '../src/core/card';
-import type { ShopBest } from '../src/core/match';
-import { currentSale, windows, type SaleEvent } from '../src/core/sale';
-import { computeMetrics, type Series } from '../src/core/scoring';
-import { dayIndex } from '../src/core/time';
+import { buildTiers, computeMetrics, currentSale, dayIndex, makeCard, windows, type BuildRow, type SaleEvent, type SellerBest, type Series } from '../src/engine';
 
 type Trend = 'drop' | 'slide' | 'flat' | 'hike' | 'low';
 interface Demo {
@@ -43,7 +39,7 @@ const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
 const now = Math.floor(Date.parse('2026-12-03T13:00:00+09:00') / 1000);
 const today = dayIndex(now);
 const events: SaleEvent[] = [{
-  name: 'BLACK FRIDAY', shop: null, source: 'manual', confidence: 1,
+  name: 'BLACK FRIDAY', origin: null, source: 'manual', confidence: 1,
   start: Math.floor(Date.parse('2026-11-27T00:00:00+09:00') / 1000),
   end: Math.floor(Date.parse('2026-12-07T23:59:00+09:00') / 1000)
 }];
@@ -66,10 +62,10 @@ function history(it: Demo, ptsRate: number): [number, number][] {
 const rows: BuildRow[] = ITEMS.map((it, i) => {
   const id = i + 1;
   const q = encodeURIComponent(it.name);
-  const shops: ShopBest[] = [
-    { shop: 'r', price: it.ry[0], points: it.ptsR, ship: it.shipR ?? 0, shipKnown: true, url: `https://search.rakuten.co.jp/search/mall/${q}/`, offersN: 5 },
-    { shop: 'y', price: it.ry[1], points: it.ptsY, ship: 0, shipKnown: true, url: `https://shopping.yahoo.co.jp/search?p=${q}`, offersN: 5 }
-  ].sort((a, b) => a.price - a.points + a.ship - (b.price - b.points + b.ship)) as ShopBest[];
+  const shops: SellerBest[] = [
+    { seller: 'r', label: '楽天', price: it.ry[0], points: it.ptsR, ship: it.shipR ?? 0, shipKnown: true, url: `https://search.rakuten.co.jp/search/mall/${q}/`, offersN: 5 },
+    { seller: 'y', label: 'Yahoo!', price: it.ry[1], points: it.ptsY, ship: 0, shipKnown: true, url: `https://shopping.yahoo.co.jp/search?p=${q}`, offersN: 5 }
+  ].sort((a, b) => a.price - a.points + a.ship - (b.price - b.points + b.ship));
   const best = shops[0];
   const eff = best.price - best.points + best.ship;
   const hist = [...history(it, best.points / best.price), [today, eff] as [number, number]];
@@ -79,7 +75,8 @@ const rows: BuildRow[] = ITEMS.map((it, i) => {
   });
   const card = makeCard({
     id, title: it.name, rootGenre: it.g, leafGenre: it.leaf, firstSeen: it.fresh ? now - 86400 : now - 120 * 86400, now,
-    rating: it.r, reviews: it.n, rank: it.rank, shops, hist, m, listPrice: it.list, jan: `0000000000${String(id).padStart(3, '0')}`,
+    rating: it.r, reviews: it.n, rank: it.rank, sellers: shops, hist, m, listPrice: it.list, key: `demo-${id}`,
+    links: [{ label: 'Amazon', url: `https://www.amazon.co.jp/s?k=${q}` }, { label: 'ヨドバシ', url: `https://www.yodobashi.com/?word=${q}` }],
     description: `${it.leaf}のデモ商品です。実データが入るとショップの説明が表示されます。`
   });
   const ai = { name: it.name, tags: [it.leaf, it.g], desc: card.desc, specs: [['ジャンル', it.leaf]], ser: it.ser ?? 'unknown' };
@@ -89,5 +86,5 @@ const rows: BuildRow[] = ITEMS.map((it, i) => {
   };
 });
 
-writeFileSync(join(dirname(fileURLToPath(import.meta.url)), '../src/demo.json'), buildTiers(rows, sale, now, true) + '\n');
+writeFileSync(join(dirname(fileURLToPath(import.meta.url)), '../src/demo.json'), buildTiers(rows, sale, now, { demo: true }) + '\n');
 console.log(`demo.json: ${rows.length} 件`);

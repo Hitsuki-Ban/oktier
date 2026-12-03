@@ -1,5 +1,5 @@
 // 楽天市場（2026 年の新方式：openapi.rakuten.co.jp、applicationId＋accessKey、Referer チェックあり）
-import { getJson, int, toUnix } from './http';
+import { getJson, int, toUnix } from '../../../lib/http';
 import type { Offer, RankedItem, ShopAdapter } from './types';
 
 export interface RakutenConfig {

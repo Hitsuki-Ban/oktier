@@ -1,0 +1,77 @@
+// エンジン（ドメイン非依存）とドメイン（通販・ゲームセールなど）の境界。
+//
+// エンジンは「売り手ごとの価格」「相場」「評価」「順位」「セール期間の手がかり」だけを見て、
+// お得度・Tier・TRAP・セール期間を決める。ショップ名・JAN・API の形は知らない。
+// 新しいドメインは Domain を実装して src/domain.ts で選ぶだけでよい。
+import type { ScoringConfig } from './scoring';
+
+/** 売り手 1 つ分の、いちばん安い出品（ショップ、ストア、プラットフォームなど） */
+export interface SellerBest {
+  seller: string;        // 売り手の ID（'r' / 'y' / 'steam' など）
+  label: string;         // 画面に出す短い名前
+  price: number;         // 本体価格
+  points: number;        // 還元（ポイントなど。円換算）
+  ship: number;          // 送料など上乗せ分
+  shipKnown: boolean;
+  url: string;
+  listPrice?: number;    // 参考価格・定価
+  regularPrice?: number; // その売り手の通常価格
+  rating?: number;
+  reviews?: number;
+  offersN: number;
+}
+
+export const effective = (s: Pick<SellerBest, 'price' | 'points' | 'ship'>, withPoints = true): number =>
+  s.price - (withPoints ? s.points : 0) + s.ship;
+
+/** セール期間の手がかり（出品に付いていたセール価格・キャンペーンの期間） */
+export interface PeriodHint { source: string; start: number; end: number }
+
+/** ドメインが 1 品目について集めてくる情報 */
+export interface Collected {
+  sellers: SellerBest[];       // 実質価格の安い順
+  marketMedian?: number;       // 出品価格の中央値（履歴が無いうちの普段価格の代わり）
+  regular?: number;            // 売り手の「通常価格」の中央値
+  listPrice?: number;          // 参考価格
+  rating?: number;
+  reviews: number;
+  title?: string;
+  image?: string;
+  leafGenre?: string;
+  rootGenre?: string;
+  description?: string;
+  periods: PeriodHint[];
+  /** 価格は取らないが、画面のポップアップに出す検索リンクなど */
+  links?: { label: string; url: string }[];
+}
+
+/** 探索で見つかった候補（まだ品目の同一性が決まっていない） */
+export interface Candidate {
+  code: string;      // 探索元での ID（重複解決を避けるために覚えておく）
+  title: string;
+  price: number;
+  genreId: string;
+  rank: number;
+}
+
+/** broad = 総合ランキングのように、ジャンル名として表示に使えない起点 */
+export interface Genre { id: string; name: string; broad?: boolean }
+
+export interface Domain {
+  id: string;
+  /** 探索で巡回するジャンル */
+  genres: Genre[];
+  /** 探索と価格取得に必要なキーが揃っているか */
+  canDiscover: boolean;
+  canCollect: boolean;
+  /** ジャンルのランキングなどから候補を集める */
+  discover(genreId: string): Promise<Candidate[]>;
+  /** 候補を、売り手をまたいで同じ物と分かる ID（JAN、ゲームの ID など）に解決する */
+  resolve(c: Candidate): Promise<{ key: string; title: string } | undefined>;
+  /** ID から売り手ごとの価格などを集める */
+  collect(key: string): Promise<Collected>;
+  /** セールの名前（手がかりの出どころと開始時刻から） */
+  saleName(source: string | null, start: number): string;
+  /** スコアの調整（評価の尺度が違うドメインなど） */
+  scoring?: Partial<ScoringConfig>;
+}

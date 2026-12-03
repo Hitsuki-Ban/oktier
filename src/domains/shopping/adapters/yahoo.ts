@@ -1,6 +1,6 @@
 // Yahoo!ショッピング 商品検索 API v3
 // Client ID は URL に入れず、User-Agent ヘッダ（"Yahoo AppID: <id>"）で渡す。
-import { getJson, int, toUnix } from './http';
+import { getJson, int, toUnix } from '../../../lib/http';
 import type { Offer, ShopAdapter } from './types';
 
 export interface YahooConfig { clientId: string; searchUrl: string; shippingEstimate: number }

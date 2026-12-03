@@ -1,17 +1,19 @@
-// セール期間の判定
+// セール期間の判定（ドメイン非依存）
+// 「手がかりの出どころ（origin）」はショップやストアなど、ドメインが決める文字列。セールの名前もドメインが付ける。
 //
 // 1. 出品に付いている「セール価格の期間」「ポイント倍率の期間」を集め、
 //    同じ終了時刻を持つ出品が大勢いれば、それをセールの終了時刻とみなす（source = 'period'）。
 // 2. 期間の手がかりが無いときは、追跡中の商品のうち普段より 1 割以上安い物の割合（値下がり指数）が
 //    急に跳ねた日を開始日とみなす。終了時刻は分からない（source = 'index'）。
 // 3. 管理 API で手動登録したもの（source = 'manual'）は常に優先する。
-import { dayStart, jstDay } from './time';
+import { dayStart } from './time';
 
-export interface SaleSignal { shop: string; start: number; end: number; n: number }
+export interface SaleSignal { origin: string; start: number; end: number; n: number }
+export type SaleNamer = (origin: string | null, start: number) => string;
 export interface SaleEvent {
   id?: number;
   name: string;
-  shop?: string | null;
+  origin?: string | null;
   start: number;
   end: number | null;
   source: 'period' | 'index' | 'manual';
@@ -23,30 +25,17 @@ export interface SaleState extends SaleEvent { status: 'active' | 'upcoming' }
 const H = 3600;
 const D = 86400;
 
-export function saleName(shop: string | null | undefined, start: number): string {
-  const [, m, d] = jstDay(start).split('-').map(Number);
-  if (shop === 'r') {
-    if (m === 11 && d >= 15) return 'BLACK FRIDAY';
-    return [3, 6, 9, 12].includes(m) ? '楽天スーパーSALE' : '楽天お買い物マラソン';
-  }
-  if ((m === 11 && d >= 15) || (m === 12 && d <= 10)) return 'BLACK FRIDAY';
-  if (shop === 'a' && m === 7) return 'プライムデー';
-  if (m === 1 && d <= 7) return '初売り';
-  if (shop === 'y') return 'Yahoo!ショッピングのセール';
-  return 'SALE';
-}
-
 /**
- * 期間の手がかりから、いま開催中か近く始まるセールを、ショップごとに 1 つずつ見つける。
- * （同じ時期に Yahoo! のセールと楽天のセールが重なることがあるので、ショップ別に分ける）
+ * 期間の手がかりから、いま開催中か近く始まるセールを、出どころ（ショップなど）ごとに 1 つずつ見つける。
+ * （同じ時期に別々のショップのセールが重なることがあるので、出どころ別に分ける）
  */
-export function detectFromPeriods(signals: SaleSignal[], now: number, minItems = 15): SaleEvent[] {
+export function detectFromPeriods(signals: SaleSignal[], now: number, name: SaleNamer, minItems = 15): SaleEvent[] {
   const valid = signals.filter(
     (s) => s.end > now && s.start <= now + 7 * D && s.end - s.start >= 12 * H && s.end - s.start <= 21 * D
   );
   const out: SaleEvent[] = [];
-  for (const shop of new Set(valid.map((s) => s.shop))) {
-    const mine = valid.filter((s) => s.shop === shop);
+  for (const origin of new Set(valid.map((s) => s.origin))) {
+    const mine = valid.filter((s) => s.origin === origin);
     const total = mine.reduce((a, s) => a + s.n, 0);
     // 終了時刻（1 時間単位）ごとに数える
     // （23:59 と 0:00 のような 1 分違いは同じ終了とみなし、表示には実際にいちばん多い時刻を使う）
@@ -68,8 +57,8 @@ export function detectFromPeriods(signals: SaleSignal[], now: number, minItems =
     const start = mode(best.starts);
     const bestEnd = mode(best.ends);
     out.push({
-      name: saleName(shop, start),
-      shop,
+      name: name(origin, start),
+      origin,
       start,
       end: bestEnd,
       source: 'period',
@@ -80,7 +69,7 @@ export function detectFromPeriods(signals: SaleSignal[], now: number, minItems =
 }
 
 /** 値下がり指数の急上昇からセール開始を推定する（終了時刻は不明） */
-export function detectFromIndex(days: MarketDay[], minTracked = 50): SaleEvent | null {
+export function detectFromIndex(days: MarketDay[], name: SaleNamer, minTracked = 50): SaleEvent | null {
   const rows = [...days].sort((a, b) => a.day.localeCompare(b.day)).filter((d) => d.tracked >= minTracked);
   if (rows.length < 8) return null;
   const ratio = rows.map((r) => r.discounted / r.tracked);
@@ -93,7 +82,7 @@ export function detectFromIndex(days: MarketDay[], minTracked = 50): SaleEvent |
   while (i > 0 && ratio[i - 1] >= threshold) i--;
   const [y, m, d] = rows[i].day.split('-').map(Number);
   const start = dayStart(Math.floor((Date.UTC(y, m - 1, d) - Date.UTC(2020, 0, 1)) / 86400000));
-  return { name: saleName(null, start), shop: null, start, end: null, source: 'index', confidence: Math.min(1, ratio[ratio.length - 1] / threshold - 0.5) };
+  return { name: name(null, start), origin: null, start, end: null, source: 'index', confidence: Math.min(1, ratio[ratio.length - 1] / threshold - 0.5) };
 }
 
 const RANK = { manual: 3, period: 2, index: 1 } as const;
@@ -112,7 +101,7 @@ export function currentSale(events: SaleEvent[], now: number): SaleState | null 
 /** 新しい検出結果を既存のセールにまとめる（同じセールなら更新、違えば追加） */
 export function mergeEvent(existing: SaleEvent[], found: SaleEvent): { update?: SaleEvent; insert?: SaleEvent } {
   const same = existing.find(
-    (e) => e.source !== 'manual' && Math.abs(e.start - found.start) <= 2 * D && (e.shop ?? null) === (found.shop ?? null)
+    (e) => e.source !== 'manual' && Math.abs(e.start - found.start) <= 2 * D && (e.origin ?? null) === (found.origin ?? null)
   );
   if (!same) {
     // 手動登録のセールと期間が重なるなら追加しない

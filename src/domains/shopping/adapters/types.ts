@@ -1,6 +1,5 @@
-// データ源アダプタの共通インターフェース。
-// 新しいショップや有料の価格履歴 API（Keepa など）は、このインターフェースを実装して
-// adapters/index.ts の一覧に足すだけで取得・スコアリングに入る。
+// 通販ドメインのデータ源アダプタ（楽天・Yahoo!・Keepa）の共通インターフェース。
+// 新しいショップや有料の価格履歴 API は、これを実装して domains/shopping/index.ts の一覧に足す。
 
 export type ShopKey = 'r' | 'y' | 'a';
 
@@ -53,6 +52,3 @@ export interface ShopAdapter {
   /** 過去の価格履歴 */
   history?(jan: string): Promise<PricePoint[]>;
 }
-
-export const effective = (o: Pick<Offer, 'price' | 'points' | 'ship'>, withPoints = true): number =>
-  o.price - (withPoints ? o.points : 0) + o.ship;

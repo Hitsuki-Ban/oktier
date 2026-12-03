@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeMetrics, finalize, popularityScore, qualityScore, tierOf, type MetricsInput } from '../src/core/scoring';
+import { computeMetrics, finalize, popularityScore, qualityScore, tierOf, type MetricsInput } from '../src/engine/scoring';
 
 const today = 2500;
 const w = { baseline: [today - 90, today - 28] as const, pre: [today - 28, today] as const };
@@ -74,15 +74,16 @@ describe('TRAP', () => {
 
 describe('Tier', () => {
   it('仕様どおりのしきい値', () => {
-    expect(tierOf(80, 70, 80, null, 'history', 0.3)).toBe('S');
-    expect(tierOf(70, 70, 80, null, 'history', 0.3)).toBe('A'); // D<75 は S にしない
-    expect(tierOf(80, 30, 80, null, 'history', 0.3)).toBe('B'); // Q<35 は S/A を B に
-    expect(tierOf(40, 90, 70, null, 'history', 0.1)).toBe('C'); // D<45 は C
-    expect(tierOf(90, 90, 90, { kind: 'list', weeks: 0 }, 'history', 0)).toBe('T');
+    const m = (D: number, Q: number, real = 0.3, trap: { kind: 'list'; weeks: 0 } | null = null) => ({ D, Q, trap, usualSrc: 'history' as const, real });
+    expect(tierOf(m(80, 70), 80)).toBe('S');
+    expect(tierOf(m(70, 70), 80)).toBe('A'); // D<75 は S にしない
+    expect(tierOf(m(80, 30), 80)).toBe('B'); // Q<35 は S/A を B に
+    expect(tierOf(m(40, 90, 0.1), 70)).toBe('C'); // D<45 は C
+    expect(tierOf(m(90, 90, 0, { kind: 'list', weeks: 0 }), 90)).toBe('T');
   });
   it('履歴が無い商品は相場より 15% 以上安くないと S にしない', () => {
-    expect(tierOf(80, 80, 80, null, 'market', 0.12)).toBe('A');
-    expect(tierOf(80, 80, 80, null, 'market', 0.2)).toBe('S');
+    expect(tierOf({ D: 80, Q: 80, trap: null, usualSrc: 'market', real: 0.12 }, 80)).toBe('A');
+    expect(tierOf({ D: 80, Q: 80, trap: null, usualSrc: 'market', real: 0.2 }, 80)).toBe('S');
   });
   it('同類比 V：同じジャンルの中で相対評価し、旧モデルは減点', () => {
     const m = (D: number) => computeMetrics(base({ hist: [[today, 10000]], now: 10000, regular: 10000 / (1 - D / 212.5) }));

@@ -1,5 +1,5 @@
-import { redact } from './adapters/http';
-import { nowSec } from './core/time';
+import { redact } from './lib/http';
+import { nowSec } from './engine/time';
 import demo from './demo.json';
 import type { Env } from './env';
 import type { Job } from './jobs';
@@ -65,15 +65,15 @@ async function admin(req: Request, env: Env, path: string): Promise<Response> {
   if (path === '/api/admin/build') return json(await buildAndStore(env));
   if (path === '/api/admin/sale') {
     // 手動でセールを登録・修正する：{ "name": "BLACK FRIDAY", "start": "2026-11-27T00:00:00+09:00", "end": "2026-12-07T23:59:00+09:00" }
-    const b = (await req.json()) as { name?: string; start?: string; end?: string; shop?: string; delete?: number };
+    const b = (await req.json()) as { name?: string; start?: string; end?: string; origin?: string; delete?: number };
     if (b.delete) {
       await env.DB.prepare('DELETE FROM sale_events WHERE id = ?').bind(b.delete).run();
     } else {
       const start = Date.parse(b.start ?? '');
       const end = b.end ? Date.parse(b.end) : NaN;
       if (!b.name || !Number.isFinite(start)) return json({ error: 'name と start が必要です' }, 400);
-      await env.DB.prepare('INSERT INTO sale_events (name, shop, start_at, end_at, source, confidence, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?)')
-        .bind(b.name, b.shop ?? null, Math.floor(start / 1000), Number.isFinite(end) ? Math.floor(end / 1000) : null, 'manual', nowSec()).run();
+      await env.DB.prepare('INSERT INTO sale_events (name, origin, start_at, end_at, source, confidence, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?)')
+        .bind(b.name, b.origin ?? null, Math.floor(start / 1000), Number.isFinite(end) ? Math.floor(end / 1000) : null, 'manual', nowSec()).run();
     }
     return json({ sale: await detectSale(env) });
   }

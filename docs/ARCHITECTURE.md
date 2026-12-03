@@ -1,8 +1,37 @@
 # 設計メモ
 
-## データ源（アダプタ）
+## 層の分け方
 
-`src/adapters/types.ts` の `ShopAdapter` を実装すれば、新しいデータ源を足せる。キーが入っているものだけが有効になる（`src/adapters/index.ts`）。
+```
+src/engine/            ドメイン非依存の中核（I/O なしの純粋な関数だけ）
+  scoring.ts             D/Q/P/V、総合 S、Tier、TRAP、理由文（しきい値・重みは ScoringConfig で変えられる）
+  sale.ts                セール期間の判定（出品の期間の手がかり、値下がり指数、手動登録の統合）
+  tiers.ts               カードと tiers.json の組み立て、ジャンルを混ぜる並べ方
+  types.ts               Domain インターフェース、SellerBest / Collected / Candidate
+src/domains/shopping/  通販ドメイン（楽天・Yahoo!・Keepa のアダプタ、JAN の突き合わせ、ジャンル、セール名）
+src/domain.ts          どのドメインで動かすかを決める唯一の場所
+src/pipeline.ts        Cloudflare 層（Cron・Queue・D1・KV）。Domain 越しにだけ取得する
+src/lib/http.ts        外部 API 呼び出しの共通処理（キーの伏せ字など）
+public/                フロント（売り手名・検索リンクもデータから描くので、ドメイン非依存）
+```
+
+`src/engine/` が他の層を import していないことは `test/engine.test.ts` で確かめている。
+
+### 姉妹ツール（ゲームセールなど）を作るとき
+
+1. `src/domains/<名前>/` に `Domain`（`src/engine/types.ts`）を実装する。
+   - `genres`：探索で巡回するジャンル
+   - `discover`：ジャンルのランキングなどから候補を集める
+   - `resolve`：候補を、売り手をまたいで同じ物と分かる ID に解決する（通販は JAN、ゲームならタイトルの ID など）
+   - `collect`：ID から売り手ごとの価格・評価・セール期間の手がかりを集める
+   - `saleName`：セールの名前の付け方
+   - `scoring`（任意）：評価の尺度が違うとき（例：好評率 % なら `quality: { priorMean: 75, floor: 60, span: 35 }`）
+2. `src/domain.ts` で、そのドメインを返す。
+3. D1 のスキーマ・パイプライン・フロントはそのまま使える。`test/engine.test.ts` にゲームセールを想定した例がある。
+
+## データ源（通販ドメインのアダプタ）
+
+`src/domains/shopping/adapters/types.ts` の `ShopAdapter` を実装し、`src/domains/shopping/index.ts` の一覧に足せば、新しいショップを足せる。キーが入っているものだけが有効になる。
 
 | アダプタ | 役割 | 状態 |
 |---|---|---|
@@ -10,7 +39,7 @@
 | `yahoo.ts` | キーワード検索で JAN を解決、JAN 検索で出品を集める、参考価格・通常価格・セール価格の期間 | 実装済み |
 | `keepa.ts` | Amazon の現在価格・参考価格・過去の価格履歴 | 実装済み・**無効**（`KEEPA_API_KEY` を入れると有効。実キーでの確認はまだ） |
 
-商品の同一性は **JAN** で取る。楽天のランキング商品には JAN が無いので、Yahoo! で商品名を検索し、名前が近く価格が大きく外れていない出品の JAN を選ぶ（`core/match.ts` の `pickJan`）。JAN が取れなかった商品は追跡しない。
+商品の同一性は **JAN** で取る。楽天のランキング商品には JAN が無いので、Yahoo! で商品名を検索し、名前が近く価格が大きく外れていない出品の JAN を選ぶ（`domains/shopping/match.ts` の `pickJan`）。JAN が取れなかった商品は追跡しない。
 
 ### 公式ドキュメントで要確認の点
 
@@ -21,11 +50,11 @@
 - Yahoo! の `shipping.code`（2 = 送料無料として扱っている）。
 - 楽天・Yahoo! の価格データを日次で保存・表示してよいかの規約上の条件。
 
-## セール期間の判定（`core/sale.ts`）
+## セール期間の判定（`engine/sale.ts`）
 
 固定日付は使わない。3 つの手がかりを使う。
 
-1. **出品に付いている期間**：Yahoo! のセール価格の期間（`priceLabel.periodStart/End`）と、楽天のポイント倍率の期間。同じショップで同じ終了時刻を持つ出品がまとまって見つかれば、それをそのショップのセールとして登録する（`source = 'period'`）。ショップごとに別のセールとして扱う。
+1. **出品に付いている期間**：Yahoo! のセール価格の期間（`priceLabel.periodStart/End`）と、楽天のポイント倍率の期間。同じ出どころ（ショップ）で同じ終了時刻を持つ出品がまとまって見つかれば、それをそのショップのセールとして登録する（`source = 'period'`）。出どころごとに別のセールとして扱う。名前はドメインが付ける（通販は `domains/shopping/saleNames.ts`）。
 2. **値下がり指数**：追跡中の商品のうち、普段より 1 割以上安い物の割合。直近 30 日の中央値の 2 倍以上（かつ 15% 以上）に跳ねた日をセールの開始とみなす。終了時刻は分からない（`source = 'index'`）。
 3. **手動登録**：`POST /api/admin/sale`。常に優先。
 
@@ -38,7 +67,7 @@ TRAP とお得度の比較期間もセールに合わせる：セール中は**�
 
 セールが無いときは今日を基準にする。
 
-## スコア（`core/scoring.ts`）
+## スコア（`engine/scoring.ts`）
 
 ほぼ依頼どおり。実データ向けに変えた所：
 
@@ -50,9 +79,9 @@ TRAP とお得度の比較期間もセールに合わせる：セール中は**�
 
 ## 探索（「目的のない買い物に目的を」）
 
-- 楽天の大ジャンル（`core/genres.ts`、総合を含め 32）を 3 時間ごとに 4 ジャンルずつ巡回する（約 1 日で一巡）。
+- 楽天の大ジャンル（`domains/shopping/genres.ts`、総合を含め 32）を 3 時間ごとに 4 ジャンルずつ巡回する（約 1 日で一巡）。
 - 絞り込みのジャンルのチップは固定せず、いま S〜B に多いジャンルから最大 12 個を出す。
-- 同じ Tier の中ではジャンルを順番に混ぜて並べる（`core/card.ts` の `interleave`）。
+- 同じ Tier の中ではジャンルを順番に混ぜて並べる（`engine/tiers.ts` の `interleave`）。
 
 ## Cloudflare 無料枠の見積もり
 

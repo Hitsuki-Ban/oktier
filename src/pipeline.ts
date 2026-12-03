@@ -1,17 +1,15 @@
-// 取得パイプライン：cron でジョブを積み、Queue で 1 件ずつ処理し、cron で Tier を組み立てる。
-import { adaptersFrom } from './adapters';
-import { redact, sleep } from './adapters/http';
-import { effective, type Offer } from './adapters/types';
+// 取得パイプライン（Cloudflare 層）：cron でジョブを積み、Queue で 1 件ずつ処理し、cron で Tier を組み立てる。
+// ドメイン（通販・ゲームなど）の違いは Domain 越しにだけ扱う。ここにはショップ名も API も出てこない。
 import { enrich } from './ai';
-import { buildTiers, makeCard, type BuildRow } from './core/card';
-import { genreName, nextGenres } from './core/genres';
-import { aggregate, cleanTitle, pickJan } from './core/match';
-import { currentSale, detectFromIndex, detectFromPeriods, mergeEvent, windows, type SaleEvent, type SaleSignal, type SaleState } from './core/sale';
-import { computeMetrics, type Metrics } from './core/scoring';
-import { dayIndex, jstDay, nowSec } from './core/time';
+import { domainFrom, scoringOf } from './domain';
+import {
+  buildTiers, computeMetrics, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
+  mergeEvent, nowSec, windows, type BuildRow, type Candidate, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
+} from './engine';
 import type { Env } from './env';
 import { num } from './env';
 import type { Job } from './jobs';
+import { redact } from './lib/http';
 
 const HIST_DAYS = 200;
 
@@ -26,21 +24,26 @@ async function sendAll(env: Env, jobs: Job[]) {
   for (let i = 0; i < jobs.length; i += 100) await env.JOBS.sendBatch(jobs.slice(i, i + 100).map((body) => ({ body })));
 }
 
+const rootGenreName = (d: Domain, genreId: string): string | null => {
+  const g = d.genres.find((x) => x.id === genreId);
+  return g && !g.broad ? g.name : null;
+};
+
 // ───────────────────────── cron: ジョブを積む ─────────────────────────
 
 export async function scheduleCrawl(env: Env) {
-  const now = nowSec();
-  const ad = adaptersFrom(env);
+  const d = domainFrom(env);
   const jobs: Job[] = [];
-  if (ad.rakuten && ad.yahoo) {
+  if (d.canDiscover && d.genres.length) {
+    // 前回の続きから n ジャンル
     const cursor = Number((await getState(env, 'genre_cursor')) ?? 0);
-    const { picks, cursor: next } = nextGenres(cursor, num(env.DISCOVER_GENRES_PER_RUN, 4));
-    jobs.push(...picks.map((g): Job => ({ type: 'discover', genreId: g.id })));
-    await setState(env, 'genre_cursor', String(next));
+    const n = Math.min(num(env.DISCOVER_GENRES_PER_RUN, 4), d.genres.length);
+    for (let i = 0; i < n; i++) jobs.push({ type: 'discover', genreId: d.genres[(cursor + i) % d.genres.length].id });
+    await setState(env, 'genre_cursor', String((cursor + n) % d.genres.length));
   }
-  if (ad.shops.length) {
+  if (d.canCollect) {
     const { results } = await env.DB.prepare('SELECT id FROM products WHERE last_refresh < ? ORDER BY last_refresh LIMIT ?')
-      .bind(now - 6 * 3600, num(env.REFRESH_PER_RUN, 200))
+      .bind(nowSec() - 6 * 3600, num(env.REFRESH_PER_RUN, 200))
       .all<{ id: number }>();
     jobs.push(...results.map((r): Job => ({ type: 'refresh', productId: r.id })));
   }
@@ -51,104 +54,90 @@ export async function scheduleCrawl(env: Env) {
 // ───────────────────────── Queue: 1 件ずつ処理 ─────────────────────────
 
 export async function runJob(env: Env, job: Job) {
+  const d = domainFrom(env);
   switch (job.type) {
-    case 'discover': return discover(env, job.genreId);
-    case 'resolve': return resolve(env, job);
-    case 'refresh': return refresh(env, job.productId);
+    case 'discover': return discover(env, d, job.genreId);
+    case 'resolve': return resolve(env, d, job.cand);
+    case 'refresh': return refresh(env, d, job.productId);
     case 'enrich': return enrichProduct(env, job.productId);
   }
 }
 
-async function discover(env: Env, genreId: string) {
-  const { rakuten } = adaptersFrom(env);
-  if (!rakuten) return;
-  let items;
+async function discover(env: Env, d: Domain, genreId: string) {
+  let cands: Candidate[];
   try {
-    items = await rakuten.ranking(genreId);
+    cands = await d.discover(genreId);
   } catch (e) {
-    console.warn(`ランキング取得に失敗（ジャンル ${genreId}）: ${redact(String(e))}`);
+    console.warn(`探索に失敗（ジャンル ${genreId}）: ${redact(String(e))}`);
     return; // そのジャンルだけ飛ばす
   }
-  if (!items.length) return;
-  const codes = items.map((i) => i.itemCode);
+  if (!cands.length) return;
+  const codes = cands.map((c) => c.code);
   const { results } = await env.DB.prepare(
-    `SELECT item_code, product_id, checked_at FROM rakuten_codes WHERE item_code IN (${codes.map(() => '?').join(',')})`
-  ).bind(...codes).all<{ item_code: string; product_id: number | null; checked_at: number }>();
-  const known = new Map(results.map((r) => [r.item_code, r]));
+    `SELECT code, product_id, checked_at FROM source_codes WHERE code IN (${codes.map(() => '?').join(',')})`
+  ).bind(...codes).all<{ code: string; product_id: number | null; checked_at: number }>();
+  const known = new Map(results.map((r) => [r.code, r]));
   const day = jstDay(nowSec());
   const stmts: D1PreparedStatement[] = [];
   const jobs: Job[] = [];
-  for (const it of items) {
-    const k = known.get(it.itemCode);
+  for (const c of cands) {
+    const k = known.get(c.code);
     if (k?.product_id) {
-      stmts.push(env.DB.prepare('INSERT OR REPLACE INTO rank_daily (product_id, day, genre_id, rank) VALUES (?, ?, ?, ?)').bind(k.product_id, day, genreId, it.rank));
+      stmts.push(env.DB.prepare('INSERT OR REPLACE INTO rank_daily (product_id, day, genre_id, rank) VALUES (?, ?, ?, ?)').bind(k.product_id, day, genreId, c.rank));
     } else if (!k || k.checked_at < nowSec() - 30 * 86400) {
-      jobs.push({ type: 'resolve', itemCode: it.itemCode, title: it.title, price: it.offer.price, genreId, rank: it.rank });
+      jobs.push({ type: 'resolve', cand: c });
     }
   }
   if (stmts.length) await env.DB.batch(stmts);
   await sendAll(env, jobs);
 }
 
-async function resolve(env: Env, job: Extract<Job, { type: 'resolve' }>) {
-  const { yahoo } = adaptersFrom(env);
-  if (!yahoo) return;
-  const hits = await yahoo.search(cleanTitle(job.title).slice(0, 60), 20);
-  const jan = pickJan(job.title, job.price, hits);
+async function resolve(env: Env, d: Domain, c: Candidate) {
+  const found = await d.resolve(c);
   const now = nowSec();
-  if (!jan) {
-    await env.DB.prepare('INSERT OR REPLACE INTO rakuten_codes (item_code, product_id, checked_at) VALUES (?, NULL, ?)').bind(job.itemCode, now).run();
+  if (!found) {
+    await env.DB.prepare('INSERT OR REPLACE INTO source_codes (code, product_id, checked_at) VALUES (?, NULL, ?)').bind(c.code, now).run();
     return;
   }
-  const root = job.genreId === '0' ? null : genreName(job.genreId);
   await env.DB.prepare(
-    'INSERT INTO products (jan, title, root_genre, first_seen) VALUES (?, ?, ?, ?) ON CONFLICT(jan) DO UPDATE SET root_genre = COALESCE(products.root_genre, excluded.root_genre)'
-  ).bind(jan, cleanTitle(job.title).slice(0, 120), root, now).run();
-  const p = await env.DB.prepare('SELECT id FROM products WHERE jan = ?').bind(jan).first<{ id: number }>();
+    'INSERT INTO products (item_key, title, root_genre, first_seen) VALUES (?, ?, ?, ?) ON CONFLICT(item_key) DO UPDATE SET root_genre = COALESCE(products.root_genre, excluded.root_genre)'
+  ).bind(found.key, found.title, rootGenreName(d, c.genreId), now).run();
+  const p = await env.DB.prepare('SELECT id FROM products WHERE item_key = ?').bind(found.key).first<{ id: number }>();
   if (!p) return;
   await env.DB.batch([
-    env.DB.prepare('INSERT OR REPLACE INTO rakuten_codes (item_code, product_id, checked_at) VALUES (?, ?, ?)').bind(job.itemCode, p.id, now),
-    env.DB.prepare('INSERT OR REPLACE INTO rank_daily (product_id, day, genre_id, rank) VALUES (?, ?, ?, ?)').bind(p.id, jstDay(now), job.genreId, job.rank)
+    env.DB.prepare('INSERT OR REPLACE INTO source_codes (code, product_id, checked_at) VALUES (?, ?, ?)').bind(c.code, p.id, now),
+    env.DB.prepare('INSERT OR REPLACE INTO rank_daily (product_id, day, genre_id, rank) VALUES (?, ?, ?, ?)').bind(p.id, jstDay(now), c.genreId, c.rank)
   ]);
-  await sleep(1000); // Yahoo! への連続アクセスは 1 秒あける
-  await refresh(env, p.id);
+  await refresh(env, d, p.id);
 }
 
 interface ProductRow {
-  id: number; jan: string; title: string; image: string | null; root_genre: string | null; leaf_genre: string | null;
+  id: number; item_key: string; title: string; image: string | null; root_genre: string | null; leaf_genre: string | null;
   first_seen: number; hist: string; ai: string | null;
 }
 
 async function saleState(env: Env): Promise<SaleState | null> {
-  const s = await env.KV.get('sale', 'json');
-  return (s as SaleState | null) ?? null;
+  return ((await env.KV.get('sale', 'json')) as SaleState | null) ?? null;
 }
 
-export async function refresh(env: Env, productId: number) {
-  const p = await env.DB.prepare('SELECT id, jan, title, image, root_genre, leaf_genre, first_seen, hist, ai FROM products WHERE id = ?')
+export async function refresh(env: Env, d: Domain, productId: number) {
+  const p = await env.DB.prepare('SELECT id, item_key, title, image, root_genre, leaf_genre, first_seen, hist, ai FROM products WHERE id = ?')
     .bind(productId).first<ProductRow>();
   if (!p) return;
-  const ad = adaptersFrom(env);
   const now = nowSec();
   const today = dayIndex(now);
   const day = jstDay(now);
 
-  const settled = await Promise.allSettled(ad.shops.map((a) => a.offersByJan(p.jan)));
-  const offers: Offer[] = [];
-  settled.forEach((r, i) => {
-    if (r.status === 'fulfilled') offers.push(...r.value);
-    else console.warn(`${ad.shops[i].name} の取得に失敗（商品 ${p.id}）: ${redact(String(r.reason))}`);
-  });
-  const agg = aggregate(offers);
-  if (!agg.shops.length) {
+  const col = await d.collect(p.item_key);
+  if (!col.sellers.length) {
     await env.DB.prepare('UPDATE products SET last_refresh = ? WHERE id = ?').bind(now, p.id).run();
     return;
   }
-  const best = agg.shops[0];
+  const best = col.sellers[0];
   const bestEff = effective(best);
 
   let hist = JSON.parse(p.hist) as [number, number][];
-  hist = hist.filter(([d]) => d !== today && d > today - HIST_DAYS);
+  hist = hist.filter(([x]) => x !== today && x > today - HIST_DAYS);
   hist.push([today, bestEff]);
 
   const ranks = await env.DB.prepare('SELECT day, MIN(rank) AS rank FROM rank_daily WHERE product_id = ? AND day >= ? GROUP BY day ORDER BY day DESC LIMIT 2')
@@ -157,42 +146,42 @@ export async function refresh(env: Env, productId: number) {
   const rankPrev = ranks.results[1]?.rank;
 
   const sale = await saleState(env);
-  const w = windows(sale, today, sale ? dayIndex(sale.start) : undefined);
   const m = computeMetrics({
     hist, today, now: bestEff, nowBody: best.price,
-    marketMedian: agg.marketMedian, regular: agg.regular, listPrice: agg.listPrice,
-    rating: agg.rating, reviews: agg.reviews, rank, rankPrev, windows: w
-  });
+    marketMedian: col.marketMedian, regular: col.regular, listPrice: col.listPrice,
+    rating: col.rating, reviews: col.reviews, rank, rankPrev,
+    windows: windows(sale, today, sale ? dayIndex(sale.start) : undefined)
+  }, scoringOf(d));
   const ai = p.ai ? (JSON.parse(p.ai) as { name?: string; desc?: string }) : null;
-  const rootGenre = p.root_genre ?? agg.rootGenreName ?? 'その他';
+  const rootGenre = p.root_genre ?? col.rootGenre ?? 'その他';
   const card = makeCard({
-    id: p.id, title: ai?.name || p.title, image: agg.image ?? p.image ?? undefined, rootGenre,
-    leafGenre: agg.genreName ?? p.leaf_genre ?? undefined, firstSeen: p.first_seen, now,
-    rating: agg.rating, reviews: agg.reviews, rank, shops: agg.shops, hist, m, listPrice: agg.listPrice,
-    description: ai?.desc || agg.description?.slice(0, 120), jan: p.jan
+    id: p.id, key: p.item_key, title: ai?.name || p.title, image: col.image ?? p.image ?? undefined, rootGenre,
+    leafGenre: col.leafGenre ?? p.leaf_genre ?? undefined, firstSeen: p.first_seen, now,
+    rating: col.rating, reviews: col.reviews, rank, sellers: col.sellers, links: col.links, hist, m, listPrice: col.listPrice,
+    description: ai?.desc || col.description?.slice(0, 120)
   });
 
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare(
       'UPDATE products SET last_refresh = ?, hist = ?, metrics = ?, card = ?, image = COALESCE(?, image), root_genre = ?, leaf_genre = COALESCE(?, leaf_genre) WHERE id = ?'
-    ).bind(now, JSON.stringify(hist), JSON.stringify(m), JSON.stringify(card), agg.image ?? null, rootGenre, agg.genreName ?? null, p.id)
+    ).bind(now, JSON.stringify(hist), JSON.stringify(m), JSON.stringify(card), col.image ?? null, rootGenre, col.leafGenre ?? null, p.id)
   ];
-  for (const s of agg.shops) {
+  for (const s of col.sellers) {
     stmts.push(env.DB.prepare(
-      `INSERT OR REPLACE INTO offers_daily (product_id, day, shop, price, points, ship, ship_known, list_price, regular_price, url, rating, reviews, offers_n, market_median)
+      `INSERT OR REPLACE INTO offers_daily (product_id, day, seller, price, points, ship, ship_known, list_price, regular_price, url, rating, reviews, offers_n, market_median)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(p.id, day, s.shop, s.price, s.points, s.ship, s.shipKnown ? 1 : 0, s.listPrice ?? null, s.regularPrice ?? null, s.url,
-      s.rating ?? null, s.reviews ?? null, s.offersN, agg.marketMedian ?? null));
+    ).bind(p.id, day, s.seller, s.price, s.points, s.ship, s.shipKnown ? 1 : 0, s.listPrice ?? null, s.regularPrice ?? null, s.url,
+      s.rating ?? null, s.reviews ?? null, s.offersN, col.marketMedian ?? null));
   }
-  // セール期間の手がかり：この商品の出品に付いていた期間を、ショップ×期間ごとに 1 票
+  // セール期間の手がかり：この品目の出品に付いていた期間を、出どころ×期間ごとに 1 票
   const seen = new Set<string>();
-  for (const pr of agg.periods) {
-    const k = `${pr.shop}:${pr.start}:${pr.end}`;
+  for (const pr of col.periods) {
+    const k = `${pr.source}:${pr.start}:${pr.end}`;
     if (seen.has(k)) continue;
     seen.add(k);
     stmts.push(env.DB.prepare(
-      'INSERT INTO sale_signals (day, shop, start_at, end_at, n) VALUES (?, ?, ?, ?, 1) ON CONFLICT(day, shop, start_at, end_at) DO UPDATE SET n = n + 1'
-    ).bind(day, pr.shop, pr.start, pr.end));
+      'INSERT INTO sale_signals (day, origin, start_at, end_at, n) VALUES (?, ?, ?, ?, 1) ON CONFLICT(day, origin, start_at, end_at) DO UPDATE SET n = n + 1'
+    ).bind(day, pr.source, pr.start, pr.end));
   }
   await env.DB.batch(stmts);
 }
@@ -207,38 +196,37 @@ async function enrichProduct(env: Env, productId: number) {
     title: p.title, genre: p.leaf_genre ?? p.root_genre ?? '', description: card.desc, price: card.sh?.[0]?.p ?? 0
   });
   if (!info) return;
-  const ser = info.ser === 'unknown' ? null : info.ser;
   if (info.name) card.n = info.name;
   if (info.desc) card.desc = info.desc;
   await env.DB.prepare('UPDATE products SET ai = ?, ai_at = ?, ser = ?, card = ? WHERE id = ?')
-    .bind(JSON.stringify(info), nowSec(), ser, JSON.stringify(card), p.id).run();
+    .bind(JSON.stringify(info), nowSec(), info.ser === 'unknown' ? null : info.ser, JSON.stringify(card), p.id).run();
 }
 
 // ───────────────────────── cron: セール判定と Tier の組み立て ─────────────────────────
 
 export async function detectSale(env: Env): Promise<SaleState | null> {
+  const d = domainFrom(env);
   const now = nowSec();
-  const since = jstDay(now - 2 * 86400);
-  const sig = await env.DB.prepare('SELECT shop, start_at AS start, end_at AS end, SUM(n) AS n FROM sale_signals WHERE day >= ? GROUP BY shop, start_at, end_at')
-    .bind(since).all<SaleSignal>();
+  const sig = await env.DB.prepare('SELECT origin, start_at AS start, end_at AS end, SUM(n) AS n FROM sale_signals WHERE day >= ? GROUP BY origin, start_at, end_at')
+    .bind(jstDay(now - 2 * 86400)).all<SaleSignal>();
   const market = await env.DB.prepare('SELECT day, tracked, discounted FROM market_daily WHERE day >= ? ORDER BY day')
     .bind(jstDay(now - 40 * 86400)).all<{ day: string; tracked: number; discounted: number }>();
-  const { results: rows } = await env.DB.prepare('SELECT id, name, shop, start_at AS start, end_at AS end, source, confidence FROM sale_events WHERE end_at IS NULL OR end_at > ?')
-    .bind(now - 30 * 86400).all<SaleEvent>();
+  const { results: rows } = await env.DB.prepare(
+    'SELECT id, name, origin, start_at AS start, end_at AS end, source, confidence FROM sale_events WHERE end_at IS NULL OR end_at > ?'
+  ).bind(now - 30 * 86400).all<SaleEvent>();
   const events = [...rows];
 
-  for (const found of [...detectFromPeriods(sig.results, now), detectFromIndex(market.results)]) {
+  for (const found of [...detectFromPeriods(sig.results, now, d.saleName), detectFromIndex(market.results, d.saleName)]) {
     if (!found) continue;
     const { insert, update } = mergeEvent(events, found);
     if (insert) {
-      const r = await env.DB.prepare('INSERT INTO sale_events (name, shop, start_at, end_at, source, confidence, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id')
-        .bind(insert.name, insert.shop ?? null, insert.start, insert.end, insert.source, insert.confidence, now).first<{ id: number }>();
+      const r = await env.DB.prepare('INSERT INTO sale_events (name, origin, start_at, end_at, source, confidence, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id')
+        .bind(insert.name, insert.origin ?? null, insert.start, insert.end, insert.source, insert.confidence, now).first<{ id: number }>();
       events.push({ ...insert, id: r?.id });
     } else if (update) {
       await env.DB.prepare('UPDATE sale_events SET name = ?, start_at = ?, end_at = ?, source = ?, confidence = ?, updated_at = ? WHERE id = ?')
         .bind(update.name, update.start, update.end, update.source, update.confidence, now, update.id).run();
-      const i = events.findIndex((e) => e.id === update.id);
-      events[i] = update;
+      events[events.findIndex((e) => e.id === update.id)] = update;
     }
   }
   const sale = currentSale(events, now);
@@ -247,6 +235,7 @@ export async function detectSale(env: Env): Promise<SaleState | null> {
 }
 
 export async function buildAndStore(env: Env) {
+  const d = domainFrom(env);
   const now = nowSec();
   const sale = await detectSale(env);
   const { results } = await env.DB.prepare(
@@ -258,13 +247,13 @@ export async function buildAndStore(env: Env) {
 
   // 値下がり指数（セール開始の推定用）
   const ms = results.map((r) => JSON.parse(r.metrics) as Metrics);
-  const discounted = ms.filter((m) => m.real >= 0.1).length;
-  await env.DB.prepare('INSERT OR REPLACE INTO market_daily (day, tracked, discounted) VALUES (?, ?, ?)').bind(jstDay(now), ms.length, discounted).run();
+  await env.DB.prepare('INSERT OR REPLACE INTO market_daily (day, tracked, discounted) VALUES (?, ?, ?)')
+    .bind(jstDay(now), ms.length, ms.filter((m) => m.real >= 0.1).length).run();
 
   // まだ 1 件も無いうち（最初の取得前）は書き込まず、デモデータを出したままにする
-  if (results.length) await env.KV.put('tiers', buildTiers(results, sale, now));
+  if (results.length) await env.KV.put('tiers', buildTiers(results, sale, now, { scoring: scoringOf(d) }));
 
-  // 上位に出ていて、まだ AI の説明が無い商品を補う
+  // 上位に出ていて、まだ AI の説明が無い品目を補う
   if (env.OPENAI_API_KEY) {
     const { results: need } = await env.DB.prepare(
       `SELECT id FROM products WHERE last_refresh > ? AND metrics IS NOT NULL AND (ai_at IS NULL OR ai_at < ?)
@@ -274,4 +263,3 @@ export async function buildAndStore(env: Env) {
   }
   return { items: results.length, sale: sale?.name ?? null };
 }
-

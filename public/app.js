@@ -10,14 +10,9 @@ const TIERS = {
   B: { name: 'TIER B', desc: '条件つきで買い', line: '#2563C9' },
   C: { name: 'TIER C', desc: '急がなくていい', line: '#8A8578' }
 };
-const SHOP = { a: ['Amazon', 'Amazon'], r: ['楽天', '楽天市場'], y: ['Yahoo!', 'Yahoo!ショッピング'] };
 const ARROW = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>';
 const CHEV = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 const TAG = '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#6F6A5E" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg>';
-const search = {
-  a: (q) => 'https://www.amazon.co.jp/s?k=' + encodeURIComponent(q),
-  yodo: (q) => 'https://www.yodobashi.com/?word=' + encodeURIComponent(q)
-};
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
@@ -85,13 +80,11 @@ function countdown(sale) {
 
 // ───────── 描画 ─────────
 function popHtml(it, rows) {
-  const has = new Set(rows.map((r) => r.k));
-  const q = qname(it);
   const links = rows.map((r, i) =>
-    `<a class="row${i === 0 ? ' best' : ''}" href="${safeUrl(r.u)}" target="_blank" rel="noopener sponsored" aria-label="${esc(SHOP[r.k][1])}で見る、実質${yen(r.eff)}（新しいタブで開く）"><span>${esc(SHOP[r.k][0])}${r.sk ? '' : '<em> 送料目安</em>'}</span><span style="display:flex;align-items:center;gap:6px"><span class="num">${yen(r.eff)}</span>${ARROW}</span></a>`
+    `<a class="row${i === 0 ? ' best' : ''}" href="${safeUrl(r.u)}" target="_blank" rel="noopener sponsored" aria-label="${esc(r.nm)}で見る、実質${yen(r.eff)}（新しいタブで開く）"><span>${esc(r.nm)}${r.sk ? '' : '<em> 送料目安</em>'}</span><span style="display:flex;align-items:center;gap:6px"><span class="num">${yen(r.eff)}</span>${ARROW}</span></a>`
   ).join('');
-  const extra = [!has.has('a') && ['Amazon', search.a(q)], ['ヨドバシ', search.yodo(q)]].filter(Boolean)
-    .map(([n, u]) => `<a class="row sub" href="${safeUrl(u)}" target="_blank" rel="noopener" aria-label="${n}で検索（新しいタブで開く）"><span>${n}</span><span style="display:flex;align-items:center;gap:6px;font-size:12px">検索${ARROW}</span></a>`).join('');
+  const extra = (it.c.ex ?? [])
+    .map(({ nm, u }) => `<a class="row sub" href="${safeUrl(u)}" target="_blank" rel="noopener" aria-label="${esc(nm)}で検索（新しいタブで開く）"><span>${esc(nm)}</span><span style="display:flex;align-items:center;gap:6px;font-size:12px">検索${ARROW}</span></a>`).join('');
   return `<div class="pop${st.pop === it.c.id ? ' open' : ''}" role="group" aria-label="ショップ別の実質価格">${links}${extra}<div class="cap">${st.pts ? 'ポイント・送料込み' : '送料込み・ポイント除く'}</div></div>`;
 }
 
@@ -127,7 +120,7 @@ function cardHtml(it) {
     <div class="body">
       <span class="thumb">${img}</span>
       <span class="info">
-        <a class="name" href="${safeUrl(best.u)}" target="_blank" rel="noopener sponsored" aria-label="${esc(qname(it))}、${esc(SHOP[best.k][0])}で実質${yen(best.eff)}、${T.name}（新しいタブで開く）">${c.nw ? '<span class="new">NEW</span>' : ''}${esc(qname(it))}</a>
+        <a class="name" href="${safeUrl(best.u)}" target="_blank" rel="noopener sponsored" aria-label="${esc(qname(it))}、${esc(best.nm)}で実質${yen(best.eff)}、${T.name}（新しいタブで開く）">${c.nw ? '<span class="new">NEW</span>' : ''}${esc(qname(it))}</a>
         <span class="rate">${esc(rate)}</span>
         <span class="pw"><button type="button" class="pb" data-act="pop" aria-expanded="${st.pop === c.id}" aria-label="${yen(best.eff)}。各ショップの価格を見る">${yen(best.eff)}</button>${popHtml(it, rows)}</span>
         ${big ? '' : `<span class="why${warn ? ' warn' : ''}">${esc(it.why)}</span>`}

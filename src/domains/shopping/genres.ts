@@ -3,10 +3,10 @@
 // ID が変わってランキング API がエラーを返したジャンルは、そのジャンルだけ飛ばして先へ進む。
 // （JAN が付きにくいファッション系は、JAN を解決できた商品だけが残る）
 
-export interface Genre { id: string; name: string }
+import type { Genre } from '../../engine/types';
 
 export const GENRES: Genre[] = [
-  { id: '0', name: '総合' },
+  { id: '0', name: '総合', broad: true },
   { id: '562637', name: '家電' },
   { id: '211742', name: 'AV・カメラ' },
   { id: '100026', name: 'PC' },
@@ -40,11 +40,3 @@ export const GENRES: Genre[] = [
   { id: '100433', name: 'インナー' },
 ];
 
-export const genreName = (id: string) => GENRES.find((g) => g.id === id)?.name ?? 'その他';
-
-/** 前回の続きから n ジャンルを選ぶ */
-export function nextGenres(cursor: number, n: number): { picks: Genre[]; cursor: number } {
-  const picks: Genre[] = [];
-  for (let i = 0; i < n; i++) picks.push(GENRES[(cursor + i) % GENRES.length]);
-  return { picks, cursor: (cursor + n) % GENRES.length };
-}

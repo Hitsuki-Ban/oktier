@@ -1,6 +1,6 @@
 // Keepa（Amazon.co.jp の価格履歴）。KEEPA_API_KEY が入るまでは adapters/index.ts で無効。
 // 注意：まだ実キーで動作確認していない。接続するときに応答の形を確かめること。
-import { getJson } from './http';
+import { getJson } from '../../../lib/http';
 import type { Offer, PricePoint, ShopAdapter } from './types';
 
 const DOMAIN_JP = 5;

@@ -1,5 +1,8 @@
-// 出品の突き合わせと集約
-import { effective, type Offer, type ShopKey } from '../adapters/types';
+// 通販ドメイン：出品の突き合わせと集約（JAN で同じ商品をまとめ、エンジンの Collected にする）
+import { effective, type Collected, type SellerBest } from '../../engine/types';
+import type { Offer, ShopKey } from './adapters/types';
+
+export const SHOP_LABEL: Record<ShopKey, string> = { a: 'Amazon', r: '楽天', y: 'Yahoo!' };
 
 export const median = (xs: number[]): number | undefined => {
   if (!xs.length) return undefined;
@@ -55,50 +58,22 @@ export function pickJan(title: string, price: number, hits: Offer[]): string | u
   return bestScore >= 0.35 ? best : undefined;
 }
 
-export interface ShopBest {
-  shop: ShopKey;
-  price: number;
-  points: number;
-  ship: number;
-  shipKnown: boolean;
-  url: string;
-  listPrice?: number;
-  regularPrice?: number;
-  rating?: number;
-  reviews?: number;
-  offersN: number;
-}
-
-export interface Aggregate {
-  shops: ShopBest[];          // 実質価格の安い順
-  marketMedian?: number;      // 出品価格（本体＋送料）の中央値
-  regular?: number;           // ショップの「通常価格」の中央値
-  listPrice?: number;         // 参考価格
-  rating?: number;
-  reviews: number;
-  title?: string;
-  image?: string;
-  genreName?: string;
-  rootGenreName?: string;
-  description?: string;
-  periods: { shop: ShopKey; start: number; end: number }[];
-}
-
 /** 同じ JAN の出品を、ショップ別の最安と市場の目安価格にまとめる */
-export function aggregate(offers: Offer[]): Aggregate {
+export function aggregate(offers: Offer[]): Collected {
   const center = median(offers.map((o) => o.price));
   // 部品・付属品・まとめ売りなどの外れ値を落とす
   const ok = center ? offers.filter((o) => o.price >= center * 0.45 && o.price <= center * 2.5) : [];
   const byShop = new Map<ShopKey, Offer[]>();
   for (const o of ok) byShop.set(o.shop, [...(byShop.get(o.shop) ?? []), o]);
 
-  const shops: ShopBest[] = [];
+  const shops: SellerBest[] = [];
   for (const [shop, list] of byShop) {
     const best = list.reduce((a, b) => (effective(b) < effective(a) ? b : a));
     const rated = list.filter((o) => o.rating && o.reviews);
     const reviews = rated.reduce((s, o) => s + (o.reviews ?? 0), 0);
     shops.push({
-      shop,
+      seller: shop,
+      label: SHOP_LABEL[shop],
       price: best.price,
       points: best.points,
       ship: best.ship,
@@ -119,7 +94,7 @@ export function aggregate(offers: Offer[]): Aggregate {
   const regulars = ok.map((o) => o.regularPrice).filter((x): x is number => !!x);
   const rep = ok.find((o) => o.shop === 'y') ?? ok[0];
   return {
-    shops,
+    sellers: shops,
     marketMedian: median(ok.map((o) => o.price + o.ship)),
     regular: median(regulars),
     listPrice: lists.length ? Math.max(...lists) : undefined,
@@ -127,9 +102,9 @@ export function aggregate(offers: Offer[]): Aggregate {
     reviews,
     title: rep?.title,
     image: ok.find((o) => o.image)?.image,
-    genreName: ok.find((o) => o.genreName)?.genreName,
-    rootGenreName: ok.find((o) => o.rootGenreName)?.rootGenreName,
+    leafGenre: ok.find((o) => o.genreName)?.genreName,
+    rootGenre: ok.find((o) => o.rootGenreName)?.rootGenreName,
     description: ok.find((o) => o.description)?.description,
-    periods: ok.filter((o) => o.period).map((o) => ({ shop: o.shop, ...o.period! }))
+    periods: ok.filter((o) => o.period).map((o) => ({ source: o.shop, ...o.period! }))
   };
 }
