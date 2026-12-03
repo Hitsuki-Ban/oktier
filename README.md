@@ -42,7 +42,7 @@ npx wrangler queues create oktier-jobs
 
 | サービス | 取るもの | 注意 |
 |---|---|---|
-| 楽天ウェブサービス | アプリ ID、アクセスキー | 2026 年の新方式で登録する。「WebサイトURL」に公開 URL（`SITE_URL`）を入れる。Referer をこの URL で送る |
+| 楽天ウェブサービス | アプリ ID、アクセスキー | 2026 年の新方式で登録する。「WebサイトURL」に `https://oktier.hitsuki.space` を入れる（Referer をこの URL で送る） |
 | Yahoo!デベロッパーネットワーク | Client ID（アプリケーション ID） | |
 | OpenAI | API キー | 商品の短い名前・タグ・説明・新旧モデル判定に使う。モデルは `wrangler.toml` の `OPENAI_MODEL` |
 | Keepa（後で） | API キー | 入れると Amazon の価格と過去の履歴が加わる |
@@ -52,9 +52,11 @@ npx wrangler queues create oktier-jobs
 公開リポジトリなので、キーは**コード・ログ・サンプル設定に書かない**。必ず Secrets に入れる。
 
 - **Secrets**：`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`RAKUTEN_APP_ID`、`RAKUTEN_ACCESS_KEY`、`YAHOO_CLIENT_ID`、`OPENAI_API_KEY`、`ADMIN_TOKEN`（長いランダム文字列）、`VOTE_SALT`（長いランダム文字列）、任意で `KEEPA_API_KEY`
-- **Variables**：`D1_DATABASE_ID`、`KV_NAMESPACE_ID`、`SITE_URL`（例 `https://oktier.<サブドメイン>.workers.dev`）
+- **Variables**：`D1_DATABASE_ID`、`KV_NAMESPACE_ID`（`SITE_URL` は `wrangler.toml` の `https://oktier.hitsuki.space` を使うので不要。変えるときだけ入れる）
 
-Cloudflare の API トークンに要る権限：Workers Scripts（編集）、D1（編集）、Workers KV Storage（編集）、Queues（編集）。
+Cloudflare の API トークンに要る権限：Workers Scripts（編集）、D1（編集）、Workers KV Storage（編集）、Queues（編集）、さらにカスタムドメイン用にゾーン `hitsuki.space` の Workers Routes（編集）と DNS（編集）。
+
+公開 URL は `https://oktier.hitsuki.space`（Workers のカスタムドメイン）。初回デプロイで Cloudflare が DNS レコードと証明書を作る。
 
 `main` に入ると `.github/workflows/deploy.yml` が、テスト → D1 マイグレーション → デプロイ → シークレット設定 を行う。
 

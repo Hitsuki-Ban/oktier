@@ -4,7 +4,8 @@ name: Deploy
 #   Secrets:   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID,
 #              RAKUTEN_APP_ID, RAKUTEN_ACCESS_KEY, YAHOO_CLIENT_ID, OPENAI_API_KEY,
 #              ADMIN_TOKEN, VOTE_SALT, （任意）KEEPA_API_KEY
-#   Variables: D1_DATABASE_ID, KV_NAMESPACE_ID, SITE_URL
+#   Variables: D1_DATABASE_ID, KV_NAMESPACE_ID, （任意）SITE_URL（既定は wrangler.toml の https://oktier.hitsuki.space）
+#   公開先は Workers のカスタムドメイン oktier.hitsuki.space（API トークンにゾーンの Workers Routes・DNS 編集権限が要る）
 on:
   push:
     branches: [main]
