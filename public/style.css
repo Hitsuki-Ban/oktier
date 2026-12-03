@@ -95,7 +95,6 @@ section{display:flex;flex-direction:column;gap:10px}
   .go:hover .nm{text-decoration:underline;text-underline-offset:3px}
 }
 .go:active .ph{transform:translateY(0) scale(.98);box-shadow:0 0 0 1.5px var(--ink)}
-.shop{position:absolute;left:6px;bottom:6px;display:inline-flex;align-items:center;gap:3px;max-width:calc(100% - 12px);padding:3px 7px;border-radius:999px;background:rgba(23,21,15,.86);color:#fff;font-size:11px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .flag{position:absolute;left:6px;top:6px;padding:2px 7px;border-radius:4px;background:var(--T);color:#fff;font-size:11px;font-weight:900;letter-spacing:.06em}
 .flag.new{background:var(--S)}
 .ttl{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
@@ -128,6 +127,8 @@ section{display:flex;flex-direction:column;gap:10px}
 .pt small{display:flex;gap:3px;min-width:0;font-size:11px;font-weight:700;color:var(--sub);white-space:nowrap}
 .pt .sn{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .pt .sx{flex:none}
+/* TRAP：見せかけの割引率は店名の行の右に、取り消し線で */
+.pt .was{flex:none;margin-left:auto;font-size:11px;font-weight:700;color:var(--sub)}
 .pb{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
 /* 価格の数字の下に点線。押せることを示す（ホバー・開いているときは実線） */
 .pb b{font-size:24px;line-height:1.25;white-space:nowrap;text-decoration:underline dotted #8A8578;text-decoration-thickness:2px;text-underline-offset:5px;transition:text-decoration-color .12s}
