@@ -51,6 +51,8 @@ export interface AiInfo {
   effort?: Effort;
   /** 検査に通らなかった理由（やり直しても通らなかったとき） */
   issues?: string[];
+  /** hard のモデルで作り直した理由 */
+  esc?: string[];
 }
 
 export type Effort = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -227,10 +229,36 @@ type ChatResponse = {
   usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
 };
 
-/** 呼び出し回数とトークン（ログ用。キーや本文は持たない） */
-export const aiUsage = { calls: 0, retries: 0, fallbacks: 0, input: 0, cached: 0, output: 0 };
+/** 呼び出し回数とトークン（ログ用。キーや本文は持たない）。モデルごとにも数える */
+export const aiUsage = {
+  calls: 0, retries: 0, escalations: 0, fallbacks: 0, skipped: 0, input: 0, cached: 0, output: 0,
+  byModel: {} as Record<string, { calls: number; input: number; cached: number; output: number }>
+};
 
-async function ask(apiKey: string, model: string, input: string, effort: Effort): Promise<AiInfo | null> {
+export function resetAiUsage() {
+  Object.assign(aiUsage, { calls: 0, retries: 0, escalations: 0, fallbacks: 0, skipped: 0, input: 0, cached: 0, output: 0, byModel: {} });
+}
+
+/** 使うモデルと推論の強さ */
+export interface Route { model: string; effort: Effort }
+
+export interface EnrichOptions {
+  /** 難しい物を作り直すモデル。無ければ作り直さない */
+  hard?: Route;
+  /** TRAP や S/A の候補（作り直しの対象） */
+  important?: boolean;
+  /** 商品名・ジャンルからの性質の見当。AI の判定と食い違えば作り直す */
+  guess?: { virtual: boolean; accessory: boolean };
+  /** そのモデルを今日まだ使えるか（1 日のトークン上限） */
+  allow?: (model: string) => boolean | Promise<boolean>;
+  /** 使ったトークンを記録する */
+  record?: (model: string, input: number, output: number) => void | Promise<void>;
+}
+
+type Asked = { info: AiInfo | null; input: number; output: number };
+
+async function ask(apiKey: string, route: Route, input: string): Promise<Asked> {
+  const { model, effort } = route;
   const data = await getJson<ChatResponse>(
     'OpenAI',
     'https://api.openai.com/v1/chat/completions',
@@ -252,40 +280,67 @@ async function ask(apiKey: string, model: string, input: string, effort: Effort)
         max_completion_tokens: 2000
       })
     },
-    { timeoutMs: 30000 }
+    { timeoutMs: 45000 }
   );
-  aiUsage.calls++;
-  aiUsage.input += data.usage?.prompt_tokens ?? 0;
-  aiUsage.cached += data.usage?.prompt_tokens_details?.cached_tokens ?? 0;
-  aiUsage.output += data.usage?.completion_tokens ?? 0;
+  const inTok = data.usage?.prompt_tokens ?? 0;
+  const outTok = data.usage?.completion_tokens ?? 0;
+  const cached = data.usage?.prompt_tokens_details?.cached_tokens ?? 0;
+  const m = (aiUsage.byModel[model] ??= { calls: 0, input: 0, cached: 0, output: 0 });
+  aiUsage.calls++; m.calls++;
+  aiUsage.input += inTok; m.input += inTok;
+  aiUsage.cached += cached; m.cached += cached;
+  aiUsage.output += outTok; m.output += outTok;
   const text = data.choices?.[0]?.message?.content;
-  if (!text) console.warn(`OpenAI の応答が空でした（finish_reason: ${data.choices?.[0]?.finish_reason ?? '-'}）`);
+  if (!text) console.warn(`OpenAI の応答が空でした（${model}、finish_reason: ${data.choices?.[0]?.finish_reason ?? '-'}）`);
   const info = text ? parseAi(text) : null;
-  if (text && !info) console.warn('OpenAI の応答を JSON として読めませんでした');
-  return info;
+  if (text && !info) console.warn(`OpenAI の応答を JSON として読めませんでした（${model}）`);
+  return { info, input: inTok, output: outTok };
+}
+
+/** 作り直す理由（空なら作り直さない） */
+export function escalationReasons(info: AiInfo | null, issues: string[], o: EnrichOptions): string[] {
+  const r: string[] = [];
+  if (!info || issues.length) r.push('検査');
+  if (info?.confidence === 'low') r.push('確信が低い');
+  if (o.important) r.push('TRAP・S/A');
+  if (info && o.guess && (o.guess.virtual !== info.virtual || o.guess.accessory !== info.accessory)) r.push('性質の判定が揺れる');
+  return r;
 }
 
 /**
- * 1 商品分を作る。検査に通らなければ medium で 1 回だけやり直し、それでも通らなければ
- * 名前は空（＝カードは元の商品名のまま）にして confidence を low にする。
+ * 1 商品分を作る。まず bulk のモデルで作り、検査に通らない・確信が低い・重要・性質の判定が揺れるときは
+ * hard のモデルで 1 回だけ作り直す（今日の上限を超えていれば作り直さず bulk の結果を使う）。
+ * hard が使えず検査にも通らなければ、bulk を medium で 1 回やり直す。それでも通らなければ
+ * 名前は空（＝カードは元の商品名のまま）にして confidence を low にする。bulk が今日の上限を超えていれば作らない（null）。
  */
-export async function enrich(apiKey: string, model: string, f: Facts, effort: Effort = 'low'): Promise<AiInfo | null> {
+export async function enrich(apiKey: string, bulk: Route, f: Facts, o: EnrichOptions = {}): Promise<AiInfo | null> {
+  const allow = async (m: string) => (o.allow ? await o.allow(m) : true);
+  const run = async (route: Route): Promise<{ info: AiInfo | null; issues: string[] }> => {
+    const a = await ask(apiKey, route, input);
+    await o.record?.(route.model, a.input, a.output);
+    return { info: a.info, issues: a.info ? validate(a.info, f) : ['応答なし'] };
+  };
+  if (!(await allow(bulk.model))) { aiUsage.skipped++; return null; }
   const input = buildInput(f);
-  let used: Effort = effort;
-  let info = await ask(apiKey, model, input, effort);
-  let issues = info ? validate(info, f) : ['応答なし'];
-  if (issues.length && effort !== 'medium') {
+  let { info, issues } = await run(bulk);
+  let used: Route = bulk;
+  const reasons = escalationReasons(info, issues, o);
+  let escalated: string[] | undefined;
+  if (reasons.length && o.hard && o.hard.model !== bulk.model && (await allow(o.hard.model))) {
+    aiUsage.escalations++;
+    escalated = reasons;
+    // 作り直しが失敗しても、1 回目の結果は捨てない
+    const again = await run(o.hard).catch((err) => { console.warn(`OpenAI の作り直しに失敗: ${redact(String(err))}`); return null; });
+    if (again?.info && (!again.issues.length || !info)) { ({ info, issues } = again); used = o.hard; }
+  } else if (issues.length && bulk.effort !== 'medium') {
     aiUsage.retries++;
-    used = 'medium';
-    // やり直しが失敗しても、1 回目の結果は捨てない
-    const again = await ask(apiKey, model, input, 'medium').catch((err) => { console.warn(`OpenAI のやり直しに失敗: ${redact(String(err))}`); return null; });
-    const againIssues = again ? validate(again, f) : ['応答なし'];
-    if (again && (!againIssues.length || !info)) { info = again; issues = againIssues; }
+    const again = await run({ ...bulk, effort: 'medium' }).catch((err) => { console.warn(`OpenAI のやり直しに失敗: ${redact(String(err))}`); return null; });
+    if (again?.info && (!again.issues.length || !info)) { ({ info, issues } = again); used = { ...bulk, effort: 'medium' }; }
   }
   if (!info) return null;
   if (issues.length) {
     aiUsage.fallbacks++;
     info = { ...info, name: '', kind: (KINDS as readonly string[]).includes(info.kind) ? info.kind : 'その他', confidence: 'low', issues };
   }
-  return { ...info, model, pv: PROMPT_VERSION, effort: used };
+  return { ...info, model: used.model, pv: PROMPT_VERSION, effort: used.effort, ...(escalated ? { esc: escalated } : {}) };
 }

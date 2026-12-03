@@ -78,7 +78,7 @@ describe('作り方', () => {
       bodies.push(JSON.parse(String(init.body)));
       return bodies.length === 1 ? reply({ ...base, name: 'Wi-Fi 6 ルーター' }) : reply(base);
     }));
-    const a = await enrich('k', 'gpt-6-luna', facts);
+    const a = await enrich('k', { model: 'gpt-6-luna', effort: 'low' }, facts);
     expect(bodies.map((b) => b.reasoning_effort)).toEqual(['low', 'medium']);
     expect(bodies[0].verbosity).toBe('low');
     expect(bodies[0].prompt_cache_key).toContain(PROMPT_VERSION);
@@ -87,7 +87,36 @@ describe('作り方', () => {
 
   it('やり直しても通らなければ、名前は空（元の商品名のまま）にして confidence を low にする', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => reply({ ...base, name: 'Wi-Fi 6 ルーター' })));
-    const a = await enrich('k', 'gpt-6-luna', facts);
+    const a = await enrich('k', { model: 'gpt-6-luna', effort: 'low' }, facts);
     expect(a).toMatchObject({ name: '', confidence: 'low', issues: ['名前にブランドが無い'] });
+  });
+
+  const bulk = { model: 'gpt-5.6-luna', effort: 'low' as const };
+  const hard = { model: 'gpt-6.1-sol', effort: 'low' as const };
+  const models = (f: ReturnType<typeof vi.fn>) => f.mock.calls.map((c) => JSON.parse(String((c[1] as RequestInit).body)).model);
+
+  it('問題が無ければ bulk だけ。重要な物・確信が低い物・性質の判定が揺れる物は hard で 1 回作り直す', async () => {
+    const f = vi.fn(async () => reply(base));
+    vi.stubGlobal('fetch', f);
+    expect(await enrich('k', bulk, facts, { hard })).toMatchObject({ model: 'gpt-5.6-luna' });
+    expect(models(f)).toEqual(['gpt-5.6-luna']);
+    f.mockClear();
+    expect(await enrich('k', bulk, facts, { hard, important: true })).toMatchObject({ model: 'gpt-6.1-sol', esc: ['TRAP・S/A'] });
+    expect(models(f)).toEqual(['gpt-5.6-luna', 'gpt-6.1-sol']);
+    f.mockClear();
+    expect((await enrich('k', bulk, facts, { hard, guess: { virtual: false, accessory: true } }))?.esc).toEqual(['性質の判定が揺れる']);
+  });
+
+  it('検査に通らないとき、hard が今日の上限なら bulk を medium でやり直す。bulk が上限なら作らない', async () => {
+    const f = vi.fn(async () => reply({ ...base, name: 'Wi-Fi 6 ルーター' }));
+    vi.stubGlobal('fetch', f);
+    const used: Record<string, number> = {};
+    const a = await enrich('k', bulk, facts, { hard, allow: (m) => m !== hard.model, record: (m, i, o) => { used[m] = (used[m] ?? 0) + i + o; } });
+    expect(models(f)).toEqual(['gpt-5.6-luna', 'gpt-5.6-luna']);
+    expect(a).toMatchObject({ name: '', confidence: 'low' });
+    expect(used).toEqual({ 'gpt-5.6-luna': 2 * 1280 });
+    f.mockClear();
+    expect(await enrich('k', bulk, facts, { hard, allow: () => false })).toBeNull();
+    expect(f).not.toHaveBeenCalled();
   });
 });
