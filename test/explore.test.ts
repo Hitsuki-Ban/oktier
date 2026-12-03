@@ -1,0 +1,92 @@
+// 探索まわり：目玉枠（Keepa Deals）、Yahoo! の 429 で止める、ジャンルの周回で検索語を進める
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createShoppingDomain } from '../src/domains/shopping';
+import { DEAL_QUERY, pickEan } from '../src/domains/shopping/adapters/keepa';
+import { GENRES, YAHOO_QUERIES } from '../src/domains/shopping/genres';
+import { resetUsage, usage } from '../src/domains/shopping/usage';
+import { SkipError } from '../src/lib/http';
+
+// 1 秒あける待ちを飛ばす
+vi.mock('../src/lib/http', async (orig) => ({ ...(await orig<typeof import('../src/lib/http')>()), sleep: async () => undefined }));
+
+const base = { rakutenSearchUrl: '', rakutenRankingUrl: '', yahooSearchUrl: 'https://yahoo.example/search', siteUrl: '', shippingEstimate: 660 };
+const yahooHit = (jan: string) => ({ name: 'テスト ' + jan, url: 'https://store.shopping.yahoo.co.jp/x/1.html', price: 9000, janCode: jan, shipping: { code: 2 } });
+
+beforeEach(() => resetUsage());
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+describe('目玉枠（Keepa Deals）', () => {
+  it('Deals を 1 回 POST し、まだ調べていない ASIN だけ /product で JAN を引いて候補にする', async () => {
+    const calls: { url: string; body?: string }[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (u: string, init?: RequestInit) => {
+      const url = String(u);
+      calls.push({ url, body: init?.body as string | undefined });
+      if (url.startsWith('https://keepa.example/deal')) {
+        return new Response(JSON.stringify({ tokensLeft: 1000, tokensConsumed: 5, refillRate: 20, deals: { dr: [{ asin: 'B0OLD00001' }, { asin: 'B0NEW00001' }, { asin: 'B0NEW00002' }, { asin: 'B0NEW00003' }] } }));
+      }
+      return new Response(JSON.stringify({ tokensLeft: 998, tokensConsumed: 2, refillRate: 20, products: [
+        { asin: 'B0NEW00001', title: 'ノイキャン イヤホン', eanList: ['0123456789012', '4901234567894'] },
+        { asin: 'B0NEW00002', title: 'JAN なし', eanList: [] }
+      ] }));
+    }));
+    const d = createShoppingDomain({ ...base, yahooClientId: 'y', keepaApiKey: 'k', keepaUrl: 'https://keepa.example/product' });
+    const r = await d.deals!(2, async (codes) => new Set(codes.filter((c) => c === 'asin:B0OLD00001')));
+    expect(r.checked).toEqual(['asin:B0NEW00001', 'asin:B0NEW00002']);           // 上限 2 件
+    expect(r.cands).toEqual([{ code: 'jan:4901234567894', title: 'ノイキャン イヤホン', price: 0, genreId: 'deals' }]);
+    expect(calls[0].url).not.toContain('selection');
+    expect(JSON.parse(calls[0].body!)).toEqual(DEAL_QUERY);
+    expect(calls[1].url).toContain('asin=B0NEW00001%2CB0NEW00002');
+    expect(usage.keepa).toMatchObject({ calls: 2, consumed: 7, left: 998, deals: 4, dealAsins: 2 });
+  });
+
+  it('JAN は日本の 45・49 始まりを優先する', () => {
+    expect(pickEan(['0012345678905', '4512345678901'])).toBe('4512345678901');
+    expect(pickEan(['0012345678905'])).toBe('0012345678905');
+    expect(pickEan(['B0XXXX', '123'])).toBeUndefined();
+    expect(pickEan(undefined)).toBeUndefined();
+  });
+});
+
+describe('Yahoo! の 429', () => {
+  it('429 が出たら、その回は Yahoo! を呼ばず、価格の取得も飛ばす（Keepa も呼ばない）', async () => {
+    let n = 0;
+    const f = vi.fn(async (u: string) => {
+      if (String(u).startsWith('https://yahoo.example/')) {
+        n++;
+        return n === 1
+          ? new Response(JSON.stringify({ hits: [yahooHit('4901234567894')] }))
+          : new Response('{"Status":429,"Message":"The AppID is denied"}', { status: 429 });
+      }
+      return new Response('{}');
+    });
+    vi.stubGlobal('fetch', f);
+    const d = createShoppingDomain({ ...base, yahooClientId: 'y', keepaApiKey: 'k', keepaUrl: 'https://keepa.example/product' });
+    await d.collect('4901234567894');
+    await expect(d.collect('4901234567895')).rejects.toThrow(/429/);
+    expect(usage.yahoo).toMatchObject({ n429: 1, stopped: true });
+    const before = f.mock.calls.length;
+    await expect(d.collect('4901234567896')).rejects.toBeInstanceOf(SkipError);
+    await expect(d.discover(GENRES[1].id, 0)).rejects.toBeInstanceOf(SkipError);
+    expect(f.mock.calls.length).toBe(before); // 止めた後は 1 回も呼ばない（429 も再試行しない）
+    expect(n).toBe(2);
+  });
+
+  it('1 回の呼び出し数の上限に達したら飛ばす', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ hits: [] }))));
+    const d = createShoppingDomain({ ...base, yahooClientId: 'y', yahooMaxCalls: 1 });
+    await d.collect('4901234567894');
+    await expect(d.collect('4901234567895')).rejects.toBeInstanceOf(SkipError);
+    expect(usage.yahoo.calls).toBe(1);
+  });
+});
+
+describe('検索語の選び方', () => {
+  it('ジャンルを回るたび（visit）に次の言葉へ進み、語の数 ÷ 2 回で全部の言葉を使う', async () => {
+    const queries: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => { queries.push(new URL(String(u)).searchParams.get('query')!); return new Response('{"hits":[]}'); }));
+    const d = createShoppingDomain({ ...base, yahooClientId: 'y', wordsPerGenre: 2 });
+    const [id, words] = Object.entries(YAHOO_QUERIES).sort((a, b) => b[1].length - a[1].length)[0];
+    for (let v = 0; v < Math.ceil(words.length / 2); v++) await d.discover(id, v);
+    expect(new Set(queries)).toEqual(new Set(words));
+  });
+});

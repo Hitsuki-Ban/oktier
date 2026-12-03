@@ -3,6 +3,7 @@
 // トークンが足りないときは呼ばずに空を返し、Yahoo!（・楽天）だけで続ける。
 // 注意：実キーでの動作確認はまだ。最初に動かすとき応答の形（csv の並び、円単位の価格）を確かめること。
 import { ApiError, getJson } from '../../../lib/http';
+import { usage } from '../usage';
 import type { Offer, ShopAdapter } from './types';
 
 const DOMAIN_JP = 5;
@@ -17,8 +18,34 @@ interface KeepaProduct {
   title?: string;
   csv?: (number[] | null)[];   // 0: Amazon 本体, 1: マーケットプレイス新品, 4: 参考価格（円）
   stats?: { current?: number[] };
+  eanList?: string[];
 }
-interface KeepaResp { products?: KeepaProduct[]; tokensLeft?: number; refillIn?: number; refillRate?: number }
+interface KeepaResp { products?: KeepaProduct[]; tokensLeft?: number; tokensConsumed?: number; refillIn?: number; refillRate?: number }
+
+/** Deals（最近値下がりした Amazon の商品）の 1 件。価格は円 */
+export interface KeepaDeal { asin: string; title?: string; current?: number[]; deltaPercent?: number[][] }
+interface DealResp extends KeepaResp { deals?: { dr?: KeepaDeal[] } }
+
+/** Deals で取る条件：Amazon 本体の価格が、この 1 日で 20% 以上下がった、1,000〜200,000 円の、レビューのある商品 */
+export const DEAL_QUERY = {
+  page: 0,
+  domainId: DOMAIN_JP,
+  priceTypes: [0],
+  dateRange: 0,
+  deltaPercentRange: [20, 90],
+  currentRange: [1000, 200000],
+  isRangeEnabled: true,
+  isFilterEnabled: true,
+  hasReviews: true,
+  filterErotic: true,
+  sortType: 4
+};
+
+/** JAN らしい EAN（日本の 45・49 で始まる 13 桁を優先。無ければ 13 桁か 8 桁） */
+export function pickEan(list: string[] | undefined): string | undefined {
+  const ok = (list ?? []).filter((e) => /^(\d{13}|\d{8})$/.test(e));
+  return ok.find((e) => /^4[59]/.test(e)) ?? ok[0];
+}
 
 function lastValue(series: number[] | null | undefined): number | undefined {
   if (!series || series.length < 2) return undefined;
@@ -75,7 +102,8 @@ export class KeepaAdapter implements ShopAdapter {
     private reserve = 5,
     private url = 'https://api.keepa.com/product',
     private misses?: MissStore,
-    private missDays = MISS_DAYS
+    private missDays = MISS_DAYS,
+    private dealUrl = url.replace(/\/product$/, '/deal')
   ) {}
 
   /** いま使えそうなトークン数（前回の応答の残り＋その後の補充分）。分からなければ Infinity */
@@ -92,20 +120,58 @@ export class KeepaAdapter implements ShopAdapter {
     await this.store?.set(JSON.stringify(b)).catch(() => undefined);
   }
 
-  private async product(jan: string): Promise<KeepaProduct | undefined> {
-    const missed = await this.misses?.checkedAt(jan).catch(() => null);
-    if (missed && missed > Date.now() / 1000 - this.missDays * 86400) return undefined; // 最近 Amazon に無かった
-    if ((await this.available()) < this.reserve) return undefined; // トークン切れ：今回は Amazon を飛ばす
-    const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), code: jan, stats: '90', history: '1', days: String(HISTORY_DAYS) });
-    let data: KeepaResp;
+  /** 1 回呼んで、使ったトークンと残りを覚える */
+  private async call<T extends KeepaResp>(url: string, init: RequestInit = {}): Promise<T> {
+    usage.keepa.calls++;
+    let data: T;
     try {
-      data = await getJson<KeepaResp>('Keepa', `${this.url}?${q}`, {}, { retries: 0, timeoutMs: 15000 });
+      data = await getJson<T>('Keepa', url, init, { retries: 0, timeoutMs: 20000 });
     } catch (e) {
       // 429 = トークン不足。補充されるまで（約 1 分）呼ばない
       if (e instanceof ApiError && e.status === 429) await this.remember({ left: 0, rate: 0, at: Date.now() + 60000 });
       throw e;
     }
-    if (typeof data.tokensLeft === 'number') await this.remember({ left: data.tokensLeft, rate: data.refillRate ?? 0, at: Date.now() });
+    if (typeof data.tokensConsumed === 'number') usage.keepa.consumed += data.tokensConsumed;
+    if (typeof data.tokensLeft === 'number') {
+      usage.keepa.left = data.tokensLeft;
+      await this.remember({ left: data.tokensLeft, rate: data.refillRate ?? 0, at: Date.now() });
+    }
+    return data;
+  }
+
+  /** Deals（5 トークンで最大 150 件）。トークンが足りなければ空 */
+  async deals(): Promise<KeepaDeal[]> {
+    if ((await this.available()) < this.reserve + 5) return [];
+    const q = new URLSearchParams({ key: this.apiKey });
+    const data = await this.call<DealResp>(`${this.dealUrl}?${q}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(DEAL_QUERY)
+    });
+    const dr = (data.deals?.dr ?? []).filter((d) => d.asin);
+    usage.keepa.deals += dr.length;
+    return dr;
+  }
+
+  /** ASIN から JAN と商品名を引く（1 件 1 トークン。履歴は取らない）。JAN が無い物は返さない */
+  async byAsin(asins: string[]): Promise<{ asin: string; jan: string; title: string }[]> {
+    if (!asins.length) return [];
+    if ((await this.available()) < this.reserve + asins.length) return [];
+    usage.keepa.dealAsins += asins.length;
+    const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), asin: asins.join(',') });
+    const data = await this.call<KeepaResp>(`${this.url}?${q}`);
+    const out: { asin: string; jan: string; title: string }[] = [];
+    for (const p of data.products ?? []) {
+      const jan = pickEan(p.eanList);
+      if (p.asin && jan) out.push({ asin: p.asin, jan, title: p.title ?? '' });
+    }
+    return out;
+  }
+
+  private async product(jan: string): Promise<KeepaProduct | undefined> {
+    const missed = await this.misses?.checkedAt(jan).catch(() => null);
+    if (missed && missed > Date.now() / 1000 - this.missDays * 86400) return undefined; // 最近 Amazon に無かった
+    if ((await this.available()) < this.reserve) return undefined; // トークン切れ：今回は Amazon を飛ばす
+    const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), code: jan, stats: '90', history: '1', days: String(HISTORY_DAYS) });
+    const data = await this.call<KeepaResp>(`${this.url}?${q}`);
     const p = data.products?.[0];
     if (!p?.asin) await this.misses?.add(jan, Math.floor(Date.now() / 1000)).catch(() => undefined);
     return p;

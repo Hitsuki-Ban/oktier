@@ -66,8 +66,15 @@ export interface Domain {
   /** 探索と価格取得に必要なキーが揃っているか */
   canDiscover: boolean;
   canCollect: boolean;
-  /** ジャンルのランキングなどから候補を集める */
-  discover(genreId: string): Promise<Candidate[]>;
+  /** ジャンルのランキングなどから候補を集める。visit = そのジャンルを何回目に回るか（検索語の順番に使う） */
+  discover(genreId: string, visit?: number): Promise<Candidate[]>;
+  /**
+   * 目玉枠：最近大きく値下がりした物を、ジャンルを問わず集める（Keepa Deals など）。
+   * known で、もう調べた探索元の ID を除く。checked = 今回調べた探索元の ID（次から除くために覚える）
+   */
+  deals?(limit: number, known: (codes: string[]) => Promise<Set<string>>): Promise<{ cands: Candidate[]; checked: string[] }>;
+  /** この回に外部 API をどれだけ使ったか（ログ用） */
+  usage?(): Record<string, unknown>;
   /** 候補を、売り手をまたいで同じ物と分かる ID（JAN、ゲームの ID など）に解決する */
   resolve(c: Candidate): Promise<{ key: string; title: string } | undefined>;
   /** ID から売り手ごとの価格などを集める */

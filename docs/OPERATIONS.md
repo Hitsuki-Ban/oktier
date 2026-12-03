@@ -66,7 +66,7 @@ Worker と同じ `src/pipeline.ts` を Node で動かす。
 - `dry`：実キーで巡回するが、本番の D1・KV には書かない（確認用）
 - `probe`：D1・KV の読み書きの通り道だけ確かめる（外部 API は呼ばず、本番の行も変えない）
 
-上限（`crawl.yml` の `CRAWL_*`）：1 回に価格更新 450 件・探索 6 ジャンル×2 語・AI 補足 30 件。D1 の書き込みは `crawl_state` の `d1_writes` に UTC の日ごとに数え、`D1_WRITES_PER_DAY`（85,000 行）に近づいたら巡回を止めて組み立てだけ行う。Keepa はトークンの残りが `KEEPA_RESERVE` を切ったら呼ばない（Yahoo! だけで続ける）。Amazon に無かった JAN は `KEEPA_MISS_DAYS`（7 日）呼ばない。
+上限（`crawl.yml` の `CRAWL_*`）：1 回に価格更新 450 件・探索 6 ジャンル×2 語・目玉枠 20 件・Yahoo! 600 回・AI 補足 30 件。最後に「外部 API」の行に、Yahoo! の呼び出し数・429 の数・止めたか、Keepa の呼び出し数・使ったトークン・残り・Deals の件数を出す（キーは出さない）。D1 の書き込みは `crawl_state` の `d1_writes` に UTC の日ごとに数え、`D1_WRITES_PER_DAY`（85,000 行）に近づいたら巡回を止めて組み立てだけ行う。Keepa はトークンの残りが `KEEPA_RESERVE` を切ったら呼ばない（Yahoo! だけで続ける）。Amazon に無かった JAN は `KEEPA_MISS_DAYS`（7 日）呼ばない。
 
 Worker で巡回に戻すとき（Workers Paid にした場合など）は、`wrangler.toml` の `CRAWL_IN_WORKER` を `"true"` にして `crons` を戻す。Queue の設定とコードは残してある。
 

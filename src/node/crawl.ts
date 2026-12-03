@@ -9,6 +9,7 @@ import type { Env } from '../env';
 import type { Job } from '../jobs';
 import { jstDay, nowSec } from '../engine';
 import { redact } from '../lib/http';
+import { domainFrom } from '../domain';
 import { buildAndStore, runJob, scheduleCrawl } from '../pipeline';
 import { d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
 import { LocalD1, LocalKV, LocalQueue, packSql } from './localD1';
@@ -47,7 +48,9 @@ export function schema(dir = 'migrations'): string[] {
 export async function drain(env: Env, q: LocalQueue<Job>, deadline: number) {
   let done = 0, failed = 0;
   while (q.items.length && Date.now() < deadline) {
-    const job = q.items.shift()!;
+    // 新しく見つけた候補の解決を先にする（価格更新が多い回でも、新しい物が後回しで溢れないように）
+    const r = q.items.findIndex((j) => j.type === 'resolve');
+    const job = r >= 0 ? q.items.splice(r, 1)[0] : q.items.shift()!;
     try { await runJob(env, job); done++; } catch (e) { failed++; log(`job ${job.type}: ${String(e)}`); }
   }
   return { done, failed, left: q.items.length };
@@ -91,6 +94,8 @@ async function main() {
     REFRESH_PER_RUN: over('REFRESH_PER_RUN'),
     DISCOVER_GENRES_PER_RUN: over('DISCOVER_GENRES_PER_RUN'),
     DISCOVER_WORDS_PER_GENRE: over('DISCOVER_WORDS_PER_GENRE'),
+    DEALS_PER_RUN: over('DEALS_PER_RUN'),
+    YAHOO_CALLS_PER_RUN: over('YAHOO_CALLS_PER_RUN'),
     ENRICH_PER_RUN: over('ENRICH_PER_RUN'),
     BUILD_LIMIT: over('BUILD_LIMIT'),
     JOB_BATCH: '10',
@@ -174,6 +179,8 @@ async function main() {
     for (const it of t.items ?? []) tiers[it.t] = (tiers[it.t] ?? 0) + 1;
     log(`dry: Tier ${JSON.stringify(tiers)}`);
   }
+  const u = domainFrom(env).usage?.();
+  if (u) log(`外部 API: ${JSON.stringify(u)}`);
   log(`完了（${Math.round((Date.now() - started) / 1000)} 秒、D1 書き込み ${written} 行）`);
 }
 

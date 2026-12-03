@@ -1,6 +1,7 @@
 // Yahoo!ショッピング 商品検索 API v3
 // Client ID は URL に入れず、User-Agent ヘッダ（"Yahoo AppID: <id>"）で渡す。
-import { getJson, int, sleep, toUnix } from '../../../lib/http';
+import { ApiError, getJson, int, SkipError, sleep, toUnix } from '../../../lib/http';
+import { usage } from '../usage';
 import type { Offer, ShopAdapter } from './types';
 
 export interface YahooConfig { clientId: string; searchUrl: string; shippingEstimate: number }
@@ -88,15 +89,23 @@ export class YahooAdapter implements ShopAdapter {
   constructor(private c: YahooConfig) {}
 
   private async call(params: Record<string, string>): Promise<Offer[]> {
+    // 429（AppID の呼び出し回数の上限）が一度出たら、この回は Yahoo! を呼ばない。1 回の呼び出し数にも上限を置く
+    const u = usage.yahoo;
+    if (u.stopped) throw new SkipError('Yahoo!（429 のため、この回は停止中）');
+    if (u.calls >= u.max) throw new SkipError(`Yahoo!（この回の上限 ${u.max} 回に達した）`);
     const q = new URLSearchParams({ condition: 'new', in_stock: 'true', ...params });
     // 連続で叩くと失敗する（実キーの確認で、間を空けない価格取得が続けて失敗した）。1 回ごとに 1 秒あける
     const wait = this.last + 1000 - Date.now();
     if (wait > 0) await sleep(wait);
     let data: { hits?: YahooHit[] };
+    u.calls++;
     try {
       data = await getJson<{ hits?: YahooHit[] }>('Yahoo!', `${this.c.searchUrl}?${q}`, {
         headers: { 'User-Agent': `Yahoo AppID: ${this.c.clientId}` }
-      }, { retries: 2 });
+      }, { retries: 2, retry429: false });
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 429) { u.n429++; u.stopped = true; }
+      throw e;
     } finally {
       this.last = Date.now();
     }

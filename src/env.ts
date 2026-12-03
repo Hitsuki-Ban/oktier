@@ -27,6 +27,10 @@ export interface Env {
   KEEPA_RESERVE?: string;
   KEEPA_MISS_DAYS?: string;
   DISCOVER_WORDS_PER_GENRE?: string;
+  /** 目玉枠（Keepa Deals）で 1 回に取り込む数。0 で止める */
+  DEALS_PER_RUN?: string;
+  /** 1 回の巡回で Yahoo! を呼ぶ上限 */
+  YAHOO_CALLS_PER_RUN?: string;
   JOB_BATCH?: string;
   BUILD_LIMIT?: string;
   KEEPA_URL?: string;
