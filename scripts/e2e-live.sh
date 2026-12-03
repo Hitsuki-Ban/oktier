@@ -48,5 +48,7 @@ echo "== 警告・エラー（件数と先頭。外部 API のエラーはアプ
 grep -ciE "warn|error|失敗|exceeded" dev.log || true
 grep -iE "warn|error|失敗|exceeded" dev.log | grep -v "punycode" | head -15 || true
 node scripts/summarize-tiers.mjs tiers.json
+# 画面の確認用に、表示 JSON をそのままログに出す（商品の公開情報だけで、キーは入っていない）
+echo "TIERS_JSON_BEGIN"; cat tiers.json; echo; echo "TIERS_JSON_END"
 kill %1 || true
 rm -f .dev.vars
