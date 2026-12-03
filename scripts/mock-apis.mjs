@@ -49,7 +49,7 @@ createServer((req, res) => {
     const q = u.searchParams.get('query') ?? '';
     if (u.searchParams.get('sort') === '-review_count') { // 探索（楽天キーなし）
       const g = [...q].reduce((s, ch) => s + ch.charCodeAt(0), 0) % 500;
-      body = { hits: remember(products(String(g))).map((x, i) => yahooHit(x, i)) };
+      body = { hits: remember(products(String(g)).map((x) => ({ ...x, name: `${x.name} ${q}` }))).map((x, i) => yahooHit(x, i)) };
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); return;
     }
     const p = jan ? all.get(jan) : [...all.values()].find((x) => q.includes(x.name.split(' ')[2]) && q.includes(x.name.split(' ')[1]));

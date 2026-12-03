@@ -59,7 +59,11 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
       const word = words[Math.floor(Date.now() / 10_800_000) % words.length]; // 3 時間ごとに言葉を替える
       const hits = await yahoo.popular(word, 30);
       const seen = new Set<string>();
+      // レビュー順だと、言葉を詰め込んだ別ジャンルの商品が混ざるので、商品名に検索語が入っている物だけ残す
+      const norm = (s: string) => s.normalize('NFKC').toLowerCase();
+      const tokens = norm(word).split(/\s+/).filter(Boolean);
       return hits
+        .filter((h) => tokens.every((t) => norm(h.title).includes(t)))
         .filter((h) => h.jan && !seen.has(h.jan) && seen.add(h.jan))
         .map((h) => ({ code: 'jan:' + h.jan, title: h.title, price: h.price, genreId }));
     },
@@ -79,7 +83,9 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
       const settled = await Promise.allSettled(shops.map((a) => a.offersByJan(jan)));
       const offers: Offer[] = [];
       const failed: string[] = [];
-      settled.forEach((r, i) => (r.status === 'fulfilled' ? offers.push(...r.value) : failed.push(shops[i].name)));
+      settled.forEach((r, i) => (r.status === 'fulfilled'
+        ? offers.push(...r.value)
+        : failed.push(`${shops[i].name}（${r.reason instanceof Error ? r.reason.message : String(r.reason)}）`)));
       if (failed.length && !offers.length) throw new Error(`${failed.join('・')} の取得に失敗`);
       const col = aggregate(offers);
       const q = col.title ? cleanTitle(col.title).slice(0, 60) : jan;

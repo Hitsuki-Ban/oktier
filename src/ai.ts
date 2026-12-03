@@ -44,7 +44,7 @@ export async function enrich(
   p: { title: string; genre: string; description?: string; price: number }
 ): Promise<AiInfo | null> {
   const user = `商品名: ${p.title}\nジャンル: ${p.genre}\n価格: ${p.price}円\n説明: ${(p.description ?? '').slice(0, 600)}`;
-  const data = await getJson<{ choices?: { message?: { content?: string } }[] }>(
+  const data = await getJson<{ choices?: { message?: { content?: string }; finish_reason?: string }[] }>(
     'OpenAI',
     'https://api.openai.com/v1/chat/completions',
     {
@@ -57,11 +57,16 @@ export async function enrich(
           { role: 'user', content: user }
         ],
         response_format: { type: 'json_object' },
-        max_completion_tokens: 600
+        // 推論モデル（gpt-5 系）は考える分も上限に数えるので、少なすぎると本文が空で返る
+        reasoning_effort: 'low',
+        max_completion_tokens: 2000
       })
     },
     { timeoutMs: 30000 }
   );
   const text = data.choices?.[0]?.message?.content;
-  return text ? parseAi(text) : null;
+  if (!text) console.warn(`OpenAI の応答が空でした（finish_reason: ${data.choices?.[0]?.finish_reason ?? '-'}）`);
+  const info = text ? parseAi(text) : null;
+  if (text && !info) console.warn('OpenAI の応答を JSON として読めませんでした');
+  return info;
 }

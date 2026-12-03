@@ -15,6 +15,7 @@ export const median = (xs: number[]): number | undefined => {
 export function cleanTitle(t: string): string {
   return t
     .replace(/【[^】]*】|\[[^\]]*\]|［[^］]*］|＼[^／]*／|《[^》]*》|<[^>]*>/g, ' ')
+    .replace(/\d{1,2}\/\d{1,2}まで\S*|ポイント(利用|消化)\S*|ギフトにも。?|(P|ポイント)最大\d+倍/g, ' ')
     .replace(/(送料無料|ポイント\d+倍|P\d+倍|\d+%OFF|クーポン[^ ]*|あす楽|即納|正規品|国内正規品|楽天\S*|期間限定|SALE|セール)/gi, ' ')
     .replace(/[★☆◆◇■□●○※!！]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -56,6 +57,20 @@ export function pickJan(title: string, price: number, hits: Offer[]): string | u
   let bestScore = 0;
   for (const [jan, s] of score) if (s > bestScore) { best = jan; bestScore = s; }
   return bestScore >= 0.35 ? best : undefined;
+}
+
+/**
+ * 履歴を持つ売り手（Keepa の Amazon）の過去の価格を、今日の実質最安に合わせて縮める。
+ * Amazon が他店より普段から高い商品で、「他店の方が安い」だけを値下げと見なさないため。
+ * （Amazon が最安なら縮めない。今日 Amazon の出品が無ければ使わない）
+ */
+export function scalePast(offers: Offer[], sellers: SellerBest[]): [number, number][] | undefined {
+  const src = offers.find((o) => o.past?.length);
+  if (!src?.past || !sellers.length) return undefined;
+  const own = sellers.find((s) => s.seller === src.shop);
+  if (!own) return undefined;
+  const r = Math.min(1, effective(sellers[0]) / effective(own));
+  return r === 1 ? src.past : src.past.map(([t, p]) => [t, Math.round(p * r)]);
 }
 
 /** 同じ JAN の出品を、ショップ別の最安と市場の目安価格にまとめる */
@@ -106,6 +121,6 @@ export function aggregate(offers: Offer[]): Collected {
     rootGenre: ok.find((o) => o.rootGenreName)?.rootGenreName,
     description: ok.find((o) => o.description)?.description,
     periods: ok.filter((o) => o.period).map((o) => ({ source: o.shop, ...o.period! })),
-    past: offers.find((o) => o.past?.length)?.past
+    past: scalePast(offers, shops)
   };
 }

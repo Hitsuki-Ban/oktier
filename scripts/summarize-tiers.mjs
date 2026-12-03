@@ -12,6 +12,6 @@ for (const t of ['S', 'A', 'B', 'C', 'T']) {
   for (const it of (by[t] ?? []).slice(0, t === 'T' ? 5 : 4)) {
     const c = it.c;
     const shops = c.sh.map((s) => `${s.nm}${s.p}${s.pt ? `+${s.pt}pt` : ''}`).join(' / ');
-    console.log(`[${t} ${it.s}] ${c.n} | ${c.g}/${c.leaf ?? ''} | 普段 ${c.usual}(${c.us}) 実質 -${c.real}% 表示 -${c.shown ?? '-'}% | ${c.tr} | ${it.why} | D/Q/P/V=${it.ax.join('/')} | ${shops} | 履歴 ${c.h.length} 日`);
+    console.log(`[${t} ${it.s}] ${c.n} | ${c.g}/${c.leaf ?? ''} | 普段 ${c.usual}(${c.us}) 実質 ${c.real >= 0 ? '-' : '+'}${Math.abs(c.real)}% 表示 -${c.shown ?? '-'}% | ${c.tr} | ${it.why} | D/Q/P/V=${it.ax.join('/')} | ${shops} | 履歴 ${c.h.length} 日`);
   }
 }

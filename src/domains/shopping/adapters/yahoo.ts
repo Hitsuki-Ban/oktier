@@ -1,6 +1,6 @@
 // Yahoo!ショッピング 商品検索 API v3
 // Client ID は URL に入れず、User-Agent ヘッダ（"Yahoo AppID: <id>"）で渡す。
-import { getJson, int, toUnix } from '../../../lib/http';
+import { getJson, int, sleep, toUnix } from '../../../lib/http';
 import type { Offer, ShopAdapter } from './types';
 
 export interface YahooConfig { clientId: string; searchUrl: string; shippingEstimate: number }
@@ -84,13 +84,22 @@ export function parseYahooHit(h: YahooHit, shippingEstimate: number): Offer | nu
 export class YahooAdapter implements ShopAdapter {
   key = 'y' as const;
   name = 'Yahoo!ショッピング';
+  private last = 0;
   constructor(private c: YahooConfig) {}
 
   private async call(params: Record<string, string>): Promise<Offer[]> {
     const q = new URLSearchParams({ condition: 'new', in_stock: 'true', ...params });
-    const data = await getJson<{ hits?: YahooHit[] }>('Yahoo!', `${this.c.searchUrl}?${q}`, {
-      headers: { 'User-Agent': `Yahoo AppID: ${this.c.clientId}` }
-    });
+    // 連続で叩くと失敗する（実キーの確認で、間を空けない価格取得が続けて失敗した）。1 回ごとに 1 秒あける
+    const wait = this.last + 1000 - Date.now();
+    if (wait > 0) await sleep(wait);
+    let data: { hits?: YahooHit[] };
+    try {
+      data = await getJson<{ hits?: YahooHit[] }>('Yahoo!', `${this.c.searchUrl}?${q}`, {
+        headers: { 'User-Agent': `Yahoo AppID: ${this.c.clientId}` }
+      }, { retries: 2 });
+    } finally {
+      this.last = Date.now();
+    }
     return (data.hits ?? []).map((h) => parseYahooHit(h, this.c.shippingEstimate)).filter((o): o is Offer => !!o);
   }
 

@@ -31,7 +31,12 @@ for i in $(seq 1 40); do   # 解決・価格取得が落ち着くまで待つ（
   prev=$n
 done
 echo "== Tier 組み立て（1 回目）"; post build
-sleep 90   # AI 補足（enrich）のジョブを待つ
+for i in $(seq 1 16); do   # AI 補足（enrich）のジョブを待つ（最大 4 分）
+  sleep 15
+  a=$(q "SELECT COUNT(*) AS n FROM products WHERE ai IS NOT NULL" | node -e "process.stdin.on('data',d=>console.log(JSON.parse(d)[0].n))")
+  echo "  AI 補足済み: $a"
+  [ "$a" -ge "${ENRICH:-20}" ] && break
+done
 echo "== Tier 組み立て（2 回目：AI の名前・説明入り）"; post build
 curl -sf localhost:8787/api/tiers > tiers.json
 echo "== D1 の集計"

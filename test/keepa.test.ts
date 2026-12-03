@@ -48,7 +48,7 @@ describe('トークンの残りを見て呼ぶ', () => {
   });
 
   it('429（トークン切れ）なら 1 分ほど止め、その間も Yahoo! だけで価格が取れる', async () => {
-    vi.useFakeTimers({ now: now * 1000 });
+    vi.useFakeTimers({ now: now * 1000, shouldAdvanceTime: true, advanceTimeDelta: 200 });
     const urls: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (u: string) => {
       urls.push(String(u));

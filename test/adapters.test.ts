@@ -91,3 +91,20 @@ describe('安全', () => {
     expect(JSON.parse(out).items[0].c.n).toBe('"</script><img>');
   });
 });
+
+describe('Keepa の履歴の縮め方', () => {
+  it('Amazon が他店より高ければ、過去の価格を今日の価格差の分だけ縮める', async () => {
+    const { scalePast } = await import('../src/domains/shopping/match');
+    const o = (shop: 'a' | 'y', price: number, past?: [number, number][]) => ({ shop, title: 't', url: 'u', price, points: 0, ship: 0, shipKnown: true, past });
+    const offers = [o('a', 10000, [[1, 10000], [2, 12000]]), o('y', 8000)];
+    const a = aggregate(offers);
+    expect(scalePast(offers, a.sellers)).toEqual([[1, 8000], [2, 9600]]);
+    expect(a.past).toEqual([[1, 8000], [2, 9600]]);
+    // Amazon が最安なら縮めない
+    const b = [o('a', 7000, [[1, 10000]]), o('y', 8000)];
+    expect(aggregate(b).past).toEqual([[1, 10000]]);
+  });
+  it('宣伝文句を名前から落とす', () => {
+    expect(cleanTitle('12/6までP最大11倍 国産 もち麦 900g ポイント消化 ギフトにも。 ポイント利用')).toBe('国産 もち麦 900g');
+  });
+});
