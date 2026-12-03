@@ -2,7 +2,7 @@
 // エンジンの Domain を実装する。Cloudflare の Env には依存せず、設定値だけを受け取る。
 import { sleep } from '../../lib/http';
 import type { Collected, Domain } from '../../engine/types';
-import { KeepaAdapter, type TokenStore } from './adapters/keepa';
+import { KeepaAdapter, type MissStore, type TokenStore } from './adapters/keepa';
 import { RakutenAdapter } from './adapters/rakuten';
 import type { Offer, ShopAdapter } from './adapters/types';
 import { YahooAdapter } from './adapters/yahoo';
@@ -19,6 +19,8 @@ export interface ShoppingConfig {
   keepaTokens?: TokenStore;
   /** これより残りが少なければ Keepa を呼ばない */
   keepaReserve?: number;
+  /** Amazon に無かった JAN を覚える場所 */
+  keepaMisses?: MissStore;
   /** ローカルの偽 API 用（普段は未設定） */
   keepaUrl?: string;
   rakutenSearchUrl: string;
@@ -38,7 +40,7 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
     ? new RakutenAdapter({ appId: c.rakutenAppId, accessKey: c.rakutenAccessKey, searchUrl: c.rakutenSearchUrl, rankingUrl: c.rakutenRankingUrl, siteUrl: c.siteUrl, shippingEstimate: c.shippingEstimate })
     : undefined;
   const yahoo = c.yahooClientId ? new YahooAdapter({ clientId: c.yahooClientId, searchUrl: c.yahooSearchUrl, shippingEstimate: c.shippingEstimate }) : undefined;
-  const keepa = c.keepaApiKey ? new KeepaAdapter(c.keepaApiKey, c.keepaTokens, c.keepaReserve, c.keepaUrl || undefined) : undefined;
+  const keepa = c.keepaApiKey ? new KeepaAdapter(c.keepaApiKey, c.keepaTokens, c.keepaReserve, c.keepaUrl || undefined, c.keepaMisses) : undefined;
   const shops = [yahoo, rakuten, keepa].filter((a): a is NonNullable<typeof a> => !!a) as ShopAdapter[];
 
   return {

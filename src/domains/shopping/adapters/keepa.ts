@@ -60,12 +60,22 @@ export function keepaDaily(p: KeepaProduct, now: number, days = HISTORY_DAYS): [
 /** トークンの残りを覚えておく場所（D1 など）。無ければ毎回呼ぶ */
 export interface TokenStore { get(): Promise<string | null>; set(v: string): Promise<void> }
 
+/** Amazon に無かった JAN を覚えておく場所（見つからなくても 1 トークンかかるので、しばらく呼ばない） */
+export interface MissStore { checkedAt(jan: string): Promise<number | null>; add(jan: string, at: number): Promise<void> }
+export const MISS_DAYS = 30;
+
 interface Bucket { left: number; rate: number; at: number }
 
 export class KeepaAdapter implements ShopAdapter {
   key = 'a' as const;
   name = 'Amazon';
-  constructor(private apiKey: string, private store?: TokenStore, private reserve = 5, private url = 'https://api.keepa.com/product') {}
+  constructor(
+    private apiKey: string,
+    private store?: TokenStore,
+    private reserve = 5,
+    private url = 'https://api.keepa.com/product',
+    private misses?: MissStore
+  ) {}
 
   /** いま使えそうなトークン数（前回の応答の残り＋その後の補充分）。分からなければ Infinity */
   async available(now = Date.now()): Promise<number> {
@@ -82,6 +92,8 @@ export class KeepaAdapter implements ShopAdapter {
   }
 
   private async product(jan: string): Promise<KeepaProduct | undefined> {
+    const missed = await this.misses?.checkedAt(jan).catch(() => null);
+    if (missed && missed > Date.now() / 1000 - MISS_DAYS * 86400) return undefined; // 最近 Amazon に無かった
     if ((await this.available()) < this.reserve) return undefined; // トークン切れ：今回は Amazon を飛ばす
     const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), code: jan, stats: '90', history: '1', days: String(HISTORY_DAYS) });
     let data: KeepaResp;
@@ -93,7 +105,9 @@ export class KeepaAdapter implements ShopAdapter {
       throw e;
     }
     if (typeof data.tokensLeft === 'number') await this.remember({ left: data.tokensLeft, rate: data.refillRate ?? 0, at: Date.now() });
-    return data.products?.[0];
+    const p = data.products?.[0];
+    if (!p?.asin) await this.misses?.add(jan, Math.floor(Date.now() / 1000)).catch(() => undefined);
+    return p;
   }
 
   async offersByJan(jan: string): Promise<Offer[]> {

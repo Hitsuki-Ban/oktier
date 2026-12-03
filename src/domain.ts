@@ -16,6 +16,10 @@ export function domainFrom(env: Env): Domain {
       get: async () => (await env.DB.prepare("SELECT value FROM crawl_state WHERE key = 'keepa_tokens'").first<{ value: string }>())?.value ?? null,
       set: async (v) => { await env.DB.prepare("INSERT INTO crawl_state (key, value) VALUES ('keepa_tokens', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(v).run(); }
     },
+    keepaMisses: {
+      checkedAt: async (jan) => (await env.DB.prepare('SELECT checked_at FROM keepa_miss WHERE jan = ?').bind(jan).first<{ checked_at: number }>())?.checked_at ?? null,
+      add: async (jan, at) => { await env.DB.prepare('INSERT OR REPLACE INTO keepa_miss (jan, checked_at) VALUES (?, ?)').bind(jan, at).run(); }
+    },
     keepaReserve: num(env.KEEPA_RESERVE, 5),
     keepaUrl: env.KEEPA_URL,
     rakutenSearchUrl: env.RAKUTEN_SEARCH_URL,

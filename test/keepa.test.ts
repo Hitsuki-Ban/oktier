@@ -68,3 +68,21 @@ describe('トークンの残りを見て呼ぶ', () => {
     expect(urls.every((u) => !u.includes('B000') )).toBe(true);
   });
 });
+
+describe('Amazon に無い JAN は 30 日呼ばない', () => {
+  it('見つからなければ覚えて、次からはトークンを使わない。30 日たてばまた呼ぶ', async () => {
+    vi.useFakeTimers({ now: now * 1000 });
+    const f = vi.fn(async () => new Response(JSON.stringify({ tokensLeft: 500, refillRate: 20, products: [] })));
+    vi.stubGlobal('fetch', f);
+    const seen = new Map<string, number>();
+    const misses = { checkedAt: async (j: string) => seen.get(j) ?? null, add: async (j: string, at: number) => { seen.set(j, at); } };
+    const k = new KeepaAdapter('k', undefined, 5, 'https://keepa.example/product', misses);
+    expect(await k.offersByJan('4900000000001')).toEqual([]);
+    expect(seen.has('4900000000001')).toBe(true);
+    expect(await k.offersByJan('4900000000001')).toEqual([]);
+    expect(f).toHaveBeenCalledTimes(1);
+    vi.setSystemTime((now + 31 * 86400) * 1000);
+    await k.offersByJan('4900000000001');
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+});
