@@ -19,6 +19,9 @@ button{font-family:inherit;color:inherit}
 .pts[aria-pressed=true] .sw span{left:14px}
 h1{margin:0;font-size:34px;font-weight:900;line-height:1.15;letter-spacing:-.01em}
 .tierword{display:inline-block;margin-left:6px;padding:0 10px;background:var(--S);color:#fff;border-radius:6px;font-family:'Anton',sans-serif;font-weight:400;letter-spacing:.04em}
+.lead{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.mode{font-size:11px;font-weight:900;letter-spacing:.04em;padding:3px 8px;border-radius:4px;border:2px solid currentColor}
+.mode.active{color:var(--S)}.mode.waiting{color:var(--B)}.mode.archive{color:var(--sub)}
 .demo{font-size:10px;font-weight:900;padding:2px 6px;border-radius:4px;background:var(--A);color:var(--ink)}
 
 .chips{display:flex;gap:8px;overflow-x:auto;margin:0 -16px;padding:0 16px 2px;scrollbar-width:none}

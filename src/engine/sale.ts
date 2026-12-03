@@ -98,6 +98,15 @@ export function currentSale(events: SaleEvent[], now: number): SaleState | null 
   return null;
 }
 
+/** サイトのいまのモード：セール中 = active、セール前 = waiting、セール終了後・セールが無いとき = archive */
+export type SiteMode = 'active' | 'waiting' | 'archive';
+export function siteMode(sale: Pick<SaleState, 'start' | 'end'> | null | undefined, now: number): SiteMode {
+  if (!sale) return 'archive';
+  if (sale.start > now) return 'waiting';
+  if (sale.end && sale.end <= now) return 'archive';
+  return 'active';
+}
+
 /** 新しい検出結果を既存のセールにまとめる（同じセールなら更新、違えば追加） */
 export function mergeEvent(existing: SaleEvent[], found: SaleEvent): { update?: SaleEvent; insert?: SaleEvent } {
   const same = existing.find(

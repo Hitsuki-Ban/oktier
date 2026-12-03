@@ -78,6 +78,15 @@ function countdown(sale) {
   return `${name}　のこり ` + (h >= 24 ? Math.floor(h / 24) + '日' + (h % 24) + '時間' : h + '時間' + Math.floor((ms % 3600000) / 60000) + '分');
 }
 
+// サイトのモード（src/engine/sale.ts の siteMode と同じ判定）
+const MODE_LABEL = { active: 'アクティブ（開催中）', waiting: '待機中', archive: 'アーカイブ（セール終了・結果表示中）' };
+function siteMode(sale, now = Date.now() / 1000) {
+  if (!sale) return 'archive';
+  if (sale.start > now) return 'waiting';
+  if (sale.end && sale.end <= now) return 'archive';
+  return 'active';
+}
+
 // ───────── 描画 ─────────
 function popHtml(it, rows) {
   const links = rows.map((r, i) =>
@@ -178,6 +187,13 @@ function renderHead() {
   const text = countdown(d?.sale);
   sale.hidden = !text && !d?.demo;
   sale.innerHTML = esc(text) + (d?.demo ? ' <span class="demo">デモデータ</span>' : '');
+  const mode = $('#mode');
+  if (d) {
+    const m = siteMode(d.sale);
+    mode.className = `mode ${m}`;
+    mode.textContent = MODE_LABEL[m];
+    mode.hidden = false;
+  }
   if (d) {
     const t = new Date(d.updatedAt * 1000);
     $('#updated').textContent = `${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')} 更新`;
