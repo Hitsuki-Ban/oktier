@@ -1,0 +1,60 @@
+name: Crawl
+# 1 時間ごとの巡回：探索 → 価格更新（Yahoo!・Keepa）→ Tier の組み立て → AI 補足。結果を D1 と KV（tiers.json）に置く。
+# Worker は配信・投票・カウントダウンだけ（Worker の cron・Queue による巡回は wrangler.toml の CRAWL_IN_WORKER で止めてある）。
+# キー・トークンは Secrets から環境変数で渡すだけで、ログには出さない。
+#   Secrets:   CLOUDFLARE_API_TOKEN（D1・KV の編集）, CLOUDFLARE_ACCOUNT_ID, YAHOO_CLIENT_ID, KEEPA_API_KEY, OPENAI_API_KEY,（任意）RAKUTEN_APP_ID, RAKUTEN_ACCESS_KEY
+#   Variables: D1_DATABASE_ID, KV_NAMESPACE_ID
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: crawl（巡回＋組み立て）/ build（組み立てだけ）/ dry（実キーで巡回するが D1・KV に書かない）/ probe（D1・KV の読み書きの確認だけ）
+        required: true
+        default: crawl
+concurrency:
+  group: crawl
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  crawl:
+    if: ${{ vars.D1_DATABASE_ID != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: リソース ID をログで伏せる
+        env:
+          D1: ${{ vars.D1_DATABASE_ID }}
+          KV: ${{ vars.KV_NAMESPACE_ID }}
+        run: |
+          echo "::add-mask::$D1"
+          echo "::add-mask::$KV"
+      - name: 巡回（キーは出力しない）
+        env:
+          CRAWL_MODE: ${{ inputs.mode || 'crawl' }}
+          # 1 回の上限。D1 の書き込み（無料枠 10 万行/日）と Keepa（20 トークン/分）に合わせる
+          CRAWL_MINUTES: '45'
+          CRAWL_REFRESH_PER_RUN: '450'
+          CRAWL_DISCOVER_GENRES_PER_RUN: '6'
+          CRAWL_DISCOVER_WORDS_PER_GENRE: '2'
+          CRAWL_ENRICH_PER_RUN: '30'
+          CRAWL_BUILD_LIMIT: '20000'
+          D1_WRITES_PER_DAY: '85000'
+          D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
+          KV_NAMESPACE_ID: ${{ vars.KV_NAMESPACE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          YAHOO_CLIENT_ID: ${{ secrets.YAHOO_CLIENT_ID }}
+          KEEPA_API_KEY: ${{ secrets.KEEPA_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          RAKUTEN_APP_ID: ${{ secrets.RAKUTEN_APP_ID }}
+          RAKUTEN_ACCESS_KEY: ${{ secrets.RAKUTEN_ACCESS_KEY }}
+        run: npx tsx src/node/crawl.ts

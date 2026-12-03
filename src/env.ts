@@ -15,6 +15,8 @@ export interface Env {
   DISCOVER_GENRES_PER_RUN: string;
   ENRICH_PER_RUN: string;
   SHIPPING_ESTIMATE: string;
+  /** 'true' のときだけ Worker の cron・Queue で巡回する（ふだんは GitHub Actions の crawl.yml が巡回する） */
+  CRAWL_IN_WORKER?: string;
 
   // secrets（wrangler secret put / .dev.vars）
   RAKUTEN_APP_ID?: string;
@@ -24,6 +26,9 @@ export interface Env {
   KEEPA_API_KEY?: string;
   KEEPA_RESERVE?: string;
   KEEPA_MISS_DAYS?: string;
+  DISCOVER_WORDS_PER_GENRE?: string;
+  JOB_BATCH?: string;
+  BUILD_LIMIT?: string;
   KEEPA_URL?: string;
   ADMIN_TOKEN?: string;
   VOTE_SALT?: string;
@@ -33,3 +38,5 @@ export const num = (v: string | undefined, d: number): number => {
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? n : d;
 };
+
+export const crawlInWorker = (env: Env) => env.CRAWL_IN_WORKER === 'true';

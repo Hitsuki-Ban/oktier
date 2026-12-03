@@ -1,12 +1,12 @@
 // 通販ドメイン（日本の通販：楽天市場・Yahoo!ショッピング・Amazon〔Keepa〕）。
 // エンジンの Domain を実装する。Cloudflare の Env には依存せず、設定値だけを受け取る。
 import { sleep } from '../../lib/http';
-import type { Collected, Domain } from '../../engine/types';
+import type { Candidate, Collected, Domain } from '../../engine/types';
 import { KeepaAdapter, type MissStore, type TokenStore } from './adapters/keepa';
 import { RakutenAdapter } from './adapters/rakuten';
 import type { Offer, ShopAdapter } from './adapters/types';
 import { YahooAdapter } from './adapters/yahoo';
-import { GENRES, YAHOO_QUERIES } from './genres';
+import { GENRES, wordsFor } from './genres';
 import { aggregate, cleanTitle, pickJan } from './match';
 import { saleName } from './saleNames';
 
@@ -23,6 +23,8 @@ export interface ShoppingConfig {
   keepaMisses?: MissStore;
   /** Amazon に無かった JAN を何日呼ばないか */
   keepaMissDays?: number;
+  /** 楽天なしの探索で、1 ジャンル 1 回に使う検索語の数 */
+  wordsPerGenre?: number;
   /** ローカルの偽 API 用（普段は未設定） */
   keepaUrl?: string;
   rakutenSearchUrl: string;
@@ -58,18 +60,22 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
         return items.map((i) => ({ code: i.itemCode, title: i.title, price: i.offer.price, genreId, rank: i.rank }));
       }
       if (!yahoo) return [];
-      const words = YAHOO_QUERIES[genreId];
-      if (!words?.length) return []; // 総合は楽天ランキングでしか探せない
-      const word = words[Math.floor(Date.now() / 10_800_000) % words.length]; // 3 時間ごとに言葉を替える
-      const hits = await yahoo.popular(word, 30);
+      // 3 時間ごとに言葉を替える（総合は楽天ランキングでしか探せないので空）
+      const words = wordsFor(genreId, Math.floor(Date.now() / 10_800_000), c.wordsPerGenre ?? 2);
       const seen = new Set<string>();
-      // レビュー順だと、言葉を詰め込んだ別ジャンルの商品が混ざるので、商品名に検索語が入っている物だけ残す
       const norm = (s: string) => s.normalize('NFKC').toLowerCase();
-      const tokens = norm(word).split(/\s+/).filter(Boolean);
-      return hits
-        .filter((h) => tokens.every((t) => norm(h.title).includes(t)))
-        .filter((h) => h.jan && !seen.has(h.jan) && seen.add(h.jan))
-        .map((h) => ({ code: 'jan:' + h.jan, title: h.title, price: h.price, genreId }));
+      const out: Candidate[] = [];
+      for (const word of words) {
+        const hits = await yahoo.popular(word, 50);
+        // レビュー順だと、言葉を詰め込んだ別ジャンルの商品が混ざるので、商品名に検索語が入っている物だけ残す
+        const tokens = norm(word).split(/\s+/).filter(Boolean);
+        for (const h of hits) {
+          if (!h.jan || seen.has(h.jan) || !tokens.every((t) => norm(h.title).includes(t))) continue;
+          seen.add(h.jan);
+          out.push({ code: 'jan:' + h.jan, title: h.title, price: h.price, genreId });
+        }
+      }
+      return out;
     },
 
     // 楽天の商品には JAN が無いので、Yahoo! で名前を検索して JAN を選ぶ

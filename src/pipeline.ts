@@ -8,7 +8,7 @@ import {
 } from './engine';
 import type { Env } from './env';
 import { num } from './env';
-import type { Job } from './jobs';
+import { chunk, type Job } from './jobs';
 import { redact } from './lib/http';
 
 const HIST_DAYS = 200;
@@ -45,7 +45,7 @@ export async function scheduleCrawl(env: Env) {
     const { results } = await env.DB.prepare('SELECT id FROM products WHERE last_refresh < ? ORDER BY last_refresh LIMIT ?')
       .bind(nowSec() - 6 * 3600, num(env.REFRESH_PER_RUN, 200))
       .all<{ id: number }>();
-    jobs.push(...results.map((r): Job => ({ type: 'refresh', productId: r.id })));
+    for (const ids of chunk(results.map((r) => r.id), num(env.JOB_BATCH, 4))) jobs.push({ type: 'refresh', productIds: ids });
   }
   await sendAll(env, jobs);
   return { queued: jobs.length };
@@ -57,10 +57,19 @@ export async function runJob(env: Env, job: Job) {
   const d = domainFrom(env);
   switch (job.type) {
     case 'discover': return discover(env, d, job.genreId);
-    case 'resolve': return resolve(env, d, job.cand);
-    case 'refresh': return refresh(env, d, job.productId);
+    case 'resolve': return each('resolve', job.cands, (c) => resolve(env, d, c));
+    case 'refresh': return each('refresh', job.productIds, (id) => refresh(env, d, id));
     case 'enrich': return enrichProduct(env, job.productId);
   }
+}
+
+/** まとめたジョブを 1 件ずつ処理する。1 件の失敗で残りを止めない（失敗した物は次の巡回でまた拾う） */
+async function each<T>(kind: string, items: T[], fn: (x: T) => Promise<unknown>) {
+  let failed = 0;
+  for (const x of items) {
+    try { await fn(x); } catch (e) { failed++; console.warn(`job ${kind}: ${redact(String(e))}`); }
+  }
+  if (failed && failed === items.length) throw new Error(`${kind} がすべて失敗（${failed} 件）`);
 }
 
 async function discover(env: Env, d: Domain, genreId: string) {
@@ -79,17 +88,17 @@ async function discover(env: Env, d: Domain, genreId: string) {
   const known = new Map(results.map((r) => [r.code, r]));
   const day = jstDay(nowSec());
   const stmts: D1PreparedStatement[] = [];
-  const jobs: Job[] = [];
+  const fresh: Candidate[] = [];
   for (const c of cands) {
     const k = known.get(c.code);
     if (k?.product_id) {
       if (c.rank !== undefined) stmts.push(env.DB.prepare('INSERT OR REPLACE INTO rank_daily (product_id, day, genre_id, rank) VALUES (?, ?, ?, ?)').bind(k.product_id, day, genreId, c.rank));
     } else if (!k || k.checked_at < nowSec() - 30 * 86400) {
-      jobs.push({ type: 'resolve', cand: c });
+      fresh.push(c);
     }
   }
   if (stmts.length) await env.DB.batch(stmts);
-  await sendAll(env, jobs);
+  await sendAll(env, chunk(fresh, num(env.JOB_BATCH, 4)).map((cands): Job => ({ type: 'resolve', cands })));
 }
 
 async function resolve(env: Env, d: Domain, c: Candidate) {
@@ -253,13 +262,20 @@ export async function buildAndStore(env: Env) {
     `SELECT p.id, COALESCE(p.root_genre, 'その他') AS genre, p.metrics, p.card, p.ai, p.ser,
             COALESCE(json_extract(p.card, '$.rc'), 0) AS reviews, COALESCE(v.n, 0) AS votes
        FROM products p LEFT JOIN (SELECT product_id, COUNT(*) AS n FROM votes GROUP BY product_id) v ON v.product_id = p.id
-      WHERE p.last_refresh > ? AND p.card IS NOT NULL AND p.metrics IS NOT NULL`
-  ).bind(now - 3 * 86400).all<BuildRow>();
+      WHERE p.last_refresh > ? AND p.card IS NOT NULL AND p.metrics IS NOT NULL
+      ORDER BY (json_extract(p.metrics, '$.trap') IS NOT NULL) DESC, json_extract(p.metrics, '$.D') DESC
+      LIMIT ?`
+  ).bind(now - 3 * 86400, num(env.BUILD_LIMIT, 1500)).all<BuildRow>();
+  // 追跡が増えても Worker の CPU（無料プランは 10ms）に収まるよう、お得度の高い順・TRAP を優先して BUILD_LIMIT 件だけ読む。
+  // 画面に出すのは各 Tier の上限（S120・A200・B200・C150・TRAP40）までなので足りる。
 
-  // 値下がり指数（セール開始の推定用）
-  const ms = results.map((r) => JSON.parse(r.metrics) as Metrics);
+  // 値下がり指数（セール開始の推定用）は、読み込んだ分ではなく追跡中の全件で数える（集計は D1 側で）
+  const mk = await env.DB.prepare(
+    `SELECT COUNT(*) AS tracked, COALESCE(SUM(json_extract(metrics, '$.real') >= 0.1), 0) AS discounted
+       FROM products WHERE last_refresh > ? AND metrics IS NOT NULL`
+  ).bind(now - 3 * 86400).first<{ tracked: number; discounted: number }>();
   await env.DB.prepare('INSERT OR REPLACE INTO market_daily (day, tracked, discounted) VALUES (?, ?, ?)')
-    .bind(jstDay(now), ms.length, ms.filter((m) => m.real >= 0.1).length).run();
+    .bind(jstDay(now), mk?.tracked ?? 0, mk?.discounted ?? 0).run();
 
   // まだ 1 件も無いうち（最初の取得前）は書き込まず、デモデータを出したままにする
   if (results.length) await env.KV.put('tiers', buildTiers(results, sale, now, { scoring: scoringOf(d) }));
