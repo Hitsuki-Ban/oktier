@@ -42,6 +42,18 @@ const bestOf = (it) => shopsOf(it.c)[0];
 const qname = (it) => it.ai?.name || it.c.n;
 // 種類のバッジ：AI の判定。無ければショップの細かいジャンル名が短いときだけ
 const kindOf = (it) => it.ai?.kind || (it.c.leaf && it.c.leaf.length <= 8 && !/[、，,　]/.test(it.c.leaf) ? it.c.leaf : '');
+// 中身の量あたりの価格（src/domains/shopping/unit.ts の unitPrice と同じ決め方）。ml・g は 100 あたり、枚・錠などは 1 あたり
+function unitOf(c, price) {
+  const ct = c.ct;
+  if (!ct || !(ct.n > 0) || !(price > 0)) return '';
+  let base = ct.u === 'ml' || ct.u === 'g' ? 100 : 1;
+  while ((price / ct.n) * base < 1 && base < 1000) base *= 10;
+  if (ct.n < base / 10) return '';
+  const v = (price / ct.n) * base;
+  return `${base}${ct.u}あたり ¥${v < 10 ? (Math.round(v * 10) / 10).toLocaleString('ja-JP') : Math.round(v).toLocaleString('ja-JP')}`;
+}
+// カードの店名の横：中身の量が分かれば量あたり、まとめ売りなら 1 個あたり
+const perOf = (c, price) => unitOf(c, price) || (c.q ? `${c.q}個・1個 ¥${Math.round(price / c.q).toLocaleString('ja-JP')}` : '');
 const votes = (it) => it.v + (st.voted.has(it.c.id) ? 1 : 0);
 const off = (c) => Math.max(0, c.real);
 
@@ -111,7 +123,7 @@ function shopRows(it, rows, mouseOnly = false) {
   const shops = rows.map((r, i) =>
     `<a class="row${i === 0 ? ' best' : ''}" href="${safeUrl(r.u)}" target="_blank" rel="noopener sponsored"${ti}>
       <span class="rn"><span class="rs">${esc(r.nm)}</span>${i === 0 ? '<em class="lo">表示中</em>' : ''}${r.sk ? '' : '<em>送料目安</em>'}</span>
-      <span class="rp"><span class="num">${yen(r.eff)}</span>${ARROW}</span></a>`).join('');
+      <span class="rp">${unitOf(it.c, r.eff) ? `<small class="ru">${unitOf(it.c, r.eff)}</small>` : ''}<span class="num">${yen(r.eff)}</span>${ARROW}</span></a>`).join('');
   const extra = (it.c.ex ?? []).map(({ nm, u }) =>
     `<a class="row sub" href="${safeUrl(u)}" target="_blank" rel="noopener"${ti}><span class="rn">${esc(nm)}</span><span class="rp">で検索${ARROW}</span></a>`).join('');
   return `${shops}${extra}<p class="cap">${st.pts ? 'ポイント・送料込みの実質価格' : '送料込み・ポイント除く'}</p>`;
@@ -137,7 +149,8 @@ function cardHtml(it) {
     <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p></div>
     <div class="pw">
       <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}、実質${off(c)}%安い。店舗別の価格と詳しい情報を${open ? '閉じる' : '開く'}">
-        <span class="pt"><small><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}${c.q ? `<span class="sx">${c.q}個・1個 ¥${Math.round(best.p / c.q).toLocaleString('ja-JP')}</span>` : ''}</small>${trap && c.shown ? `<s class="was">表示 -${c.shown}%</s>` : ''}</span>
+        <span class="pt"><small><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}</small>${trap && c.shown ? `<s class="was">表示 -${c.shown}%</s>` : ''}</span>
+        ${perOf(c, best.eff) ? `<span class="pu">${perOf(c, best.eff)}</span>` : ''}
         <span class="pb"><b class="num">${yen(best.eff)}</b><span class="off ${it.t}"><span class="num">-${off(c)}%</span></span>${CHEV}</span>
       </button>
       <div class="hov" aria-hidden="true">${shopRows(it, shopsOf(c), true)}</div>

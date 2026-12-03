@@ -27,12 +27,13 @@ export interface Card {
   shown?: number;       // 表示割引率 %
   desc?: string;
   q?: number;           // 比べている出品が何個分か（2 以上のときだけ。カードに 1 個あたりの価格を出す）
+  ct?: { n: number; u: string };   // 出品 1 つの中身の量（カードに 100ml あたりなどの価格を出す）
 }
 
 export function makeCard(p: {
   id: number; key: string; title: string; originalTitle?: string; image?: string; rootGenre: string; leafGenre?: string; firstSeen: number; now: number;
   rating?: number; reviews: number; rank?: number; sellers: SellerBest[]; links?: { label: string; url: string }[];
-  hist: [number, number][]; m: Metrics; listPrice?: number; description?: string; packQty?: number;
+  hist: [number, number][]; m: Metrics; listPrice?: number; description?: string; packQty?: number; content?: { n: number; u: string };
 }): Card {
   const pts = p.hist.map(([, v]) => v);
   const step = Math.max(1, Math.ceil(pts.length / 40));
@@ -58,7 +59,8 @@ export function makeCard(p: {
     real: Math.round(p.m.real * 100),
     shown: p.m.shown !== undefined ? Math.round(p.m.shown * 100) : undefined,
     desc: p.description,
-    q: p.packQty && p.packQty > 1 ? p.packQty : undefined
+    q: p.packQty && p.packQty > 1 ? p.packQty : undefined,
+    ct: p.content
   };
 }
 

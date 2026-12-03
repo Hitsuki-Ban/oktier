@@ -2,6 +2,7 @@
 import { effective, type Collected, type SellerBest } from '../../engine/types';
 import type { Offer, ShopKey } from './adapters/types';
 import { packQty } from './pack';
+import { pickSize } from './unit';
 
 export const SHOP_LABEL: Record<ShopKey, string> = { a: 'Amazon', r: '楽天', y: 'Yahoo!' };
 
@@ -82,7 +83,9 @@ export function scalePast(offers: Offer[], sellers: SellerBest[]): [number, numb
 export function aggregate(all: Offer[]): Collected {
   // 同じ JAN でも、2 個セット・ケース売りの出品は別の物として比べる（混ぜると相場が上がり、1 個の出品が極端に安く見える）。
   // 1 個の出品があればそれを、無ければいちばん多い個数の出品を使う
-  const { offers, qty } = pickPack(all);
+  const { offers: packs, qty } = pickPack(all);
+  // 同じ JAN に別の容量（7 枚入りと 30 枚入りなど）が混ざっていれば、いちばん多い容量の出品だけで比べる
+  const { offers, content } = pickSize(packs);
   const center = median(offers.map((o) => o.price));
   // 部品・付属品などの外れ値を落とす
   const inBand = center ? offers.filter((o) => o.price >= center * 0.45 && o.price <= center * 2.5) : [];
@@ -132,7 +135,8 @@ export function aggregate(all: Offer[]): Collected {
     description: ok.find((o) => o.description)?.description,
     periods: ok.filter((o) => o.period).map((o) => ({ source: o.shop, ...o.period! })),
     past: scalePast(offers, shops),
-    ...(qty > 1 ? { packQty: qty } : {})
+    ...(qty > 1 ? { packQty: qty } : {}),
+    ...(content ? { content } : {})
   };
 }
 
