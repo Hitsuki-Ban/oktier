@@ -28,7 +28,8 @@ const st = {
   virt: store.get('oktier.virt', false),
   voted: new Set(store.get('oktier.voted', [])),
   cOpen: false,
-  open: null       // 詳細を開いている商品の id（1 件だけ）
+  open: null,      // 詳細を開いている商品の id（1 件だけ）
+  sv: new Set()    // 割引の札を「¥x お得」にしている商品（タップで切り替え。保存しない）
 };
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -84,8 +85,15 @@ function cdHtml(sale) {
   const d = Math.floor(s / 86400); s %= 86400;
   const h = Math.floor(s / 3600); s %= 3600;
   const m = Math.floor(s / 60); s %= 60;
-  const u = (v, l, pad = true) => `<span class="u"><b class="num">${pad ? String(v).padStart(2, '0') : v}</b><small>${l}</small></span>`;
-  return `<span class="cl">${tg.label}</span>${d ? u(d, '日', false) : ''}${u(h, '時間')}${u(m, '分')}${u(s, '秒')}`;
+  const u = (v, l, cls = '', pad = true) => `<span class="u${cls}"><b class="num">${pad ? String(v).padStart(2, '0') : v}</b><small>${l}</small></span>`;
+  // 1 時間を切ったら「時間」を消し、分・秒だけを大きく
+  return `<span class="cl">${urgency(sale) ? 'まもなく終了' : tg.label}</span>${d ? u(d, '日', '', false) : ''}${d || h ? u(h, '時間') : ''}${u(m, '分')}${u(s, '秒', ' us')}`;
+}
+// 終わりが近いか：開催中で 24 時間を切ったら soon、1 時間を切ったら last（開始までのカウントダウンは急がせない）
+function urgency(sale, now = Date.now() / 1000) {
+  if (siteMode(sale, now) !== 'active' || !sale.end) return '';
+  const left = sale.end - now;
+  return left < 3600 ? 'last' : left < 86400 ? 'soon' : '';
 }
 function rel(t) {
   const s = Date.now() / 1000 - t;
@@ -117,9 +125,28 @@ function shopRows(it, rows, mouseOnly = false) {
   return `${shops}${extra}<p class="cap">${st.pts ? 'ポイント・送料込みの実質価格' : '送料込み・ポイント除く'}</p>`;
 }
 
+// 割引の札：割引の大きさで 3 段（20% 未満は線だけ、20〜39% は黒、40% 以上は赤）。TRAP は見せかけなので TRAP の色
+const offLv = (it) => (it.t === 'T' ? 'T' : off(it.c) >= 40 ? 'l3' : off(it.c) >= 20 ? 'l2' : 'l1');
+// 安くなった金額。普段の価格が当てになるとき（価格の履歴がある、または 2 店以上の相場）だけ
+function saveOf(it, best) {
+  const c = it.c;
+  if (it.t === 'T' || !(c.real > 0) || !(c.us === 'history' || c.sh.length >= 2)) return 0;
+  const s = Math.round(c.usual - best.eff);
+  return s > 0 ? s : 0;
+}
+// 札を押す（ホバー）と「¥x お得」に変わる。金額が出せないときは押せない札
+function offHtml(it, save) {
+  const cls = `off ${offLv(it)}`;
+  const pct = `<span class="num op">-${off(it.c)}%</span>`;
+  if (!save) return `<span class="${cls}" aria-hidden="true">${pct}</span>`;
+  const on = st.sv.has(it.c.id);
+  return `<button type="button" class="${cls}" data-act="sv" aria-pressed="${on}" aria-label="普段より${yen(save)}お得（${off(it.c)}%安い）">${pct}<span class="num os">${yen(save)} お得</span></button>`;
+}
+
 function cardHtml(it) {
   const c = it.c;
   const best = bestOf(it);
+  const save = saveOf(it, best);
   const kind = kindOf(it);
   const trap = it.t === 'T';
   const voted = st.voted.has(c.id);
@@ -135,11 +162,12 @@ function cardHtml(it) {
     </a>
     <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="アリ（${n}票）"><span class="ab">${THUMB}<span class="an num">${n || ''}</span></span></button>
     <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p></div>
-    <div class="pw">
+    <div class="pw${st.sv.has(c.id) ? ' sv' : ''}">
       <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}、実質${off(c)}%安い。店舗別の価格と詳しい情報を${open ? '閉じる' : '開く'}">
-        <span class="pt"><small><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}${c.q ? `<span class="sx">${c.q}個・1個 ¥${Math.round(best.p / c.q).toLocaleString('ja-JP')}</span>` : ''}</small>${trap && c.shown ? `<s class="was">表示 -${c.shown}%</s>` : ''}</span>
-        <span class="pb"><b class="num">${yen(best.eff)}</b><span class="off ${it.t}"><span class="num">-${off(c)}%</span></span>${CHEV}</span>
+        <span class="pt"><small class="sh"><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}${c.q ? `<span class="sx">${c.q}個・1個 ¥${Math.round(best.p / c.q).toLocaleString('ja-JP')}</span>` : ''}</small>${trap && c.shown ? `<s class="was">表示 -${c.shown}%</s>` : ''}${save ? `<small class="bl" aria-hidden="true"><span class="blw">普段 <s>${yen(c.usual)}</s></span><b class="bln">${yen(save)} お得</b></small>` : ''}</span>
+        <span class="pb"><b class="num">${yen(best.eff)}</b><span class="osp" aria-hidden="true"></span>${CHEV}</span>
       </button>
+      ${offHtml(it, save)}
       <div class="hov" aria-hidden="true">${shopRows(it, shopsOf(c), true)}</div>
     </div>
   </article>`;
@@ -173,7 +201,8 @@ function render() {
   const foldC = upper >= 6;
   let html = '';
   for (const k of ['S', 'A', 'B', 'C', 'T']) {
-    const list = vis.filter((it) => it.t === k);
+    // Tier の中は割引の大きい順（同じなら元の並び）
+    const list = vis.filter((it) => it.t === k).map((it, i) => [it, i]).sort((a, b) => off(b[0].c) - off(a[0].c) || a[1] - b[1]).map(([it]) => it);
     if (!list.length) continue;
     const T = k === 'T' ? { name: 'TRAP', desc: '見せかけの割引' } : TIERS[k];
     const fold = k === 'C' && foldC;
@@ -290,8 +319,18 @@ function tick() {
   const cd = $('#cd');
   cd.innerHTML = html;
   cd.hidden = !html;
+  cd.dataset.u = urgency(d.sale);
   const tg = target(d.sale);
   $('#hero').setAttribute('aria-label', `${MODE_LABEL[siteMode(d.sale)]}。${d.sale?.name ?? ''}${tg ? `、${tg.label} ${new Date(tg.t * 1000).toLocaleString('ja-JP')}` : ''}`);
+}
+
+// 割引の札の切り替え。再描画せず、その札だけ（ほかのカードの動きを止めないため）
+function toggleSave(btn, id) {
+  const on = !st.sv.has(id);
+  if (on) st.sv.add(id);
+  else st.sv.delete(id);
+  btn.setAttribute('aria-pressed', String(on));
+  btn.closest('.pw').classList.toggle('sv', on);
 }
 
 // ───────── 操作 ─────────
@@ -306,6 +345,7 @@ document.addEventListener('click', (e) => {
     case 'det': toggleDetail(id); break;
     case 'fold': st.cOpen = !st.cOpen; render(); break;
     case 'ari': vote(btn, id); break;
+    case 'sv': toggleSave(btn, id); break;
   }
 });
 // 商品画像が読めなかったら、壊れた画像の印ではなく、タグの絵に替える
