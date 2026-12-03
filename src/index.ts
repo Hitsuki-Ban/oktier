@@ -1,7 +1,7 @@
 import { redact } from './lib/http';
 import { nowSec } from './engine/time';
 import demo from './demo.json';
-import type { Env } from './env';
+import { crawlInWorker, type Env } from './env';
 import type { Job } from './jobs';
 import { buildAndStore, detectSale, runJob, scheduleCrawl } from './pipeline';
 
@@ -61,8 +61,12 @@ async function vote(req: Request, env: Env): Promise<Response> {
 
 async function admin(req: Request, env: Env, path: string): Promise<Response> {
   if (!(await isAdmin(req, env))) return json({ error: 'forbidden' }, 403);
-  if (path === '/api/admin/crawl') return json(await scheduleCrawl(env));
-  if (path === '/api/admin/build') return json(await buildAndStore(env));
+  if (path === '/api/admin/crawl') {
+    if (!crawlInWorker(env)) return json({ error: '巡回は GitHub Actions（crawl.yml）で動かしています' }, 409);
+    return json(await scheduleCrawl(env));
+  }
+  // Worker で組み立てるときは、AI 補足のジョブを Queue に積まない（巡回が Actions のとき）
+  if (path === '/api/admin/build') return json(await buildAndStore(crawlInWorker(env) ? env : { ...env, OPENAI_API_KEY: undefined }));
   if (path === '/api/admin/sale') {
     // 手動でセールを登録・修正する：{ "name": "BLACK FRIDAY", "start": "2026-11-27T00:00:00+09:00", "end": "2026-12-07T23:59:00+09:00" }
     const b = (await req.json()) as { name?: string; start?: string; end?: string; origin?: string; delete?: number };
@@ -98,6 +102,8 @@ export default {
   },
 
   async scheduled(ev: ScheduledController, env: Env, ctx: ExecutionContext) {
+    // 巡回を GitHub Actions に移したので、ふだんは cron を設定していない（CRAWL_IN_WORKER="true" と crons を戻すと Worker で巡回する）
+    if (!crawlInWorker(env)) return;
     // wrangler.toml の 1 本目 = 取得、2 本目 = 組み立て
     const task = ev.cron.startsWith('10 ') ? scheduleCrawl(env) : buildAndStore(env);
     ctx.waitUntil(task.catch((e) => console.error(`cron ${ev.cron}: ${redact(String(e))}`)));
@@ -105,6 +111,7 @@ export default {
 
   async queue(batch: MessageBatch<Job>, env: Env) {
     for (const msg of batch.messages) {
+      if (!crawlInWorker(env)) { msg.ack(); continue; } // 巡回を Actions に移す前に積まれた分は捨てる
       try {
         await runJob(env, msg.body);
         msg.ack();

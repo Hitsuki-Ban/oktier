@@ -41,10 +41,10 @@ max_retries = 2
 max_concurrency = 1
 
 [triggers]
-# 無料枠は 1 アカウント 5 本まで。
-#  - 取得ジョブの投入（3時間ごと）
-#  - Tier の組み立て（取得の 50 分後）
-crons = ["10 */3 * * *", "0 1-23/3 * * *"]
+# 巡回・Tier の組み立ては GitHub Actions（.github/workflows/crawl.yml、1 時間ごと）で行う。Worker は配信・投票・カウントダウンだけ。
+# Worker で巡回に戻すときは CRAWL_IN_WORKER = "true" にして、下の crons を戻す（Queue の設定はそのため残してある）:
+#   crons = ["10 */3 * * *", "0 1-23/3 * * *"]   # 1 本目 = 取得ジョブの投入、2 本目 = 組み立て
+crons = []
 
 [vars]
 # 公開 URL（楽天 API の Referer チェックと、アプリ登録の「WebサイトURL」に合わせる）
@@ -54,6 +54,9 @@ RAKUTEN_SEARCH_URL = "https://openapi.rakuten.co.jp/ichibams/api/IchibaItem/Sear
 RAKUTEN_RANKING_URL = "https://openapi.rakuten.co.jp/ichibaranking/api/IchibaItem/Ranking/20220601"
 YAHOO_SEARCH_URL = "https://shopping.yahooapis.jp/ShoppingWebService/V3/itemSearch"
 OPENAI_MODEL = "gpt-5-mini"
+# Worker の cron・Queue で巡回するか（ふだんは "false"。巡回は GitHub Actions）
+CRAWL_IN_WORKER = "false"
+# 以下は Worker で巡回するときの値。Actions の巡回は crawl.yml の CRAWL_* で上書きする
 # 1 回の取得で更新する商品数 / 探索するジャンル数（Queues 無料枠 1 万 ops/日に収める）
 REFRESH_PER_RUN = "900"
 DISCOVER_GENRES_PER_RUN = "16"
