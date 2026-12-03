@@ -51,7 +51,7 @@ export interface Candidate {
   title: string;
   price: number;
   genreId: string;
-  rank: number;
+  rank?: number;     // ランキングの順位（ランキング以外から見つけた候補には無い）
 }
 
 /** broad = 総合ランキングのように、ジャンル名として表示に使えない起点 */

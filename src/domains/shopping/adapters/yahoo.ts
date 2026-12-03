@@ -98,6 +98,11 @@ export class YahooAdapter implements ShopAdapter {
     return this.call({ jan_code: jan, results: '50', sort: '+price' });
   }
 
+  /** 探索用：言葉で検索し、レビュー件数の多い順（人気の目安）に返す */
+  popular(query: string, limit = 30): Promise<Offer[]> {
+    return this.call({ query, results: String(Math.min(50, limit)), sort: '-review_count' });
+  }
+
   search(query: string, limit = 20): Promise<Offer[]> {
     return this.call({ query, results: String(Math.min(50, limit)), sort: '-score' });
   }

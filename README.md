@@ -42,8 +42,8 @@ npx wrangler queues create oktier-jobs
 
 | サービス | 取るもの | 注意 |
 |---|---|---|
-| 楽天ウェブサービス | アプリ ID、アクセスキー | 2026 年の新方式で登録する。「WebサイトURL」に `https://oktier.hitsuki.space` を入れる（Referer をこの URL で送る） |
-| Yahoo!デベロッパーネットワーク | Client ID（アプリケーション ID） | |
+| 楽天ウェブサービス | アプリ ID、アクセスキー | 任意（無ければ Yahoo! だけで探索・比較する）。2026 年の新方式で登録する。「WebサイトURL」に `https://oktier.hitsuki.space` を入れる（Referer をこの URL で送る） |
+| Yahoo!デベロッパーネットワーク | Client ID（アプリケーション ID） | 必須。これだけでも動く |
 | OpenAI | API キー | 商品の短い名前・タグ・説明・新旧モデル判定に使う。モデルは `wrangler.toml` の `OPENAI_MODEL` |
 | Keepa（後で） | API キー | 入れると Amazon の価格と過去の履歴が加わる |
 

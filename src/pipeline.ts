@@ -83,7 +83,7 @@ async function discover(env: Env, d: Domain, genreId: string) {
   for (const c of cands) {
     const k = known.get(c.code);
     if (k?.product_id) {
-      stmts.push(env.DB.prepare('INSERT OR REPLACE INTO rank_daily (product_id, day, genre_id, rank) VALUES (?, ?, ?, ?)').bind(k.product_id, day, genreId, c.rank));
+      if (c.rank !== undefined) stmts.push(env.DB.prepare('INSERT OR REPLACE INTO rank_daily (product_id, day, genre_id, rank) VALUES (?, ?, ?, ?)').bind(k.product_id, day, genreId, c.rank));
     } else if (!k || k.checked_at < nowSec() - 30 * 86400) {
       jobs.push({ type: 'resolve', cand: c });
     }
@@ -106,7 +106,9 @@ async function resolve(env: Env, d: Domain, c: Candidate) {
   if (!p) return;
   await env.DB.batch([
     env.DB.prepare('INSERT OR REPLACE INTO source_codes (code, product_id, checked_at) VALUES (?, ?, ?)').bind(c.code, p.id, now),
-    env.DB.prepare('INSERT OR REPLACE INTO rank_daily (product_id, day, genre_id, rank) VALUES (?, ?, ?, ?)').bind(p.id, jstDay(now), c.genreId, c.rank)
+    ...(c.rank !== undefined
+      ? [env.DB.prepare('INSERT OR REPLACE INTO rank_daily (product_id, day, genre_id, rank) VALUES (?, ?, ?, ?)').bind(p.id, jstDay(now), c.genreId, c.rank)]
+      : [])
   ]);
   await refresh(env, d, p.id);
 }

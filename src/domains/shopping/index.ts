@@ -6,7 +6,7 @@ import { KeepaAdapter } from './adapters/keepa';
 import { RakutenAdapter } from './adapters/rakuten';
 import type { Offer, ShopAdapter } from './adapters/types';
 import { YahooAdapter } from './adapters/yahoo';
-import { GENRES } from './genres';
+import { GENRES, YAHOO_QUERIES } from './genres';
 import { aggregate, cleanTitle, pickJan } from './match';
 import { saleName } from './saleNames';
 
@@ -38,17 +38,30 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
   return {
     id: 'shopping',
     genres: GENRES,
-    canDiscover: !!(rakuten && yahoo),
+    // 楽天のキーが無ければ Yahoo! だけで探す（JAN の解決には Yahoo! が要る）
+    canDiscover: !!yahoo,
     canCollect: shops.length > 0,
 
     async discover(genreId) {
-      if (!rakuten) return [];
-      const items = await rakuten.ranking(genreId);
-      return items.map((i) => ({ code: i.itemCode, title: i.title, price: i.offer.price, genreId, rank: i.rank }));
+      if (rakuten) {
+        const items = await rakuten.ranking(genreId);
+        return items.map((i) => ({ code: i.itemCode, title: i.title, price: i.offer.price, genreId, rank: i.rank }));
+      }
+      if (!yahoo) return [];
+      const words = YAHOO_QUERIES[genreId];
+      if (!words?.length) return []; // 総合は楽天ランキングでしか探せない
+      const word = words[Math.floor(Date.now() / 10_800_000) % words.length]; // 3 時間ごとに言葉を替える
+      const hits = await yahoo.popular(word, 30);
+      const seen = new Set<string>();
+      return hits
+        .filter((h) => h.jan && !seen.has(h.jan) && seen.add(h.jan))
+        .map((h) => ({ code: 'jan:' + h.jan, title: h.title, price: h.price, genreId }));
     },
 
     // 楽天の商品には JAN が無いので、Yahoo! で名前を検索して JAN を選ぶ
     async resolve(cand) {
+      // Yahoo! から見つけた候補は最初から JAN が分かっている
+      if (cand.code.startsWith('jan:')) return { key: cand.code.slice(4), title: cleanTitle(cand.title).slice(0, 120) };
       if (!yahoo) return undefined;
       const hits = await yahoo.search(cleanTitle(cand.title).slice(0, 60), 20);
       const jan = pickJan(cand.title, cand.price, hits);
