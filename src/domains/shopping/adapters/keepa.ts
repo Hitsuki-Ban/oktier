@@ -198,12 +198,13 @@ export class KeepaAdapter implements ShopAdapter {
   }
 
   /** Deals（5 トークンで最大 150 件）。トークンが足りなければ空 */
-  async deals(): Promise<KeepaDeal[]> {
+  async deals(page = 0, onRaw?: (data: unknown) => void): Promise<KeepaDeal[]> {
     if ((await this.available()) < this.reserve + 5) return [];
     const q = new URLSearchParams({ key: this.apiKey });
     const data = await this.call<DealResp>(`${this.dealUrl}?${q}`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(DEAL_QUERY)
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...DEAL_QUERY, page })
     });
+    onRaw?.(data);
     const dr = (data.deals?.dr ?? []).filter((d) => d.asin);
     usage.keepa.deals += dr.length;
     return dr;

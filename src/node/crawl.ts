@@ -72,7 +72,7 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   const started = Date.now();
@@ -122,6 +122,70 @@ async function main() {
     OPENAI_API_KEY: e.OPENAI_API_KEY || undefined,
     KEEPA_API_KEY: e.KEEPA_API_KEY || undefined
   } as unknown as Env;
+
+  if (mode === 'dealprobe') {
+    // 確かめる用（書かない）：Keepa Deals を何ページか取り、知らない ASIN を数え、10 件を今の採点に乗せてみる
+    const { KeepaAdapter } = await import('../domains/shopping/adapters/keepa');
+    const { usage } = await import('../domains/shopping/usage');
+    if (!env.KEEPA_API_KEY) { log('Keepa のキーがありません'); return; }
+    const ka = new KeepaAdapter(env.KEEPA_API_KEY);
+    const pages = Number(e.DEALPROBE_PAGES ?? 4), tryN = Number(e.DEALPROBE_ITEMS ?? 10);
+    const known = new Set((db.db.prepare("SELECT code FROM source_codes WHERE code LIKE 'asin:%'").all() as { code: string }[]).map((r) => r.code.slice(5)));
+    const all: { asin: string; title?: string; current?: number[]; deltaPercent?: number[][] }[] = [];
+    for (let p = 0; p < pages; p++) {
+      const before = usage.keepa.consumed;
+      let raw: Record<string, unknown> = {};
+      const dr = await ka.deals(p, (d) => { raw = d as Record<string, unknown>; });
+      const fresh = dr.filter((d) => !known.has(d.asin));
+      console.log(`DEALS|page ${p}: ${dr.length} 件、知らない ASIN ${fresh.length} 件、トークン ${usage.keepa.consumed - before}（残り ${usage.keepa.left}、補充 ${String(raw.refillRate)}/分）`);
+      if (p === 0 && dr[0]) {
+        console.log(`DEALS|項目：${Object.keys(dr[0]).join(', ')}`);
+        const x = dr[0] as unknown as Record<string, unknown>;
+        console.log(`DEALS|例：${JSON.stringify(Object.fromEntries(Object.entries(x).map(([k, v]) => [k, Array.isArray(v) ? JSON.stringify(v).slice(0, 160) : v])))}`.slice(0, 1500));
+      }
+      all.push(...dr);
+      if (dr.length < 150) break;
+    }
+    const uniq = [...new Map(all.map((d) => [d.asin, d])).values()];
+    const fresh = uniq.filter((d) => !known.has(d.asin));
+    console.log(`DEALS|合計 ${uniq.length} 件（重なりを除く）、知らない ASIN ${fresh.length} 件`);
+    const pick = fresh.slice(0, tryN);
+    const before = usage.keepa.consumed;
+    const found = await ka.byAsin(pick.map((d) => d.asin));
+    console.log(`DEALS|ASIN→JAN：${pick.length} 件中 ${found.length} 件で JAN が分かった（トークン ${usage.keepa.consumed - before}）`);
+    const tracked = new Set((db.db.prepare('SELECT item_key FROM products').all() as { item_key: string }[]).map((r) => r.item_key));
+    const dom = domainFrom(env);
+    const cur = scoringOf(dom);
+    const rows = await buildRows(env, now);
+    const base = rows.map((r) => ({ id: r.id, genre: r.genre, m: JSON.parse(r.metrics) as Metrics, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale }));
+    const extra: (typeof base[number] & { name: string; jan: string })[] = [];
+    const k0 = usage.keepa.consumed, y0 = usage.yahoo.calls;
+    let i = 0;
+    for (const f of found) {
+      i++;
+      if (tracked.has(f.jan)) { console.log(`DEALS|  ${f.jan} もう追跡している`); continue; }
+      try {
+        const col = await dom.collect(f.jan);
+        if (!col.sellers.length) { console.log(`DEALS|  ${f.jan} 出品が取れない | ${f.title.slice(0, 30)}`); continue; }
+        const p: ProductRow = { id: 900000 + i, item_key: f.jan, title: f.title, image: null, root_genre: null, leaf_genre: null, first_seen: now, hist: '[]', ai: null };
+        const r = await assess(env, dom, p, col, now);
+        const card = r.card as unknown as { sh: { k: string }[]; rc?: number; g?: string };
+        extra.push({ id: p.id, genre: r.rootGenre, m: r.m, ser: null, reviews: card.rc ?? 0, virtual: false, accessory: false, shops: card.sh.length, resale: isBookGenre(r.rootGenre, col.leafGenre, f.title), name: f.title, jan: f.jan });
+      } catch (err) { console.log(`DEALS|  ${f.jan} 失敗 ${redact(String(err)).slice(0, 120)}`); }
+    }
+    console.log(`DEALS|10 件の価格取得：Keepa ${usage.keepa.consumed - k0} トークン、Yahoo! ${usage.yahoo.calls - y0} 回`);
+    const fin = finalize([...base, ...extra], cur);
+    const pct = (x: number) => `${Math.round(x * 100)}%`;
+    for (const x of extra) {
+      const v = fin.get(x.id)!;
+      console.log(`DEALS|  ${x.jan} ${v.tier} 割引 ${pct(x.m.real)} 普段 ${x.m.usual}円（${x.m.usualSrc}/${x.m.ub?.how ?? '-'}、履歴 ${x.m.histDays} 日） 店 ${x.shops} レビュー ${x.reviews}${v.weak ? ` weak:${v.weak}` : ''}${v.resale ? ' 定価' : ''} | ${x.genre} | ${x.name.slice(0, 30)}`);
+    }
+    const t: Record<string, number> = {};
+    for (const x of extra) { const k = fin.get(x.id)!.tier; t[k] = (t[k] ?? 0) + 1; }
+    console.log(`DEALS|10 件の Tier ${JSON.stringify(t)}、2 店以上 ${extra.filter((x) => (x.shops ?? 1) >= 2).length} 件`);
+    console.log(`DEALS|外部 API：${JSON.stringify(dom.usage?.() ?? {})}`);
+    return;
+  }
 
   if (mode === 'offers') {
     // 確かめる用（書かない）：「相場と差が大きすぎる」の品目について、JAN の出品をまとめずに出す
