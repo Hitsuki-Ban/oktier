@@ -379,6 +379,9 @@ async function main() {
       console.log(`SCORES|PR 全体 本番 ${JSON.stringify(dist(bp))} → この PR ${JSON.stringify(dist(b))}、Tier が動いた ${mv.length} 件 ${JSON.stringify(tally(mv.map((it) => `${bp.get(it.id)!.tier}→${b.get(it.id)!.tier}`)))}`);
       const why = (it: (typeof fixed)[number]) => b.get(it.id)!.weak ? `weak:${b.get(it.id)!.weak}` : it.m.usualCapped ? `cap:${it.m.usualCapped}` : '枠の繰り上がり・その他';
       console.log(`SCORES|PR 全体 動いた理由 ${JSON.stringify(tally(mv.map(why)))}`);
+      const inSA = mv.filter((it) => 'SA'.includes(b.get(it.id)!.tier) && (!'SA'.includes(bp.get(it.id)!.tier) || (b.get(it.id)!.tier === 'S' && bp.get(it.id)!.tier === 'A')));
+      console.log(`SCORES|PR 全体 S/A に新しく入る（S への昇格を含む） ${inSA.length} 件`);
+      for (const it of inSA) { const x = items.find((i) => i.id === it.id)!; console.log(`SCORES|  IN #${it.id} ${bp.get(it.id)!.tier}→${b.get(it.id)!.tier} 割引 ${pct(x.m.real)}→${pct(it.m.real)} 普段 ${it.m.usual}円（${it.m.usualSrc}/${it.m.ub?.how ?? '-'}） 店 ${it.shops ?? '-'} レビュー ${it.reviews} | ${String(it.name).slice(0, 30)}`); }
       for (const it of mv.filter((x) => 'SA'.includes(bp.get(x.id)!.tier) && !b.get(x.id)!.weak).slice(0, 12)) {
         const x = items.find((i) => i.id === it.id)!;
         console.log(`SCORES|  #${it.id} ${bp.get(it.id)!.tier}→${b.get(it.id)!.tier} ${why(it)} 割引 ${pct(x.m.real)}→${pct(it.m.real)} 普段 ${x.m.usual}→${it.m.usual}円 | ${String(it.name).slice(0, 28)}`);
