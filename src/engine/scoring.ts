@@ -15,7 +15,7 @@ export interface ScoringConfig {
    * - yen：いくら安くなったか（円）。log で効かせ、総合 S に足す。安い品も S に届くよう、上限は小さめ
    */
   bonus: { recAll: number; rec90: number; recMin: number; recMinDays: number; recMinReal: number; yenFrom: number; yenPerDecade: number; yenMax: number };
-  tier: { S: number; SminD: number; A: number; B: number; minQ: number; minD: number };
+  tier: { S: number; SminD: number; A: number; B: number; minQ: number; minD: number; /** S・A に必要なレビュー件数（0 なら見ない） */ minReviews: number };
   /** 品質 Q：評価のベイズ平均を floor〜floor+span で 0〜100 に写す。評価の尺度（★5、% など）に合わせる */
   quality: { priorMean: number; priorWeight: number; floor: number; span: number };
   trap: { hikeRatio: number; hikeMinDays: number; hikeMaxShare: number; revertRatio: number; listShown: number; listReal: number };
@@ -32,7 +32,7 @@ export const DEFAULT_SCORING: ScoringConfig = {
   // お得 D を重く。品質 Q は主に minQ（足切り）で効かせ、人気 P は軽く
   weights: { D: 0.5, Q: 0.1, P: 0.1, V: 0.3 },
   bonus: { recAll: 12, rec90: 9, recMin: 3, recMinDays: 14, recMinReal: 0.05, yenFrom: 300, yenPerDecade: 4, yenMax: 8 },
-  tier: { S: 78, SminD: 75, A: 65, B: 50, minQ: 35, minD: 45 },
+  tier: { S: 78, SminD: 75, A: 65, B: 50, minQ: 35, minD: 45, minReviews: 1 },
   quality: { priorMean: 4.0, priorWeight: 200, floor: 3.6, span: 1.0 },
   trap: { hikeRatio: 1.1, hikeMinDays: 3, hikeMaxShare: 0.6, revertRatio: 0.97, listShown: 0.3, listReal: 0.05 },
   marketOnlyMinReal: 0.15,
@@ -276,11 +276,13 @@ export interface Scored {
 /**
  * S・A は「物として本当に値下がりした」と言える物だけにする。
  *  - 実体のない物・特定の製品に依存する付属品は最高 B
+ *  - レビューが 1 件も無い物は最高 B（評価が分からないので、値下げが本物でも勧めきれない）
  *  - S は価格履歴があり、2 店以上で比べられた物だけ（それ以外は最高 A）
  */
-export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm'>): Tier {
+export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm'> & { reviews?: number }, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
   if (t === 'T' || t === 'C') return t;
   if ((it.virtual || it.accessory) && (t === 'S' || t === 'A')) return 'B';
+  if (it.reviews !== undefined && it.reviews < cfg.tier.minReviews && (t === 'S' || t === 'A')) return 'B';
   if (t === 'S' && (it.m.usualSrc !== 'history' || (it.shops ?? 1) < 2)) return 'A';
   return t;
 }
@@ -324,7 +326,7 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
     const adj = it.ser === 'old' ? (it.m.real >= 0.3 ? -5 : -15) : it.ser === 'new' ? 5 : 0;
     const V = clamp(peer + adj);
     const S = w.D * it.m.D + w.Q * it.m.Q + w.P * it.m.P + w.V * V + yenBonus(it.m, cfg);
-    const tier = capTier(tierOf(it.m, S, cfg), it);
+    const tier = capTier(tierOf(it.m, S, cfg), it, cfg);
     const reason = tier !== 'T' && it.virtual ? 'サービス・チャージ類（物の値下げではない）'
       : tier !== 'T' && it.accessory ? '特定の製品向けの付属品'
       : reasonOf(it.m, it.ser, tier, it.reviews, cfg);

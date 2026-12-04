@@ -133,7 +133,7 @@ async function main() {
   if (mode === 'scores') {
     // 確かめる用（書かない）：前の採点と今の採点で Tier を比べる。最安の記録は、保存してある価格履歴から計算し直す
     const cur = scoringOf(domainFrom(env));
-    const old: ScoringConfig = scoringConfig({ ...cur, weights: { D: 0.4, Q: 0.2, P: 0.15, V: 0.25 }, bonus: { ...cur.bonus, recAll: 0, rec90: 0, recMin: 0, yenMax: 0 } });
+    const old: ScoringConfig = scoringConfig({ ...cur, weights: { D: 0.4, Q: 0.2, P: 0.15, V: 0.25 }, bonus: { ...cur.bonus, recAll: 0, rec90: 0, recMin: 0, yenMax: 0 }, tier: { ...cur.tier, minReviews: 0 } });
     const rows = await buildRows(env, now);
     const hist = new Map((db.db.prepare('SELECT id, hist FROM products').all() as { id: number; hist: string }[]).map((r) => [r.id, JSON.parse(r.hist) as [number, number][]]));
     const items = rows.map((r) => {
