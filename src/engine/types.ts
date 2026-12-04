@@ -37,6 +37,8 @@ export interface Collected {
   marketMedian?: number;       // 出品価格の中央値（履歴が無いうちの普段価格の代わり）
   otherMedian?: number;        // Amazon 以外の出品価格の中央値（Amazon の価格を信用するかの物差し）
   packQty?: number;            // 比べている出品が何個分か（1 個の出品が無く、まとめ売りだけのとき）
+  /** 比べている出品 1 つの中身の量（全部で。500ml×24 本なら 12000ml）。読めたときだけ */
+  content?: { n: number; u: string };
   regular?: number;            // 売り手の「通常価格」の中央値
   listPrice?: number;          // 参考価格
   rating?: number;

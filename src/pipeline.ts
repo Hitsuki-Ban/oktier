@@ -3,7 +3,7 @@
 import { enrich, PROMPT_VERSION, type Effort, type EnrichOptions, type Facts, type Route } from './ai';
 import { domainFrom, scoringOf } from './domain';
 import {
-  buildTiers, computeMetrics, dropUntrusted, trustCap, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
+  buildTiers, computeMetrics, contentShown, dropUntrusted, trustCap, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
   mergeEvent, nowSec, windows, type BuildRow, type Candidate, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
@@ -192,13 +192,17 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   let hist = JSON.parse(p.hist) as [number, number][];
   hist = hist.filter(([x]) => x !== today && x > today - HIST_DAYS);
   // 売り手の過去の価格（Keepa の Amazon 履歴など）で、自前の記録が無い日を埋める。自前の記録が優先
+  const filled = new Set<number>();
   if (col.past?.length) {
     const have = new Set(hist.map(([x]) => x));
     for (const [t, price] of col.past) {
       const x = dayIndex(t);
-      if (x < today && x > today - HIST_DAYS && !have.has(x) && price > 0) { hist.push([x, price]); have.add(x); }
+      if (x < today && x > today - HIST_DAYS && !have.has(x) && price > 0) { hist.push([x, price]); have.add(x); filled.add(x); }
     }
     hist.sort((a, b) => a[0] - b[0]);
+    // 前の取得で埋めた日も数える（記録が Keepa の値と同じ日 = Keepa 由来）
+    const kv = new Map(col.past.map(([t, price]) => [dayIndex(t), price]));
+    for (const [x, price] of hist) if (kv.get(x) === price) filled.add(x);
   }
   hist.push([today, bestEff]);
   // 相場（Amazon 以外の出品があるとき）の 3 倍を超える価格は信用しない：履歴から外し（保存する履歴も掃除される）、
@@ -220,13 +224,15 @@ export async function refresh(env: Env, d: Domain, productId: number) {
     rating: col.rating, reviews: col.reviews, rank, rankPrev,
     windows: windows(sale, today, sale ? dayIndex(sale.start) : undefined)
   }, scoringOf(d));
-  const ai = p.ai ? (JSON.parse(p.ai) as { name?: string; desc?: string }) : null;
+  const ai = p.ai ? (JSON.parse(p.ai) as { name?: string; desc?: string; kind?: string }) : null;
   const rootGenre = p.root_genre ?? col.rootGenre ?? 'その他';
   const card = makeCard({
     id: p.id, key: p.item_key, title: ai?.name || p.title, originalTitle: p.title, image: col.image ?? p.image ?? undefined, rootGenre,
     leafGenre: col.leafGenre ?? p.leaf_genre ?? undefined, firstSeen: p.first_seen, now,
     rating: col.rating, reviews: col.reviews, rank, sellers: col.sellers, links: col.links, hist, m, listPrice,
-    description: ai?.desc || col.description?.slice(0, 120), packQty: col.packQty
+    description: ai?.desc || col.description?.slice(0, 120), packQty: col.packQty,
+    // 量が入れ物の大きさ（スーツケースの 40L など）の種類では、量あたりの価格を出さない
+    content: contentShown(col.content, { kind: ai?.kind, leaf: col.leafGenre ?? p.leaf_genre, title: p.title }) ? col.content : undefined, filled
   });
 
   const stmts: D1PreparedStatement[] = [

@@ -55,7 +55,7 @@ describe('検査', () => {
   it('ブランドの表記ゆれ（括弧の英語表記）と、ブランドなしの扱い', () => {
     expect(brandForms('アイリスオーヤマ(IRIS OHYAMA)')).toEqual(expect.arrayContaining(['アイリスオーヤマ', 'irisohyama']));
     expect(brandForms('ノーブランド品')).toEqual([]);
-    expect(validate({ ...base, name: 'IRIS OHYAMA 電子レンジ 17L' } as AiInfo, { title: 'x', detail: { brand: { v: 'アイリスオーヤマ(IRIS OHYAMA)', src: 'amazon' } } })).toEqual([]);
+    expect(validate({ ...base, brand: 'IRIS OHYAMA', name: 'IRIS OHYAMA 電子レンジ 17L' } as AiInfo, { title: 'x', detail: { brand: { v: 'アイリスオーヤマ(IRIS OHYAMA)', src: 'amazon' } } })).toEqual([]);
   });
   it('長すぎる名前・ブランドの無い名前・一覧に無い種類を見つける', () => {
     expect(validate(base as AiInfo, facts)).toEqual([]);
@@ -64,7 +64,33 @@ describe('検査', () => {
     expect(validate({ ...base, kind: 'ネット機器' } as AiInfo, facts)[0]).toMatch(/一覧に無い/);
   });
   it('Yahoo! のブランド欄（互換品の対象名が入ることがある）は検査に使わない', () => {
-    expect(validate({ ...base, name: 'シリコン時計バンド 20mm' } as AiInfo, { title: 'x', detail: { brand: { v: 'GARMIN', src: 'Yahoo!' } } })).toEqual([]);
+    expect(validate({ ...base, brand: '', name: 'シリコン時計バンド 20mm' } as AiInfo, { title: 'x', detail: { brand: { v: 'GARMIN', src: 'Yahoo!' } } })).toEqual([]);
+  });
+  // v2.4：ブランド欄に会社名が入っていても、商品名(元)のブランド・シリーズ名を使えば合格
+  const mamy: Facts = { title: 'マミーポコ おむつ パンツ L（9-15kg） ジャンボパック 62枚', detail: { brand: { v: 'unicharm', src: 'amazon' }, maker: { v: 'ユニ・チャーム', src: 'amazon' } } };
+  it('Amazon のブランド欄が会社名でも、名前がシリーズ名（マミーポコ）なら合格', () => {
+    expect(validate({ ...base, brand: 'マミーポコ', name: 'マミーポコ パンツおむつ L', kind: 'ベビー用品' } as AiInfo, mamy)).toEqual([]);
+    // 会社名を使っても、入力にあるので合格（どちらを選ぶかはプロンプトの規則 2）
+    expect(validate({ ...base, brand: 'unicharm', name: 'unicharm パンツおむつ L', kind: 'ベビー用品' } as AiInfo, mamy)).toEqual([]);
+  });
+  it('入力のどこにも無いブランドは不合格', () => {
+    expect(validate({ ...base, brand: 'Pampers', name: 'Pampers パンツおむつ L', kind: 'ベビー用品' } as AiInfo, mamy)).toEqual(['ブランドが入力に無い']);
+    // 訳した・書き直したブランドも入力に無い
+    expect(validate({ ...base, brand: 'Mamypoko', name: 'Mamypoko パンツおむつ L', kind: 'ベビー用品' } as AiInfo, mamy)).toEqual(['ブランドが入力に無い']);
+  });
+  it('brand が空で、Amazon のブランド欄の語が商品名(元)にあるのに名前に無ければ「名前にブランドが無い」', () => {
+    const f: Facts = { title: 'TP-Link WiFi ルーター AX1800', detail: { brand: { v: 'TP-Link', src: 'amazon' } } };
+    expect(validate({ ...base, brand: '', name: 'Wi-Fi 6 ルーター' } as AiInfo, f)).toEqual(['名前にブランドが無い']);
+    // 商品名(元)に無い会社名（unicharm）なら、brand が空でも落とさない
+    expect(validate({ ...base, brand: '', name: 'パンツおむつ L', kind: 'ベビー用品' } as AiInfo, mamy)).toEqual([]);
+  });
+  it('互換品：対象の製品名は brand にしない（プロンプトの規則と例）', () => {
+    expect(SYSTEM).toMatch(/対象の製品名（「ダイソン」「GARMIN」など）は brand にしない/);
+    // 例の互換フィルターは、対象（ダイソン）でなく作った会社（GREENTECH）が brand
+    expect(SYSTEM).toContain('"name":"GREENTECH ダイソン用互換フィルター 2個","brand":"GREENTECH"');
+    expect(SYSTEM).not.toMatch(/"brand":"ダイソン"/);
+    // 対象名を brand にしても、名前の中にあれば検査は通る。だから規則で止めている
+    expect(SYSTEM).toContain('"brand":"メリット"');
   });
 });
 
