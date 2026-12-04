@@ -11,6 +11,7 @@ import { dayIndexOfDay, jstDay, nowSec } from '../engine';
 import { redact } from '../lib/http';
 import { aiUsage, buildInput, enrich, PROMPT_VERSION, type AiInfo, type Effort, type Route } from '../ai';
 import { domainFrom } from '../domain';
+import type { DailySnap } from '../engine/tiers';
 import { aiRoutes, assess, buildAndStore, buildRows, factsOf, runJob, scheduleCrawl, type ProductRow } from '../pipeline';
 import { computeMetrics, dayInfoOf, dropSolo, dropUntrusted, listCapOf, usualCapOf, finalize, recLabel, recordOf, recBonus, trustCap, yenBonus, scoringConfig, type Metrics, type ScoringConfig } from '../engine/scoring';
 import { windows } from '../engine/sale';
@@ -306,6 +307,17 @@ async function main() {
     console.log(`SCORES|件数 ${items.length}（今日 ${dayIndex(now)}）`);
     console.log(`SCORES|前 ${JSON.stringify(dist(a))}`);
     console.log(`SCORES|後 ${JSON.stringify(dist(b))}`);
+    // 前日比：前日の控え（KV snap:YYYY-MM-DD）と、今の本番の採点を比べる
+    {
+      const prevDay = jstDay(now - 86400);
+      const raw = await kvGet(cf, `snap:${prevDay}`);
+      if (!raw) console.log(`SCORES|前日比 ${prevDay} の控えなし`);
+      else {
+        const p = JSON.parse(raw) as DailySnap;
+        const mv = items.filter((it) => p.i[it.id] && p.i[it.id][0] !== b0.get(it.id)!.tier);
+        console.log(`SCORES|前日比 ${prevDay}：${JSON.stringify(p.d)} → 今 ${JSON.stringify(dist(b0))}、Tier が動いた ${mv.length} 件 ${JSON.stringify(mv.reduce((o: Record<string, number>, it) => { const k = `${p.i[it.id][0]}→${b0.get(it.id)!.tier}`; o[k] = (o[k] ?? 0) + 1; return o; }, {}))}、普段の価格が 10% 以上動いた ${items.filter((it) => p.i[it.id] && Math.abs(it.m.usual / p.i[it.id][1] - 1) >= 0.1).length} 件`);
+      }
+    }
     // レビュー 0 件の上限（B 止まり）だけの効き目：上限なしの今の採点と比べる
     const nr = finalize(items, scoringConfig({ ...cur, tier: { ...cur.tier, minReviews: 0 } }));
     const capped = items.filter((it) => it.reviews === 0 && ['S', 'A'].includes(nr.get(it.id)!.tier) && b.get(it.id)!.tier === 'B');
@@ -521,7 +533,7 @@ async function main() {
   await flush('組み立て');
 
   for (const [k, v] of kv.puts) {
-    if (!dry) await kvPut(cf, k, v);
+    if (!dry) await kvPut(cf, k, v, kv.ttl.get(k));
     log(`KV ${k}: ${v.length} バイト${dry ? '（dry なので置かない）' : ''}`);
   }
   if (dry) {

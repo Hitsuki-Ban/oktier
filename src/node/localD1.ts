@@ -144,6 +144,7 @@ export class LocalQueue<T> {
 /** KV の代わり：読みは本番から、書きはためて最後に本番へ */
 export class LocalKV {
   readonly puts = new Map<string, string>();
+  readonly ttl = new Map<string, number>();
   private read = new Map<string, string | null>();
   constructor(private remoteGet: (key: string) => Promise<string | null>) {}
   async get(key: string, type?: 'json' | 'text') {
@@ -151,5 +152,8 @@ export class LocalKV {
     const v = this.puts.has(key) ? this.puts.get(key)! : this.read.get(key)!;
     return v !== null && type === 'json' ? JSON.parse(v) : v;
   }
-  async put(key: string, value: string) { this.puts.set(key, value); }
+  async put(key: string, value: string, opts?: { expirationTtl?: number }) {
+    this.puts.set(key, value);
+    if (opts?.expirationTtl) this.ttl.set(key, opts.expirationTtl);
+  }
 }
