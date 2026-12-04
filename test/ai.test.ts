@@ -155,6 +155,24 @@ describe('作り方', () => {
     expect(await enrich('k', bulk, facts, { hard, allow: () => false })).toBeNull();
     expect(f).not.toHaveBeenCalled();
   });
+
+  it('巡回ログの内訳：作り直しの理由と、1 回目の検査の問題の種類・元の名前に戻した件数を数える', async () => {
+    const { aiUsage, resetAiUsage } = await import('../src/ai');
+    resetAiUsage();
+    const bulk = { model: 'gpt-5.6-luna', effort: 'low' as const };
+    const hard = { model: 'gpt-6.1-sol', effort: 'low' as const };
+    vi.stubGlobal('fetch', vi.fn(async () => reply({ ...base, name: 'Wi-Fi 6 ルーター' })));
+    await enrich('k', bulk, facts, { hard });
+    vi.stubGlobal('fetch', vi.fn(async () => reply({ ...base, confidence: 'low' })));
+    await enrich('k', bulk, facts, { hard });
+    expect(aiUsage.items).toBe(2);
+    expect(aiUsage.escalations).toBe(2);
+    expect(aiUsage.reasons).toEqual({ 検査: 1, 確信が低い: 1 });
+    expect(aiUsage.issues).toEqual({ 名前にブランドが無い: 1 });
+    expect(aiUsage.fallbacks).toBe(1);
+    resetAiUsage();
+    expect(aiUsage.reasons).toEqual({});
+  });
 });
 
 describe('規格名の検査', () => {

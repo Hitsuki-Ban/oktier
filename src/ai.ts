@@ -263,12 +263,16 @@ type ChatResponse = {
 
 /** 呼び出し回数とトークン（ログ用。キーや本文は持たない）。モデルごとにも数える */
 export const aiUsage = {
-  calls: 0, retries: 0, escalations: 0, fallbacks: 0, skipped: 0, input: 0, cached: 0, output: 0,
-  byModel: {} as Record<string, { calls: number; input: number; cached: number; output: number }>
+  items: 0, calls: 0, retries: 0, escalations: 0, fallbacks: 0, skipped: 0, input: 0, cached: 0, output: 0,
+  byModel: {} as Record<string, { calls: number; input: number; cached: number; output: number }>,
+  /** 作り直した理由（1 件に複数あれば、それぞれ数える） */
+  reasons: {} as Record<string, number>,
+  /** 1 回目の検査で見つかった問題の種類（「名前が長い（23字）」は「名前が長い」として数える） */
+  issues: {} as Record<string, number>
 };
 
 export function resetAiUsage() {
-  Object.assign(aiUsage, { calls: 0, retries: 0, escalations: 0, fallbacks: 0, skipped: 0, input: 0, cached: 0, output: 0, byModel: {} });
+  Object.assign(aiUsage, { items: 0, calls: 0, retries: 0, escalations: 0, fallbacks: 0, skipped: 0, input: 0, cached: 0, output: 0, byModel: {}, reasons: {}, issues: {} });
 }
 
 /** 使うモデルと推論の強さ */
@@ -351,12 +355,15 @@ export async function enrich(apiKey: string, bulk: Route, f: Facts, o: EnrichOpt
   };
   if (!(await allow(bulk.model))) { aiUsage.skipped++; return null; }
   const input = buildInput(f);
+  aiUsage.items++;
   let { info, issues } = await run(bulk);
   let used: Route = bulk;
   const reasons = escalationReasons(info, issues, o);
+  for (const i of issues) { const k = i.replace(/（.*$/, ''); aiUsage.issues[k] = (aiUsage.issues[k] ?? 0) + 1; }
   let escalated: string[] | undefined;
   if (reasons.length && o.hard && o.hard.model !== bulk.model && (await allow(o.hard.model))) {
     aiUsage.escalations++;
+    for (const r of reasons) aiUsage.reasons[r] = (aiUsage.reasons[r] ?? 0) + 1;
     escalated = reasons;
     // 作り直しが失敗しても、1 回目の結果は捨てない
     const again = await run(o.hard).catch((err) => { console.warn(`OpenAI の作り直しに失敗: ${redact(String(err))}`); return null; });
