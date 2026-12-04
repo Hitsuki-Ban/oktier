@@ -1,4 +1,6 @@
-# お買い得TIER
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="public/brand/header-dark.svg"><img src="public/brand/header-light.svg" alt="買いアリRANKING" width="360"></picture></h1>
+
+買いアリRANKING（旧名 お買い得TIER）。ロゴ・アイコンの素材は public/brand/ にあります。
 
 [![CI](https://github.com/Hitsuki-Ban/oktier/actions/workflows/ci.yml/badge.svg)](https://github.com/Hitsuki-Ban/oktier/actions/workflows/ci.yml)
 [![Deploy](https://github.com/Hitsuki-Ban/oktier/actions/workflows/deploy.yml/badge.svg)](https://github.com/Hitsuki-Ban/oktier/actions/workflows/deploy.yml)
