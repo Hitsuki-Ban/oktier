@@ -312,7 +312,7 @@ async function main() {
       const other = fixed.filter((it) => !b.get(it.id)!.weak && bw.get(it.id)!.tier !== b.get(it.id)!.tier);
       console.log(`SCORES|WEAK 当たらないのに Tier が動いた品（枠の繰り上がり） ${other.length} 件 ${JSON.stringify(tally(other.map((it) => `${bw.get(it.id)!.tier}→${b.get(it.id)!.tier}`)))}`);
       const ex = [...ws].sort((p, q) => 'SABCT'.indexOf(bw.get(p.id)!.tier) - 'SABCT'.indexOf(bw.get(q.id)!.tier) || q.m.real - p.m.real);
-      for (const it of ex.slice(0, 12)) {
+      for (const it of (['spread', 'marketSolo', 'marketFar'] as const).flatMap((k) => ex.filter((x) => b.get(x.id)!.weak === k).slice(0, 6))) {
         const sp = it.m.low > 0 ? (it.m.high / it.m.low).toFixed(1) : '-';
         console.log(`SCORES|  #${it.id} ${b.get(it.id)!.weak} ${bw.get(it.id)!.tier}→${b.get(it.id)!.tier} 割引 ${pct(it.m.real)} 普段 ${it.m.usual}円（${it.m.usualSrc}/${it.m.ub?.how ?? '-'}） 店 ${it.shops ?? '-'} レビュー ${it.reviews} 最高/最安 ${sp} | ${String(it.name).slice(0, 30)}`);
       }
