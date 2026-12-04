@@ -1,6 +1,6 @@
 // 取得パイプライン（Cloudflare 層）：cron でジョブを積み、Queue で 1 件ずつ処理し、cron で Tier を組み立てる。
 // ドメイン（通販・ゲームなど）の違いは Domain 越しにだけ扱う。ここにはショップ名も API も出てこない。
-import { enrich, type Effort } from './ai';
+import { enrich, PROMPT_VERSION, type Effort, type EnrichOptions, type Facts, type Route } from './ai';
 import { domainFrom, scoringOf } from './domain';
 import {
   buildTiers, computeMetrics, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
@@ -187,13 +187,17 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   let hist = JSON.parse(p.hist) as [number, number][];
   hist = hist.filter(([x]) => x !== today && x > today - HIST_DAYS);
   // 売り手の過去の価格（Keepa の Amazon 履歴など）で、自前の記録が無い日を埋める。自前の記録が優先
+  const filled = new Set<number>();
   if (col.past?.length) {
     const have = new Set(hist.map(([x]) => x));
     for (const [t, price] of col.past) {
       const x = dayIndex(t);
-      if (x < today && x > today - HIST_DAYS && !have.has(x) && price > 0) { hist.push([x, price]); have.add(x); }
+      if (x < today && x > today - HIST_DAYS && !have.has(x) && price > 0) { hist.push([x, price]); have.add(x); filled.add(x); }
     }
     hist.sort((a, b) => a[0] - b[0]);
+    // 前の取得で埋めた日も数える（記録が Keepa の値と同じ日 = Keepa 由来）
+    const kv = new Map(col.past.map(([t, price]) => [dayIndex(t), price]));
+    for (const [x, price] of hist) if (kv.get(x) === price) filled.add(x);
   }
   hist.push([today, bestEff]);
 
@@ -215,13 +219,13 @@ export async function refresh(env: Env, d: Domain, productId: number) {
     id: p.id, key: p.item_key, title: ai?.name || p.title, originalTitle: p.title, image: col.image ?? p.image ?? undefined, rootGenre,
     leafGenre: col.leafGenre ?? p.leaf_genre ?? undefined, firstSeen: p.first_seen, now,
     rating: col.rating, reviews: col.reviews, rank, sellers: col.sellers, links: col.links, hist, m, listPrice: col.listPrice,
-    description: ai?.desc || col.description?.slice(0, 120), packQty: col.packQty
+    description: ai?.desc || col.description?.slice(0, 120), packQty: col.packQty, content: col.content, filled
   });
 
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare(
-      'UPDATE products SET last_refresh = ?, hist = ?, metrics = ?, card = ?, image = COALESCE(?, image), root_genre = ?, leaf_genre = COALESCE(?, leaf_genre) WHERE id = ?'
-    ).bind(now, JSON.stringify(hist), JSON.stringify(m), JSON.stringify(card), col.image ?? null, rootGenre, col.leafGenre ?? null, p.id)
+      'UPDATE products SET last_refresh = ?, hist = ?, metrics = ?, card = ?, image = COALESCE(?, image), root_genre = ?, leaf_genre = COALESCE(?, leaf_genre), detail = COALESCE(?, detail) WHERE id = ?'
+    ).bind(now, JSON.stringify(hist), JSON.stringify(m), JSON.stringify(card), col.image ?? null, rootGenre, col.leafGenre ?? null, col.detail && Object.keys(col.detail).length ? JSON.stringify(col.detail) : null, p.id)
   ];
   for (const s of col.sellers) {
     stmts.push(env.DB.prepare(
@@ -243,20 +247,64 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   await env.DB.batch(stmts);
 }
 
+/** UTC の日付（OpenAI の無料枠は 00:00 UTC に戻る） */
+const utcDay = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
+
+/** AI 補足のモデルと、1 日（UTC）のトークン上限の判定・記録 */
+export function aiRoutes(env: Env): { bulk: Route; hard?: Route; budget: Pick<EnrichOptions, 'allow' | 'record'>; limits: Record<string, number> } {
+  const effort = (env.OPENAI_EFFORT || 'low') as Effort;
+  const bulk: Route = { model: env.OPENAI_MODEL, effort };
+  // 強いモデルは none を受け付けないことがあるので、作り直しは少なくとも low
+  const hard: Route | undefined = env.OPENAI_MODEL_HARD ? { model: env.OPENAI_MODEL_HARD, effort: effort === 'none' ? 'low' : effort } : undefined;
+  const limits: Record<string, number> = { [bulk.model]: num(env.OPENAI_DAILY_BUDGET, 9_000_000) };
+  if (hard) limits[hard.model] = num(env.OPENAI_DAILY_BUDGET_HARD, 900_000);
+  return {
+    bulk, hard, limits,
+    budget: {
+      allow: async (model) => {
+        const r = await env.DB.prepare('SELECT input + output AS n FROM ai_usage WHERE day = ? AND model = ?')
+          .bind(utcDay(nowSec()), model).first<{ n: number }>();
+        return (r?.n ?? 0) < (limits[model] ?? Infinity);
+      },
+      record: async (model, input, output) => {
+        await env.DB.prepare(
+          'INSERT INTO ai_usage (day, model, calls, input, output) VALUES (?, ?, 1, ?, ?) ON CONFLICT(day, model) DO UPDATE SET calls = calls + 1, input = input + excluded.input, output = output + excluded.output'
+        ).bind(utcDay(nowSec()), model, input, output).run();
+      }
+    }
+  };
+}
+
 async function enrichProduct(env: Env, productId: number) {
   if (!env.OPENAI_API_KEY) return;
-  const p = await env.DB.prepare('SELECT id, title, root_genre, leaf_genre, card FROM products WHERE id = ?')
-    .bind(productId).first<{ id: number; title: string; root_genre: string | null; leaf_genre: string | null; card: string | null }>();
+  const p = await env.DB.prepare('SELECT id, item_key, title, root_genre, leaf_genre, card, detail FROM products WHERE id = ?')
+    .bind(productId).first<{ id: number; item_key: string; title: string; root_genre: string | null; leaf_genre: string | null; card: string | null; detail: string | null }>();
   if (!p?.card) return;
   const card = JSON.parse(p.card);
-  const info = await enrich(env.OPENAI_API_KEY, env.OPENAI_MODEL, {
-    title: p.title, genre: p.leaf_genre ?? p.root_genre ?? '', description: card.desc, price: card.sh?.[0]?.p ?? 0
-  }, (env.OPENAI_EFFORT || 'low') as Effort);
+  const { bulk, hard, budget } = aiRoutes(env);
+  const guess = domainFrom(env).classify?.({ title: p.title, leaf: p.leaf_genre, ai: null });
+  const info = await enrich(env.OPENAI_API_KEY, bulk, factsOf(p, card), { hard, guess, ...budget });
   if (!info) return;
-  if (info.name) { card.on = p.title !== info.name ? p.title : undefined; card.n = info.name; }
+  // 検査に通らなかった（name が空）ときは、元の商品名に戻す
+  card.n = info.name || p.title;
+  card.on = info.name && info.name !== p.title ? p.title : undefined;
   if (info.desc) card.desc = info.desc;
   await env.DB.prepare('UPDATE products SET ai = ?, ai_at = ?, ser = ?, card = ? WHERE id = ?')
     .bind(JSON.stringify(info), nowSec(), info.ser === 'unknown' ? null : info.ser, JSON.stringify(card), p.id).run();
+}
+
+/** enrich に渡す事実（D1 の行とカードから） */
+export function factsOf(
+  p: { item_key: string; title: string; root_genre: string | null; leaf_genre: string | null; detail: string | null },
+  card: { sh?: { p: number }[] }
+): Facts {
+  return {
+    title: p.title,
+    detail: p.detail ? JSON.parse(p.detail) : null,
+    jan: /^\d{8,14}$/.test(p.item_key) ? p.item_key : undefined,
+    price: card.sh?.[0]?.p,
+    genre: [p.root_genre, p.leaf_genre].filter(Boolean).join(' > ') || undefined
+  };
 }
 
 // ───────────────────────── cron: セール判定と Tier の組み立て ─────────────────────────
@@ -320,17 +368,23 @@ export async function buildAndStore(env: Env) {
     .bind(jstDay(now), mk?.tracked ?? 0, mk?.discounted ?? 0).run();
 
   // まだ 1 件も無いうち（最初の取得前）は書き込まず、デモデータを出したままにする
-  if (results.length) await env.KV.put('tiers', buildTiers(results, sale, now, { scoring: scoringOf(d) }));
+  const tiersJson = results.length ? buildTiers(results, sale, now, { scoring: scoringOf(d) }) : null;
+  if (tiersJson) await env.KV.put('tiers', tiersJson);
 
   // 画面に出る品目に、短い名前・種類・性質（AI）を補う。まだ無い物、古い物、種類（kind）を持たない古い形式の物、
-  // 別のモデル（OPENAI_MODEL を替える前）で作った物。TRAP と上位から
+  // 別のモデル（OPENAI_MODEL・OPENAI_MODEL_HARD 以外）や前の版のプロンプト（PROMPT_VERSION）で作った物。TRAP と上位から。
+  // 作り直しは事実（detail）を取り直した後にする（v2 にする前の商品は、次の取り直しで detail が入る）
   if (env.OPENAI_API_KEY) {
     const { results: need } = await env.DB.prepare(
       `SELECT id FROM products WHERE last_refresh > ? AND metrics IS NOT NULL AND card IS NOT NULL
-         AND (ai_at IS NULL OR ai_at < ? OR json_extract(ai, '$.kind') IS NULL OR COALESCE(json_extract(ai, '$.model'), '') != ?)
+         AND (ai_at IS NULL OR ai_at < ? OR json_extract(ai, '$.kind') IS NULL OR COALESCE(json_extract(ai, '$.model'), '') NOT IN (?, ?)
+              OR COALESCE(json_extract(ai, '$.pv'), '') != ?)
+         AND (detail IS NOT NULL OR ai_at IS NULL)
        ORDER BY (json_extract(metrics, '$.trap') IS NOT NULL) DESC, json_extract(metrics, '$.D') DESC LIMIT ?`
-    ).bind(now - 86400, now - 30 * 86400, env.OPENAI_MODEL, num(env.ENRICH_PER_RUN, 20)).all<{ id: number }>();
-    await sendAll(env, need.map((r): Job => ({ type: 'enrich', productId: r.id })));
+    ).bind(now - 86400, now - 30 * 86400, env.OPENAI_MODEL, env.OPENAI_MODEL_HARD || env.OPENAI_MODEL, PROMPT_VERSION, num(env.ENRICH_PER_RUN, 20)).all<{ id: number }>();
+    // 今日の上限を超えていれば、00:00 UTC まで AI 補足を積まない
+    const { bulk, budget } = aiRoutes(env);
+    if (await budget.allow!(bulk.model)) await sendAll(env, need.map((r): Job => ({ type: 'enrich', productId: r.id })));
   }
   return { items: results.length, sale: sale?.name ?? null };
 }

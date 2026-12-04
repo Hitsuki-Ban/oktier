@@ -13,6 +13,11 @@ export interface Env {
   OPENAI_MODEL: string;
   /** reasoning_effort（none / low / medium / high / xhigh / max） */
   OPENAI_EFFORT?: string;
+  /** 難しい物を作り直すモデル（空なら作り直さない） */
+  OPENAI_MODEL_HARD?: string;
+  /** 1 日（UTC）のトークン上限（入力＋出力）。OPENAI_MODEL / OPENAI_MODEL_HARD */
+  OPENAI_DAILY_BUDGET?: string;
+  OPENAI_DAILY_BUDGET_HARD?: string;
   REFRESH_PER_RUN: string;
   DISCOVER_GENRES_PER_RUN: string;
   ENRICH_PER_RUN: string;
@@ -25,6 +30,10 @@ export interface Env {
   RAKUTEN_ACCESS_KEY?: string;
   YAHOO_CLIENT_ID?: string;
   OPENAI_API_KEY?: string;
+  /** crawl.yml を起動する GitHub の fine-grained トークン（wrangler secret。無ければ起動しない） */
+  GH_DISPATCH_TOKEN?: string;
+  /** 起動するリポジトリ（既定 Hitsuki-Ban/oktier） */
+  GH_REPO?: string;
   KEEPA_API_KEY?: string;
   KEEPA_RESERVE?: string;
   KEEPA_MISS_DAYS?: string;

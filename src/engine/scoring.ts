@@ -63,9 +63,17 @@ export interface MetricsInput {
 
 export interface Trap { kind: 'hike' | 'list'; weeks: number }
 
+/**
+ * 普段の価格をどう出したか（詳細の「計算の内訳」に出す）
+ *  win = 比べる期間の記録の中央値、all = 記録全体（直近 7 日を除く）の中央値、
+ *  reg = ショップの通常価格、mkt = 他店の出品価格の中央値（相場）、now = 比べる物が無く今の価格
+ */
+export interface UsualBasis { how: 'win' | 'all' | 'reg' | 'mkt' | 'now'; n: number; from?: number; to?: number }
+
 export interface Metrics {
   usual: number;
   usualSrc: 'history' | 'market';
+  ub?: UsualBasis;
   low: number;
   high: number;
   histDays: number;
@@ -108,11 +116,19 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
 
   let usual: number;
   let usualSrc: Metrics['usualSrc'] = 'history';
-  if (base.length >= 7) usual = med(base);
-  else if (past.length >= 14) usual = med(past.slice(0, -7).map(([, p]) => p));
-  else {
+  let ub: UsualBasis;
+  if (base.length >= 7) {
+    usual = med(base);
+    const days = past.filter(([d]) => d >= x.windows.baseline[0] && d < x.windows.baseline[1]).map(([d]) => d);
+    ub = { how: 'win', n: base.length, from: days[0], to: days[days.length - 1] };
+  } else if (past.length >= 14) {
+    const older = past.slice(0, -7);
+    usual = med(older.map(([, p]) => p));
+    ub = { how: 'all', n: older.length, from: older[0][0], to: older[older.length - 1][0] };
+  } else {
     usualSrc = 'market';
     usual = x.regular ?? x.marketMedian ?? x.now;
+    ub = { how: x.regular != null ? 'reg' : x.marketMedian != null ? 'mkt' : 'now', n: 0 };
   }
 
   const recent = past.filter(([d]) => d >= x.today - 180).map(([, p]) => p);
@@ -150,6 +166,7 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
   return {
     usual: Math.round(usual),
     usualSrc,
+    ub,
     low,
     high,
     histDays: past.length,

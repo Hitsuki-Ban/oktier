@@ -122,7 +122,8 @@ describe('Node での巡回（Worker と同じパイプライン）', () => {
     const v = tomlVars(readFileSync('wrangler.toml', 'utf8'));
     expect(v.CRAWL_IN_WORKER).toBe('false');
     expect(v.SITE_URL).toBe('https://oktier.hitsuki.space');
-    expect(readFileSync('wrangler.toml', 'utf8')).toMatch(/^crons = \[\]$/m);
+    // Worker の cron は crawl.yml の起動（src/dispatch.ts）だけ。巡回そのものはしない
+    expect(readFileSync('wrangler.toml', 'utf8')).toMatch(/^crons = \["47 \* \* \* \*"\]$/m);
     expect(loadPlan(1_800_000_000).map(([t]) => t)).not.toContain('offers_daily');
   });
 });

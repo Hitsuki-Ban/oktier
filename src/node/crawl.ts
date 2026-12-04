@@ -9,9 +9,9 @@ import type { Env } from '../env';
 import type { Job } from '../jobs';
 import { jstDay, nowSec } from '../engine';
 import { redact } from '../lib/http';
-import { enrich, type AiInfo, type Effort } from '../ai';
+import { aiUsage, buildInput, enrich, PROMPT_VERSION, type AiInfo, type Effort, type Route } from '../ai';
 import { domainFrom } from '../domain';
-import { buildAndStore, runJob, scheduleCrawl } from '../pipeline';
+import { aiRoutes, buildAndStore, factsOf, runJob, scheduleCrawl } from '../pipeline';
 import { d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
 import { LocalD1, LocalKV, LocalQueue, packSql } from './localD1';
 
@@ -33,6 +33,7 @@ export function loadPlan(now: number): [string, string][] {
     ['source_codes', '1'],
     ['crawl_state', '1'],
     ['keepa_miss', '1'],
+    ['ai_usage', `day >= '${new Date((now - 86400) * 1000).toISOString().slice(0, 10)}'`],
     ['sale_events', '1'],
     ['votes', '1'],
     ['rank_daily', `day >= '${d3}'`],
@@ -63,7 +64,7 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry', 'aicompare', 'offers'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   const started = Date.now();
@@ -74,7 +75,11 @@ async function main() {
   // 1. 本番の行を読む
   const db = new LocalD1(schema());
   for (const [t, where] of loadPlan(now)) {
-    const rows = await d1ReadAll(cf, t, where);
+    // 新しい表は、本番にマイグレーションが当たる前（ブランチでの確認など）だと無いので、空として進める
+    const rows = await d1ReadAll(cf, t, where).catch((err) => {
+      if (/no such table/i.test(String(err))) { log(`${t} はまだ本番にありません（空として進めます）`); return []; }
+      throw err;
+    });
     db.load(t, rows);
     log(`読み込み ${t}: ${rows.length} 行`);
   }
@@ -127,34 +132,109 @@ async function main() {
     return;
   }
 
-  if (mode === 'aicompare') {
-    // AI 補足のモデル・reasoning_effort を比べる（読むだけ。D1・KV には書かない）。
-    // 画面に出ている上位の品目について、今の AI 情報と、AI_COMPARE（例 "gpt-6-luna:none,gpt-6-luna:low"）の各設定の結果を並べる
+  if (mode === 'enricheval') {
+    // enrich v2 の確かめ（読むだけ。D1・KV には書かない）。性質の違う品目を 6 組から選び、事実を取り直して
+    // v2 で作り、今の AI 情報（v1）と並べた Markdown を EVAL| の行で出す（docs/enrich-eval.md の元）
     const key = env.OPENAI_API_KEY;
     if (!key) throw new Error('OPENAI_API_KEY がありません');
-    const n = Number(e.AI_COMPARE_N ?? 10);
-    const confs = (e.AI_COMPARE ?? 'gpt-6-luna:low').split(',').map((s: string) => s.trim().split(':') as [string, Effort]);
-    const rows = db.db.prepare(
-      `SELECT id, title, root_genre, leaf_genre, card, ai FROM products WHERE ai IS NOT NULL AND card IS NOT NULL AND metrics IS NOT NULL
-         ORDER BY (json_extract(ai, '$.virtual') = 1 OR json_extract(ai, '$.accessory') = 1) DESC, json_extract(metrics, '$.D') DESC LIMIT ?`
-    ).all(n) as { id: number; title: string; root_genre: string | null; leaf_genre: string | null; card: string; ai: string }[];
-    const fmt = (a: AiInfo | null) => (a ? `${a.name}｜${a.kind}｜v=${a.virtual ? 1 : 0} a=${a.accessory ? 1 : 0}｜${a.ser}` : '（失敗）');
-    const stat: Record<string, { ok: number; ms: number; long: number }> = {};
-    for (const r of rows) {
-      const card = JSON.parse(r.card);
-      const input = { title: r.title, genre: r.leaf_genre ?? r.root_genre ?? '', description: card.desc, price: card.sh?.[0]?.p ?? 0 };
-      log(`#${r.id} ${r.title.slice(0, 60)}`);
-      log(`  今      : ${fmt(JSON.parse(r.ai) as AiInfo)}`);
-      for (const [model, effort] of confs) {
-        const t = Date.now();
-        const a = await enrich(key, model, input, effort).catch((err) => { log(`  ${model}:${effort} エラー: ${redact(String(err))}`); return null; });
-        const k = `${model}:${effort}`;
-        const s = (stat[k] ??= { ok: 0, ms: 0, long: 0 });
-        s.ms += Date.now() - t; if (a) s.ok++; if (a && [...a.name].length > 20) s.long++;
-        log(`  ${k.padEnd(8)}: ${fmt(a)}（${Date.now() - t}ms）`);
-      }
+    const per = Number(e.EVAL_PER_GROUP ?? 5);
+    const effort = (env.OPENAI_EFFORT || 'low') as Effort;
+    const d = domainFrom(env);
+    const groups: [string, string][] = [
+      ['TRAP', "json_extract(metrics, '$.trap') IS NOT NULL"],
+      // 実体のない物は AI の判定が少ないので、商品名・ジャンルの語でも拾う
+      ['実体なし', "json_extract(ai, '$.virtual') = 1 OR title LIKE '%レンタル%' OR title LIKE '%ギフト券%' OR title LIKE '%ギフトカード%' OR title LIKE '%データチャージ%' OR title LIKE '%ダウンロード版%' OR title LIKE '%利用券%' OR title LIKE '%延長保証%' OR leaf_genre LIKE '%レンタル%' OR leaf_genre LIKE '%ギフト券%'"],
+      ['付属品', "json_extract(ai, '$.accessory') = 1"],
+      ['Amazonのみ', "json_array_length(card, '$.sh') = 1 AND json_extract(card, '$.sh[0].k') = 'a'"],
+      ['Yahooのみ', "json_array_length(card, '$.sh') = 1 AND json_extract(card, '$.sh[0].k') = 'y'"],
+      ['通常', "json_array_length(card, '$.sh') >= 2 AND json_extract(metrics, '$.trap') IS NULL AND COALESCE(json_extract(ai, '$.virtual'), 0) = 0 AND COALESCE(json_extract(ai, '$.accessory'), 0) = 0"]
+    ];
+    type Row = { id: number; item_key: string; title: string; root_genre: string | null; leaf_genre: string | null; card: string; ai: string; detail: string | null; metrics: string | null };
+    const picked: [string, Row][] = [];
+    const seen = new Set<number>();
+    for (const [g, where] of groups) {
+      // ジャンルが偏らないよう、ジャンルごとの順位で並べてから上位を取る
+      const rows = db.db.prepare(
+        `SELECT id, item_key, title, root_genre, leaf_genre, card, ai, detail, metrics FROM products
+          WHERE ai IS NOT NULL AND card IS NOT NULL AND metrics IS NOT NULL AND last_refresh > ? AND (${where})
+          ORDER BY ROW_NUMBER() OVER (PARTITION BY root_genre ORDER BY json_extract(metrics, '$.D') DESC), json_extract(metrics, '$.D') DESC LIMIT ?`
+      ).all(now - 3 * 86400, per * 3) as Row[];
+      let n = 0;
+      for (const r of rows) if (n < per && !seen.has(r.id)) { seen.add(r.id); picked.push([g, r]); n++; }
+      log(`組 ${g}: ${n} 件`);
     }
-    for (const [k, s] of Object.entries(stat)) log(`集計 ${k}: 成功 ${s.ok}/${rows.length}、平均 ${Math.round(s.ms / rows.length)}ms、20 字を超えた名前 ${s.long}`);
+    // 足りない組の分は「通常」から足して 6 組 × per 件にする
+    const fill = groups.length * per - picked.length;
+    if (fill > 0) {
+      const rows = db.db.prepare(
+        `SELECT id, item_key, title, root_genre, leaf_genre, card, ai, detail, metrics FROM products
+          WHERE ai IS NOT NULL AND card IS NOT NULL AND metrics IS NOT NULL AND last_refresh > ? AND (${groups[groups.length - 1][1]})
+          ORDER BY json_extract(metrics, '$.D') ASC LIMIT ?`
+      ).all(now - 3 * 86400, fill * 3) as Row[];
+      let n = 0;
+      for (const r of rows) if (n < fill && !seen.has(r.id)) { seen.add(r.id); picked.push(['通常（補充）', r]); n++; }
+      log(`組 通常（補充）: ${n} 件`);
+    }
+    const cell = (x: unknown) => String(x ?? '').replace(/\|/g, '／').replace(/\s+/g, ' ').trim() || '—';
+    // 比べるモデル（単体）と、本番の振り分け（bulk → 必要なら hard で 1 回作り直す）
+    const { bulk, hard } = aiRoutes(env);
+    const solo: Route[] = (e.EVAL_MODELS ?? 'gpt-5.6-luna,gpt-6-luna,gpt-6.1-sol').split(',').map((m: string) => ({ model: m.trim(), effort }));
+    // 今の Tier（比べる商品を Tier ごとに選ぶのに使う）
+    const tiersNow = await kvGet(cf, 'tiers');
+    const tierOf = new Map<number, string>(tiersNow ? (JSON.parse(tiersNow) as { items: { t: string; c: { id: number } }[] }).items.map((x) => [x.c.id, x.t]) : []);
+    const fmt = (a: AiInfo | null) => (a ? `${cell(a.name || `（元の名前: ${a.issues?.join('、')}）`)} ／ ${cell(a.kind)}${a.confidence === 'low' ? ' ／ low' : ''}${a.virtual ? ' ／ 実体なし' : ''}${a.accessory ? ' ／ 付属品' : ''}` : '（失敗）');
+    const out: string[] = [];
+    const descs: string[] = [];
+    const detailOut: string[] = [];
+    const stat: Record<string, { ok: number; ms: number; low: number; fb: number }> = {};
+    let esc = 0, escHard = 0;
+    const escWhy: Record<string, number> = {};
+    out.push(`| # | 組 | 元の商品名 | 旧（v1） | ${solo.map((r) => r.model).join(' | ')} | 振り分け（${bulk.model}→${hard?.model ?? '—'}） |`, `|---|---|---|---|${solo.map(() => '---|').join('')}---|`);
+    descs.push(`| # | 旧 説明 | ${solo.map((r) => r.model).join(' | ')} |`, `|---|---|${solo.map(() => '---|').join('')}`);
+    for (const [i, [g, r]] of picked.entries()) {
+      const card = JSON.parse(r.card);
+      const old = JSON.parse(r.ai) as AiInfo;
+      const col = await d.collect(r.item_key).catch((err) => { log(`  #${r.id} 取り直し失敗: ${redact(String(err))}`); return null; });
+      const detail = col?.detail && Object.keys(col.detail).length ? JSON.stringify(col.detail) : r.detail;
+      const facts = factsOf({ ...r, detail }, card);
+      const res: (AiInfo | null)[] = [];
+      for (const route of solo) {
+        const t = Date.now();
+        // 単体の比較：作り直しはせず、そのモデルの 1 回目（検査に通らなければ medium で 1 回）
+        const a = await enrich(key, route, facts).catch((err) => { log(`  #${r.id} ${route.model} エラー: ${redact(String(err))}`); return null; });
+        const s2 = (stat[route.model] ??= { ok: 0, ms: 0, low: 0, fb: 0 });
+        s2.ms += Date.now() - t; if (a) s2.ok++; if (a?.confidence === 'low') s2.low++; if (a?.issues) s2.fb++;
+        res.push(a);
+      }
+      const guess = d.classify?.({ title: r.title, leaf: r.leaf_genre, ai: null });
+      const routed = await enrich(key, bulk, facts, { hard, guess }).catch((err) => { log(`  #${r.id} 振り分け エラー: ${redact(String(err))}`); return null; });
+      if (routed?.esc) { esc++; for (const w of routed.esc) escWhy[w] = (escWhy[w] ?? 0) + 1; if (routed.model === hard?.model) escHard++; }
+      out.push(`| ${i + 1} | ${g} | ${cell(r.title.slice(0, 40))} | ${cell(old.name)} ／ ${cell(old.kind)} | ${res.map(fmt).join(' | ')} | ${fmt(routed)}${routed?.esc ? `（${routed.model === hard?.model ? '作り直し' : '作り直し不採用'}: ${routed.esc.join('・')}）` : ''} |`);
+      descs.push(`| ${i + 1} | ${cell(old.desc)} | ${res.map((a) => cell(a?.desc)).join(' | ')} |`);
+      detailOut.push('', `<details><summary>${i + 1}. ${cell(r.title.slice(0, 40))}</summary>`, '', '```', buildInput(facts), '```', '',
+        ...solo.map((route, k) => `- ${route.model}: \`${res[k] ? JSON.stringify({ ...res[k], model: undefined, pv: undefined }) : '（失敗）'}\``), '', '</details>');
+      log(`  ${i + 1}/${picked.length} ${g} #${r.id}`);
+    }
+    const n = picked.length;
+    const lines = [
+      `プロンプト ${PROMPT_VERSION}・reasoning_effort ${effort}・${n} 件。`,
+      '',
+      '| モデル | 成功 | 平均時間 | confidence low | 元の商品名に戻した |', '|---|---|---|---|---|',
+      ...Object.entries(stat).map(([m, x]) => `| ${m} | ${x.ok}/${n} | ${Math.round(x.ms / Math.max(1, n))}ms | ${x.low} | ${x.fb} |`),
+      '',
+      `振り分け（${bulk.model} → ${hard?.model ?? '—'}）：作り直しの対象 ${esc}/${n}（${Math.round((esc / Math.max(1, n)) * 100)}%）、うち強いモデルの結果を採用 ${escHard}。理由の内訳 ${JSON.stringify(escWhy)}`,
+      `OpenAI: ${JSON.stringify(aiUsage)}`,
+      '', '## 名前・種類', '', ...out, '', '## 説明', '', ...descs, '', '## 入力（事実）と出力', ...detailOut
+    ];
+    for (const l of lines.join('\n').split('\n')) console.log(`EVAL|${l}`);
+    const u = d.usage?.();
+    if (u) log(`外部 API: ${JSON.stringify(u)}`);
+  // AI 補足：この回のモデルごとのトークンと、今日（UTC）の合計と上限
+  if (aiUsage.calls || aiUsage.skipped) {
+    log(`OpenAI（この回）: ${JSON.stringify(aiUsage)}`);
+    const today = db.db.prepare('SELECT model, calls, input, output FROM ai_usage WHERE day = ?').all(new Date().toISOString().slice(0, 10));
+    log(`OpenAI（今日の合計 / 上限）: ${JSON.stringify(today)} / ${JSON.stringify(aiRoutes(env).limits)}`);
+  }
     return;
   }
 
