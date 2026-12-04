@@ -54,7 +54,10 @@ jobs:
           CRAWL_REFRESH_PER_RUN: '450'
           CRAWL_DISCOVER_GENRES_PER_RUN: '6'
           CRAWL_DISCOVER_WORDS_PER_GENRE: '2'
-          CRAWL_DEALS_PER_RUN: '20'
+          CRAWL_DEALS_PER_RUN: '50'
+          # Deals は 1 時間（1 回）に Keepa 120 トークンまで（4 ページ 20 + 新しい品 50 件 × 2）
+          CRAWL_DEALS_PAGES: '4'
+          CRAWL_DEALS_TOKENS: '120'
           CRAWL_YAHOO_CALLS_PER_RUN: '600'
           CRAWL_ENRICH_PER_RUN: '60'
           CRAWL_BUILD_LIMIT: '20000'

@@ -42,6 +42,10 @@ export interface Env {
   DISCOVER_WORDS_PER_GENRE?: string;
   /** 目玉枠（Keepa Deals）で 1 回に取り込む数。0 で止める */
   DEALS_PER_RUN?: string;
+  /** 目玉枠で Deals を何ページまで見るか（1 ページ 150 件・5 トークン） */
+  DEALS_PAGES?: string;
+  /** 目玉枠で 1 回に使う Keepa トークンの上限（ページ・ASIN→JAN・そのあとの価格取得の見込みを含む） */
+  DEALS_TOKENS?: string;
   /** 1 回の巡回で Yahoo! を呼ぶ上限 */
   YAHOO_CALLS_PER_RUN?: string;
   JOB_BATCH?: string;

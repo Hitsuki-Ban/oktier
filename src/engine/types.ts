@@ -90,7 +90,7 @@ export interface Domain {
    * 目玉枠：最近大きく値下がりした物を、ジャンルを問わず集める（Keepa Deals など）。
    * known で、もう調べた探索元の ID を除く。checked = 今回調べた探索元の ID（次から除くために覚える）
    */
-  deals?(limit: number, known: (codes: string[]) => Promise<Set<string>>): Promise<{ cands: Candidate[]; checked: string[] }>;
+  deals?(limit: number, known: (codes: string[]) => Promise<Set<string>>, opts?: { pages?: number; tokens?: number; perItem?: number }): Promise<{ cands: Candidate[]; checked: string[] }>;
   /** この回に外部 API をどれだけ使ったか（ログ用） */
   usage?(): Record<string, unknown>;
   /** 確かめる用：JAN の出品をまとめずに返す */

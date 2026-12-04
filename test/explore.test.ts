@@ -40,6 +40,33 @@ describe('目玉枠（Keepa Deals）', () => {
     expect(usage.keepa).toMatchObject({ calls: 2, consumed: 7, left: 998, deals: 4, dealAsins: 2 });
   });
 
+  it('知らない ASIN が足りなければ次のページへ進み、トークンの上限で止める（ページ 5・1 件 2 の見込み）', async () => {
+    const pages: number[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (u: string, init?: RequestInit) => {
+      const url = String(u);
+      if (url.startsWith('https://keepa.example/deal')) {
+        const page = JSON.parse(init!.body as string).page as number;
+        pages.push(page);
+        const dr = Array.from({ length: 150 }, (_, i) => ({ asin: `B0P${page}${String(i).padStart(6, '0')}` }));
+        return new Response(JSON.stringify({ tokensLeft: 1000, tokensConsumed: 5, refillRate: 20, deals: { dr } }));
+      }
+      const asins = new URL(url).searchParams.get('asin')!.split(',');
+      return new Response(JSON.stringify({ tokensLeft: 990, tokensConsumed: asins.length, refillRate: 20,
+        products: asins.map((a, i) => ({ asin: a, title: a, eanList: [`49${String(i).padStart(11, '0')}`] })) }));
+    }));
+    const d = createShoppingDomain({ ...base, yahooClientId: 'y', keepaApiKey: 'k', keepaUrl: 'https://keepa.example/product' });
+    // 1 ページ目は全部知っている。2 ページ目から 50 件。上限 120 = ページ 2 回 10 + 55 件 × 2 → 50 件で止まる
+    const r = await d.deals!(50, async (codes) => new Set(codes.filter((c) => c.startsWith('asin:B0P0'))), { pages: 4, tokens: 120 });
+    expect(pages).toEqual([0, 1]);
+    expect(r.checked).toHaveLength(50);
+    expect(r.checked[0]).toBe('asin:B0P1000000');
+    // 上限が小さければ、ページ代を引いた残りで件数を減らす：30 − 10 = 20 → 10 件
+    pages.length = 0;
+    const r2 = await d.deals!(50, async (codes) => new Set(codes.filter((c) => c.startsWith('asin:B0P0'))), { pages: 4, tokens: 30 });
+    expect(pages).toEqual([0, 1]);
+    expect(r2.checked).toHaveLength(10);
+  });
+
   it('Amazon の画像の URL を作る（無い・おかしい名前なら無し）', () => {
     expect(keepaImage({ imagesCSV: '51abc+XY.jpg,41def.jpg' })).toBe('https://m.media-amazon.com/images/I/51abc+XY.jpg');
     expect(keepaImage({ images: [{ l: '61k3Lay7JUL.jpg' }] })).toBe('https://m.media-amazon.com/images/I/61k3Lay7JUL.jpg');

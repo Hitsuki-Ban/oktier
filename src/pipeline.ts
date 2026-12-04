@@ -105,7 +105,7 @@ async function deals(env: Env, d: Domain) {
         `SELECT code FROM source_codes WHERE code IN (${codes.map(() => '?').join(',')}) AND checked_at > ?`
       ).bind(...codes, nowSec() - 30 * 86400).all<{ code: string }>();
       return new Set(results.map((x) => x.code));
-    });
+    }, { pages: num(env.DEALS_PAGES, 1), tokens: num(env.DEALS_TOKENS, 120) });
   } catch (e) {
     console.warn(`目玉枠の取得に失敗: ${redact(String(e))}`);
     return;

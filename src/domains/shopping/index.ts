@@ -97,16 +97,25 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
       return jan ? { key: jan, title: cleanTitle(cand.title).slice(0, 120) } : undefined;
     },
 
-    // 目玉枠：Keepa Deals（Amazon で 1 日に 20% 以上下がった物）→ ASIN から JAN を引いて、普通の候補にする
-    deals: keepa && yahoo ? async (limit, known) => {
-      const list = await keepa.deals();
-      const codes = list.map((d) => 'asin:' + d.asin);
-      const skip = await known(codes);
-      const pick = list.filter((d) => !skip.has('asin:' + d.asin)).slice(0, limit);
-      const found = await keepa.byAsin(pick.map((d) => d.asin));
+    // 目玉枠：Keepa Deals（Amazon で 1 日に 20% 以上下がった物）→ ASIN から JAN を引いて、普通の候補にする。
+    // 1 ページ目はほとんど取り込み済みになるので、知らない ASIN が limit 件たまるまで pages ページまで進む。
+    // 使うトークンは tokens まで：ページ 5、ASIN→JAN 1、そのあとの価格取得 約 1（rating=1 なら最大 2）
+    deals: keepa && yahoo ? async (limit, known, opts = {}) => {
+      const pages = opts.pages ?? 1, tokens = opts.tokens ?? Infinity, perItem = opts.perItem ?? 2;
+      const t0 = usage.keepa.consumed;
+      const spent = () => usage.keepa.consumed - t0;
+      const pick: string[] = [];
+      for (let p = 0; p < pages && pick.length < limit && spent() + 5 + perItem <= tokens; p++) {
+        const list = await keepa.deals(p);
+        const skip = await known(list.map((d) => 'asin:' + d.asin));
+        for (const d of list) if (pick.length < limit && !skip.has('asin:' + d.asin) && !pick.includes(d.asin)) pick.push(d.asin);
+        if (list.length < 150) break;
+      }
+      pick.splice(Math.max(0, Math.floor((tokens - spent()) / perItem)));
+      const found = await keepa.byAsin(pick);
       return {
         cands: found.map((f) => ({ code: 'jan:' + f.jan, title: f.title, price: 0, genreId: 'deals' })),
-        checked: pick.map((d) => 'asin:' + d.asin)
+        checked: pick.map((a) => 'asin:' + a)
       };
     } : undefined,
 
