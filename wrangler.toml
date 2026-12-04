@@ -58,7 +58,8 @@ YAHOO_SEARCH_URL = "https://shopping.yahooapis.jp/ShoppingWebService/V3/itemSear
 # AI 補足：ふだんは安い OPENAI_MODEL、難しい物（検査に通らない・確信が低い・TRAP や S/A 候補・性質の判定が揺れる）は
 # OPENAI_MODEL_HARD で 1 回だけ作り直す。各モデルの 1 日（UTC）のトークン上限を超えたら、その段は 00:00 UTC まで飛ばす
 OPENAI_MODEL = "gpt-5.6-luna"
-OPENAI_MODEL_HARD = "gpt-6.1-sol"
+# 12/4：sol と gpt-6-luna は同じ 1M/日の無料枠。上限を本番の記録で判定するまで格上げを止める（空 = 作り直しなし）
+OPENAI_MODEL_HARD = ""
 OPENAI_EFFORT = "low"
 OPENAI_DAILY_BUDGET = "9000000"
 OPENAI_DAILY_BUDGET_HARD = "900000"

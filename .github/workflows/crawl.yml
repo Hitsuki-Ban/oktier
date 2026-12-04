@@ -83,7 +83,9 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           # enricheval のときだけ使う：6 組（TRAP・実体なし・付属品・Amazon のみ・Yahoo のみ・通常）から各何件
           EVAL_PER_GROUP: '5'
-          EVAL_MODELS: 'gpt-5.6-luna,gpt-6-luna,gpt-6.1-sol'
+          # sol・gpt-6-luna（1M/日の無料枠）は、上限を本番の記録で判定するまで使わない
+          EVAL_MODELS: 'gpt-5.6-luna'
+          CRAWL_OPENAI_MODEL_HARD: ''
           SCORES_WATCH: '121,386,3,220,223,287,282'
           EVAL_IDS: ${{ inputs.eval_ids }}
           EVAL_FRESH: ${{ inputs.eval_fresh || '1' }}
