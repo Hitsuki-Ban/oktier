@@ -43,12 +43,12 @@ h1{margin:0;font-size:26px;font-weight:900;line-height:1.1;letter-spacing:-.01em
 .u{display:inline-flex;align-items:baseline;gap:2px}
 .u b{font-size:clamp(26px,9vw,40px);line-height:1;color:var(--A);font-variant-numeric:tabular-nums}
 .u small{font-size:12px;font-weight:900;color:#E8E3D6}
-.hs{position:relative;z-index:1;display:flex;gap:14px;margin-top:6px}
+.hs{position:relative;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:6px}
 .hn{display:inline-flex;align-items:center;gap:5px}
 .hn .tk,.hn .tk.S{flex:0 0 22px;height:22px;border-radius:6px;font-size:13px}
 .hn b{font-size:22px;line-height:1}
 .hn small{font-size:11px;font-weight:900;color:#C9C3B5}
-@media (min-width:720px){.hs{position:absolute;right:22px;bottom:18px;margin:0;gap:18px}.hn .tk,.hn .tk.S{flex-basis:30px;height:30px;font-size:17px}.hn b{font-size:34px}}
+@media (min-width:720px){.hs{position:absolute;right:22px;bottom:18px;margin:0;gap:18px}.hs{justify-content:flex-end;max-width:52%;row-gap:4px}.hx{text-align:right}.hn .tk,.hn .tk.S{flex-basis:30px;height:30px;font-size:17px}.hn b{font-size:34px}}
 @media (min-width:720px){.hero{padding:16px 22px 18px}.hname{font-size:24px}.u b{font-size:56px}h1{font-size:32px}}
 
 /* 絞り込み：横に流す。はみ出した側の端をぼかす。マウスでは矢印も */
@@ -75,6 +75,18 @@ h1{margin:0;font-size:26px;font-weight:900;line-height:1.1;letter-spacing:-.01em
 
 main{display:flex;flex-direction:column;gap:22px}
 .loading,.empty{margin:24px 0;text-align:center;font-size:14px;color:var(--sub)}
+.empty p{margin:0 0 12px}
+.eacts{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+/* 予算のチップと種類のチップの間の区切り */
+.csep{flex:0 0 1.5px;align-self:stretch;margin:8px 2px;background:var(--line)}
+/* トップの TRAP 件数：見せかけの割引へのリンク */
+a.hn.go-trap{color:inherit;text-decoration:none;border-radius:8px;outline-offset:3px}
+a.hn.go-trap small{text-decoration:underline;text-underline-offset:3px}
+a.hn.go-trap:focus-visible{outline:3px solid var(--focus)}
+.hx{flex-basis:100%;margin-top:2px;font-size:12px;color:inherit;opacity:.85;text-decoration:underline;text-underline-offset:3px}
+.hx b{font-weight:900}
+#trap{scroll-margin-top:12px}
+#trap:focus{outline:none}
 section{display:flex;flex-direction:column;gap:10px}
 .th{display:flex;align-items:center;gap:12px;padding-bottom:8px;border-bottom:3px solid var(--ink)}
 .tk{flex:0 0 40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-family:'Anton',sans-serif;font-size:22px}
