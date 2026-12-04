@@ -268,6 +268,7 @@ async function main() {
     console.log(`SCORES|普段の出どころ 後 ${JSON.stringify(tally(fixed.map((it) => srcOf(it.id, it.m))))}`);
     console.log(`SCORES|普段の出どころが変わった（取り直し分）${JSON.stringify(tally(liveIds.filter((id) => live.has(id)).map((id) => `${items.find((i) => i.id === id)!.m.usualSrc === 'market' ? '相場' : '履歴'}→${srcOf(id, live.get(id)!.m)}`)))}`);
     const a = finalize(items, old), b0 = finalize(items, cur), b = finalize(fixed, cur);
+    const dist = (f: typeof a) => { const c: Record<string, number> = { S: 0, A: 0, B: 0, C: 0, T: 0 }; for (const v of f.values()) c[v.tier]++; return c; };
     console.log(`SCORES|追加2-3 盛り（TRAP hike）：前 ${items.filter((it) => it.m.trap?.kind === 'hike').length} → 後 ${fixed.filter((it) => it.m.trap?.kind === 'hike').length}（TRAP 全体 ${items.filter((it) => it.m.trap).length} → ${fixed.filter((it) => it.m.trap).length}）`);
     for (const k of 'ABCDE') {
       const xs = items.filter((it) => patBefore.get(it.id)!.includes(k)).slice(0, 5);
@@ -300,9 +301,31 @@ async function main() {
       const sr = list.filter((it) => fin.get(it.id)!.tier === 'S').map((it) => it.m.real).sort((p, q) => p - q);
       if (sr.length) console.log(`SCORES|S の割引（${label}）：${sr.length} 件、最小 ${pct(sr[0])}、中央値 ${pct(sr[Math.floor(sr.length / 2)])}`);
     }
+    // 根拠の弱い普段（weak）：入れる前（weak off）と比べる
+    {
+      const bw = finalize(fixed, scoringConfig({ ...cur, weak: { ...cur.weak, on: false } }));
+      const ws = fixed.filter((it) => b.get(it.id)!.weak);
+      const kinds = tally(ws.map((it) => b.get(it.id)!.weak!));
+      console.log(`SCORES|WEAK 当たる品 ${ws.length} 件 ${JSON.stringify(kinds)}（spread ${cur.weak.spread} 倍・相場 1 店 ${pct(cur.weak.marketSoloMaxReal)} 超・相場 ${pct(cur.marketOnlyMaxReal)} 超）`);
+      console.log(`SCORES|WEAK Tier の動き ${JSON.stringify(tally(ws.map((it) => `${bw.get(it.id)!.tier}→${b.get(it.id)!.tier}`)))}`);
+      console.log(`SCORES|WEAK 全体 off ${JSON.stringify(dist(bw))} → on ${JSON.stringify(dist(b))}`);
+      const other = fixed.filter((it) => !b.get(it.id)!.weak && bw.get(it.id)!.tier !== b.get(it.id)!.tier);
+      console.log(`SCORES|WEAK 当たらないのに Tier が動いた品（枠の繰り上がり） ${other.length} 件 ${JSON.stringify(tally(other.map((it) => `${bw.get(it.id)!.tier}→${b.get(it.id)!.tier}`)))}`);
+      const ex = [...ws].sort((p, q) => 'SABCT'.indexOf(bw.get(p.id)!.tier) - 'SABCT'.indexOf(bw.get(q.id)!.tier) || q.m.real - p.m.real);
+      for (const it of ex.slice(0, 12)) {
+        const sp = it.m.low > 0 ? (it.m.high / it.m.low).toFixed(1) : '-';
+        console.log(`SCORES|  #${it.id} ${b.get(it.id)!.weak} ${bw.get(it.id)!.tier}→${b.get(it.id)!.tier} 割引 ${pct(it.m.real)} 普段 ${it.m.usual}円（${it.m.usualSrc}/${it.m.ub?.how ?? '-'}） 店 ${it.shops ?? '-'} レビュー ${it.reviews} 最高/最安 ${sp} | ${String(it.name).slice(0, 30)}`);
+      }
+      // しきい値の目安：相場基準・1 店の割引の分布、履歴基準・1 店・レビュー 0 の最高/最安の分布（割引 30% 以上、TRAP 以外）
+      const ms = fixed.filter((it) => !it.m.trap && it.m.usualSrc === 'market' && (it.shops ?? 1) <= 1 && it.m.real > 0);
+      console.log(`SCORES|WEAK 相場・1 店の割引 ${ms.length} 件 ${JSON.stringify(Object.fromEntries([0.1, 0.2, 0.3, 0.4, 0.5].map((t) => [`>${t * 100}%`, ms.filter((it) => it.m.real > t).length])))}`);
+      const hs = fixed.filter((it) => !it.m.trap && it.m.usualSrc === 'history' && (it.shops ?? 1) <= 1 && it.reviews === 0 && it.m.real >= 0.3 && it.m.low > 0);
+      console.log(`SCORES|WEAK 履歴・1 店・レビュー 0・割引 30% 以上 ${hs.length} 件 最高/最安 ${JSON.stringify(Object.fromEntries([1.5, 2, 2.5, 3, 4].map((t) => [`>=${t}`, hs.filter((it) => it.m.high / it.m.low >= t).length])))}`);
+      const big = fixed.filter((it) => !it.m.trap && it.m.real >= 0.3);
+      console.log(`SCORES|WEAK 割引 30% 以上（TRAP 以外） ${big.length} 件のうち weak ${big.filter((it) => b.get(it.id)!.weak).length} 件`);
+    }
     console.log(`SCORES|後（守りの前） ${JSON.stringify((() => { const c: Record<string, number> = { S: 0, A: 0, B: 0, C: 0, T: 0 }; for (const v of b0.values()) c[v.tier]++; return c; })())}`);
     items.splice(0, items.length, ...fixed);
-    const dist = (f: typeof a) => { const c: Record<string, number> = { S: 0, A: 0, B: 0, C: 0, T: 0 }; for (const v of f.values()) c[v.tier]++; return c; };
     console.log(`SCORES|件数 ${items.length}（今日 ${dayIndex(now)}）`);
     console.log(`SCORES|前 ${JSON.stringify(dist(a))}`);
     console.log(`SCORES|後 ${JSON.stringify(dist(b))}`);

@@ -318,8 +318,9 @@ function render() {
 // ───────── 詳細（カードの下に開く） ─────────
 function sparkHtml(c, color) {
   const sp = sparkPaths(c);
-  return `<div class="spark" style="color:${color}"><div class="sl"><b>${esc(c.rec || c.tr)}</b><span>普段 ${yen(c.usual)}</span></div>
-    <span class="sv"><svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path d="${sp.u}" fill="none" stroke="#B8B2A3" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><span class="dot" style="top:${sp.top};background:${color}"></span></span></div>`;
+  // wk = 普段の価格の根拠が弱い品。「普段」の値と線は出さない
+  return `<div class="spark" style="color:${color}"><div class="sl"><b>${esc(c.rec || c.tr)}</b>${c.wk ? '' : `<span>普段 ${yen(c.usual)}</span>`}</div>
+    <span class="sv"><svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">${c.wk ? '' : `<path d="${sp.u}" fill="none" stroke="#B8B2A3" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>`}<path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><span class="dot" style="top:${sp.top};background:${color}"></span></span></div>`;
 }
 
 function dtlHtml(it) {
@@ -389,8 +390,8 @@ function calcHtml(it) {
       <tbody>${rows.map(shop).join('')}</tbody></table>
     <p class="cn">${st.pts ? 'ポイントは通常会員の付与見込み（キャンペーン分は含めない）。' : ''}送料は東京都宛ての目安。${rows.some((r) => !r.sk && r.s) ? '送料が「推定」の店は、ショップの条件から見積もった送料を足しています。' : ''}${rows.some((r) => !r.sk && !r.s) ? '<b>送料が「不明」の店は送料を足していないので、実際はもっと高くなります。</b>' : ''}</p>
     <dl>
-      <dt>普段の価格${u.est ? '<em>推定</em>' : ''}</dt><dd><b>${yen(c.usual)}</b>：${esc(u.t)}</dd>
-      <dt>割引</dt><dd>普段 ${yen(c.usual)} に対して、今いちばん安い ${esc(best.nm)} の ${yen(best.eff)} → <b>${real > 0 ? `-${real}%` : '値下げなし'}</b></dd>
+      ${c.wk ? '<dt>割引</dt><dd>比べられる価格がまだありません</dd>' : `<dt>普段の価格${u.est ? '<em>推定</em>' : ''}</dt><dd><b>${yen(c.usual)}</b>：${esc(u.t)}</dd>
+      <dt>割引</dt><dd>普段 ${yen(c.usual)} に対して、今いちばん安い ${esc(best.nm)} の ${yen(best.eff)} → <b>${real > 0 ? `-${real}%` : '値下げなし'}</b></dd>`}
       ${c.shown ? `<dt>ショップ表示の割引</dt><dd>-${c.shown}%${c.list ? `（参考価格 ${yen(c.list)} に対して）` : ''}。このサイトの判定には使っていません</dd>` : ''}
     </dl></details>`;
 }
@@ -412,8 +413,8 @@ function graphHtml(it, color, hasHist) {
   const c = it.c;
   const now = bestOf(it).eff;
   if (!hasHist) {
-    return `<div class="gr flat" style="color:${color}"><div class="gl"><b>記録はこれから</b><span>${c.us === 'market' ? `他店の相場 ${yen(c.usual)}` : ''}</span></div>
-      <div class="gp"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${c.us === 'market' ? '<path d="M0 12 H100" class="gu"/>' : ''}<path d="M0 26 H100" class="gline"/></svg>
+    return `<div class="gr flat" style="color:${color}"><div class="gl"><b>記録はこれから</b><span>${c.us === 'market' && !c.wk ? `他店の相場 ${yen(c.usual)}` : ''}</span></div>
+      <div class="gp"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${c.us === 'market' && !c.wk ? '<path d="M0 12 H100" class="gu"/>' : ''}<path d="M0 26 H100" class="gline"/></svg>
       <span class="gnow" style="left:100%;top:65%;background:${color}"></span></div>
       <p class="gc">今 ${yen(now)}・価格の記録が 3 日分たまると、ここに推移が出ます</p></div>`;
   }
@@ -433,11 +434,11 @@ function graphHtml(it, color, hasHist) {
   }
   const minP = Math.min(...pts.map((x) => x.p));
   const minQ = pts.find((x) => x.p === minP);
-  const label = `価格の推移。今 ${yen(now)}、普段 ${yen(c.usual)}、記録の最安 ${yen(minP)}${minQ.dated ? `（${md(minQ.d)}）` : ''}。左右の矢印キーで日ごとの価格`;
-  return `<div class="gr" style="color:${color}" data-n="${pts.length}"><div class="gl"><b>${esc(c.rec || c.tr)}</b><span>普段 ${yen(c.usual)}</span></div>
+  const label = `価格の推移。今 ${yen(now)}、${c.wk ? '' : `普段 ${yen(c.usual)}、`}記録の最安 ${yen(minP)}${minQ.dated ? `（${md(minQ.d)}）` : ''}。左右の矢印キーで日ごとの価格`;
+  return `<div class="gr" style="color:${color}" data-n="${pts.length}"><div class="gl"><b>${esc(c.rec || c.tr)}</b>${c.wk ? '' : `<span>普段 ${yen(c.usual)}</span>`}</div>
     <div class="gp" tabindex="0" role="slider" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="${pts.length - 1}" aria-valuenow="${pts.length - 1}" aria-valuetext="今 ${yen(now)}"
       data-pts='${JSON.stringify(pts.map((q) => [q.dated ? md(q.d) : '', q.p, +X(q.d).toFixed(2), +((Y(q.p) / 40) * 100).toFixed(1)]))}'>
-      <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${band}<path d="M0 ${Y(c.usual).toFixed(2)} H100" class="gu"/><path d="${line}" class="gline"/></svg>
+      <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${band}${c.wk ? '' : `<path d="M0 ${Y(c.usual).toFixed(2)} H100" class="gu"/>`}<path d="${line}" class="gline"/></svg>
       <span class="gnow" style="left:100%;top:${((Y(pts[pts.length - 1].p) / 40) * 100).toFixed(1)}%;background:${color}"></span>
       <span class="gx" hidden><i></i><b></b></span>
       ${band ? '<span class="gbl">セール</span>' : ''}

@@ -90,7 +90,7 @@ describe('Tier', () => {
   });
   it('同類比 V：同じジャンルの中で相対評価し、旧モデルは減点', () => {
     const m = (D: number) => computeMetrics(base({ hist: [[today, 10000]], now: 10000, regular: 10000 / (1 - D / 212.5) }));
-    const items = [1, 2, 3, 4, 5, 6].map((i) => ({ id: i, genre: '家電', m: m(i * 15), ser: null as null | 'old', reviews: 500 }));
+    const items = [1, 2, 3, 4, 5, 6].map((i) => ({ id: i, genre: '家電', m: m(i * 15), ser: null as null | 'old', reviews: 500, shops: 2 }));
     items[5].ser = 'old';
     const f = finalize(items);
     expect(f.get(5)!.V).toBeGreaterThan(f.get(1)!.V);
@@ -200,7 +200,8 @@ describe('最安の記録と加点', () => {
     expect(m.rec).toBeUndefined();
     const f = finalize([{ id: 1, genre: '美容', m, ser: null, reviews: 500, shops: 1 }]);
     expect(f.get(1)!.tier).toBe('C');
-    expect(f.get(1)!.D).toBe(m.D);
+    expect(f.get(1)!.weak).toBe('marketSolo');   // 1 店の相場基準：割引は出さない
+    expect(f.get(1)!.D).toBe(0);
   });
 });
 
@@ -374,5 +375,39 @@ describe('S・A の枠（上位 3%・15%）', () => {
     expect(c.S).toBe(3);
     expect(c.A).toBe(12);
     expect(c.B).toBe(85);
+  });
+});
+
+import { weakEvidence, WEAK_REASON } from '../src/engine/scoring';
+import { buildTiers as bt } from '../src/engine/tiers';
+describe('普段の価格の根拠が弱い品（割引を出さず、ランクでも 0 扱い）', () => {
+  const m0 = { usual: 10000, usualSrc: 'history', low: 4000, high: 12000, histDays: 120, real: 0.4, D: 90, Q: 70, P: 50, trap: null, trend: '' } as Metrics;
+  it('履歴基準・1 店・レビュー 0・120 日の最高/最安 2.5 倍以上は spread', () => {
+    expect(weakEvidence({ m: m0, reviews: 0, shops: 1 })).toBe('spread');
+    expect(weakEvidence({ m: { ...m0, low: 5000 }, reviews: 0, shops: 1 })).toBeNull();   // 2.4 倍
+    expect(weakEvidence({ m: m0, reviews: 3, shops: 1 })).toBeNull();
+    expect(weakEvidence({ m: m0, reviews: 0, shops: 2 })).toBeNull();
+    expect(weakEvidence({ m: { ...m0, trap: { kind: 'hike', weeks: 1 } }, reviews: 0, shops: 1 })).toBeNull();
+  });
+  it('相場基準・1 店は 30% 超で marketSolo、2 店以上でも上限超は marketFar', () => {
+    const mm = { ...m0, usualSrc: 'market', low: 0, high: 0 } as Metrics;
+    expect(weakEvidence({ m: { ...mm, real: 0.35 }, reviews: 50, shops: 1 })).toBe('marketSolo');
+    expect(weakEvidence({ m: { ...mm, real: 0.25 }, reviews: 50, shops: 1 })).toBeNull();
+    expect(weakEvidence({ m: { ...mm, real: 0.35 }, reviews: 50, shops: 3 })).toBeNull();
+    expect(weakEvidence({ m: { ...mm, real: 0.6 }, reviews: 50, shops: 3 })).toBe('marketFar');
+  });
+  it('finalize では割引 0 として扱い、理由は控えめな一文。設定で切れる', () => {
+    const f = finalize([{ id: 1, genre: 'g', m: m0, ser: null, reviews: 0, shops: 1 }]);
+    expect(f.get(1)!.weak).toBe('spread');
+    expect(f.get(1)!.tier).toBe('C');
+    expect(f.get(1)!.reason).toBe(WEAK_REASON);
+    const off = finalize([{ id: 1, genre: 'g', m: m0, ser: null, reviews: 0, shops: 1 }], { ...sc2(), weak: { on: false, spread: 2.5, marketSoloMaxReal: 0.3 } });
+    expect(off.get(1)!.weak).toBeUndefined();
+  });
+  it('カードは real 0・wk 1 にし、最安の記録を外す', () => {
+    const card = { n: 'x', real: 40, rec: '過去最安', sh: [{ nm: 'A' }] };
+    const out = JSON.parse(bt([{ id: 1, genre: 'g', metrics: JSON.stringify(m0), card: JSON.stringify(card), ai: null, ser: null, reviews: 0, votes: 0 }], null, 1));
+    const c = out.items[0].c;
+    expect([c.real, c.wk, c.rec]).toEqual([0, 1, undefined]);
   });
 });

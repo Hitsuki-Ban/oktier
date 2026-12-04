@@ -24,6 +24,13 @@ export interface ScoringConfig {
   marketOnlyMinReal: number;
   /** 履歴が無いのに相場よりこれ以上安いのは、セット違い・別の型などのデータの食い違いとみなす */
   marketOnlyMaxReal: number;
+  /**
+   * 普段の価格の根拠が弱い品（割引率を出さず、採点でも割引 0 として扱う）。
+   * spread：普段が履歴から・1 店だけ・レビュー 0 で、記録の最高値÷最安値がこれ以上（服・靴などの色・サイズ違いや値札の上げ下げ）
+   * marketSoloMaxReal：普段が相場から・1 店だけで、相場よりこれ以上安い（容量・入数違いの相場の疑い）
+   * 2 店以上でも、相場から marketOnlyMaxReal より安い物は同じく根拠が弱いとみなす
+   */
+  weak: { on: boolean; spread: number; marketSoloMaxReal: number };
   /** この振れ幅（普段価格比）より値動きが小さい品目は「過去の中での位置」を軽く扱う */
   flatSpread: number;
   labels: { old: string; new: string };
@@ -38,6 +45,7 @@ export const DEFAULT_SCORING: ScoringConfig = {
   trap: { hikeRatio: 1.1, hikeMinDays: 3, hikeMaxShare: 0.6, revertRatio: 0.97, listShown: 0.3, listReal: 0.05 },
   marketOnlyMinReal: 0.15,
   marketOnlyMaxReal: 0.5,
+  weak: { on: true, spread: 2.5, marketSoloMaxReal: 0.3 },
   flatSpread: 0.15,
   labels: { old: '旧モデル（後継機あり）', new: '最新モデル' }
 };
@@ -52,6 +60,7 @@ export function scoringConfig(over: Partial<ScoringConfig> = {}): ScoringConfig 
     quality: { ...d.quality, ...over.quality },
     trap: { ...d.trap, ...over.trap },
     bonus: { ...d.bonus, ...over.bonus },
+    weak: { ...d.weak, ...over.weak },
     labels: { ...d.labels, ...over.labels }
   };
 }
@@ -339,7 +348,24 @@ export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'sho
   if (t === 'S' && (it.m.usualSrc !== 'history' || (it.shops ?? 1) < 2)) return 'A';
   return t;
 }
-export interface Final { V: number; S: number; /** 最安の記録を足したお得 D */ D: number; tier: Tier; reason: string; short: string }
+export interface Final {
+  V: number; S: number; /** 最安の記録を足したお得 D */ D: number; tier: Tier; reason: string; short: string;
+  /** 普段の価格の根拠が弱い（割引率を出さない）。どの条件に当たったか */
+  weak?: WeakKind;
+}
+
+export type WeakKind = 'spread' | 'marketSolo' | 'marketFar';
+export const WEAK_REASON = '比べられる価格がまだありません';
+/** 普段の価格の根拠が弱いか（TRAP は除く。TRAP は TRAP として出す） */
+export function weakEvidence(it: Pick<Scored, 'm' | 'reviews' | 'shops'>, cfg: ScoringConfig = DEFAULT_SCORING): WeakKind | null {
+  const m = it.m, w = cfg.weak;
+  if (!w.on || m.trap || m.real <= 0) return null;
+  const solo = (it.shops ?? 1) <= 1;
+  if (m.usualSrc === 'history' && solo && it.reviews === 0 && m.low > 0 && m.high / m.low >= w.spread) return 'spread';
+  if (m.usualSrc === 'market' && solo && m.real > w.marketSoloMaxReal) return 'marketSolo';
+  if (m.usualSrc === 'market' && m.real > cfg.marketOnlyMaxReal) return 'marketFar';
+  return null;
+}
 
 /** カードに出す短い理由の上限（全角）。幅 320px の 2 列でも 2 行に収まる長さ */
 export const SHORT_MAX = 16;
@@ -365,7 +391,16 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
   const byGenre = new Map<string, number[]>();
   const base = (s: Scored) => 0.5 * s.m.D + 0.5 * s.m.Q;
   // 最安の記録はお得 D に足す（総合点と同類比 V に効く）。Tier の足切りと理由文は加点前の D で見る
-  const boosted = items.map((it) => ({ ...it, raw: it.m, m: { ...it.m, D: clamp(it.m.D + recBonus(it.m, cfg)) } }));
+  // 普段の価格の根拠が弱い品は、割引 0（お得 D 0・最安の記録なし）として採点する
+  const weakOf = new Map<number, WeakKind>();
+  const plain = items.map((it) => {
+    const k = weakEvidence(it, cfg);
+    if (!k) return it;
+    weakOf.set(it.id, k);
+    const { rec: _rec, ...rest } = it.m;
+    return { ...it, m: { ...rest, real: 0, D: 0 } };
+  });
+  const boosted = plain.map((it) => ({ ...it, raw: it.m, m: { ...it.m, D: clamp(it.m.D + recBonus(it.m, cfg)) } }));
   for (const it of boosted) byGenre.set(it.genre, [...(byGenre.get(it.genre) ?? []), base(it)]);
 
   const w = cfg.weights;
@@ -399,10 +434,12 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
   const aSet = new Set(byS.filter((x) => okA(x) && !sSet.has(x.it.id)).slice(0, Math.max(0, aSlots - sSet.size)).map((x) => x.it.id));
   for (const { it, V, S, t0 } of pre) {
     const tier: Tier = t0 === 'T' || t0 === 'C' ? t0 : sSet.has(it.id) ? 'S' : aSet.has(it.id) ? 'A' : t0 === 'S' || t0 === 'A' ? 'B' : t0;
-    const reason = tier !== 'T' && it.virtual ? 'サービス・チャージ類（物の値下げではない）'
+    const weak = weakOf.get(it.id);
+    const reason = weak ? WEAK_REASON
+      : tier !== 'T' && it.virtual ? 'サービス・チャージ類（物の値下げではない）'
       : tier !== 'T' && it.accessory ? '特定の製品向けの付属品'
       : reasonOf(it.raw, it.ser, tier, it.reviews, cfg);
-    out.set(it.id, { V, S, D: it.m.D, tier, reason, short: shortReason(reason) });
+    out.set(it.id, { V, S, D: it.m.D, tier, reason, short: shortReason(reason), ...(weak ? { weak } : {}) });
   }
   return out;
 }
