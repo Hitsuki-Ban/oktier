@@ -128,3 +128,59 @@ describe('Node での巡回（Worker と同じパイプライン）', () => {
     expect(loadPlan(1_800_000_000).find(([t]) => t === 'offers_daily')?.[1]).toMatch(/^day >= '\d{4}-\d{2}-\d{2}'$/);
   });
 });
+
+describe('D1 の書き込みを減らす', () => {
+  const seed = (d: LocalD1) => {
+    d.load('products', [{ id: 1, item_key: '4900000000001', title: 'a', first_seen: 1, last_refresh: 1000, hist: '[[1,100]]', metrics: '{}', card: '{}' },
+      { id: 2, item_key: '4900000000002', title: 'b', first_seen: 1, last_refresh: 1000, hist: '[[1,100]]' }]);
+    d.load('offers_daily', [{ product_id: 1, day: '2026-12-04', seller: 'a', price: 100, points: 0, ship: 0, ship_known: 1, url: 'u', offers_n: 1 }]);
+  };
+  it('同じ中身の行は送らず、last_refresh だけ変わった商品は時刻だけを返す', async () => {
+    const d = new LocalD1(schema());
+    seed(d);
+    d.track();
+    // 同じ日・同じ値段の出品を書き直す（REPLACE）→ 送らない
+    await d.prepare("INSERT OR REPLACE INTO offers_daily (product_id, day, seller, price, points, ship, ship_known, url, offers_n) VALUES (1, '2026-12-04', 'a', 100, 0, 0, 1, 'u', 1)").run();
+    // 値段が同じ取り直し（時刻だけ）→ 送らず marks に
+    await d.prepare('UPDATE products SET last_refresh = 5000 WHERE id = 1').run();
+    // 値段が変わった → 送る
+    await d.prepare("UPDATE products SET last_refresh = 5000, hist = '[[1,90]]' WHERE id = 2").run();
+    // 新しい日の出品 → 送る
+    await d.prepare("INSERT INTO offers_daily (product_id, day, seller, price, points, ship, ship_known, url, offers_n) VALUES (1, '2026-12-05', 'a', 100, 0, 0, 1, 'u', 1)").run();
+    const ch = d.takeChanges({ markMaxAge: 86400 });
+    expect(ch.map((c) => c.table).sort()).toEqual(['offers_daily', 'products']);
+    expect(ch.find((c) => c.table === 'products')!.sql).toContain("'[[1,90]]'");
+    expect(d.lastTake.same).toBe(1);
+    expect([...d.lastTake.marks]).toEqual([[1, 5000]]);
+    // 送った行は本番と同じ中身として覚える（同じ変更をもう一度しても送らない）
+    await d.prepare("UPDATE products SET hist = '[[1,90]]' WHERE id = 2").run();
+    expect(d.takeChanges({ markMaxAge: 86400 })).toEqual([]);
+  });
+  it('本番の last_refresh が 1 日より古ければ、時刻だけでも商品の行を書く', async () => {
+    const d = new LocalD1(schema());
+    seed(d);
+    d.track();
+    await d.prepare('UPDATE products SET last_refresh = ? WHERE id = 1').bind(1000 + 86400).run();
+    expect(d.takeChanges({ markMaxAge: 86400 }).map((c) => c.table)).toEqual(['products']);
+    expect(d.lastTake.marks.size).toBe(0);
+  });
+});
+
+import { refreshPlan } from '../src/pipeline';
+describe('優先度つきの取り直し', () => {
+  it('優先枠（S → アリ付き → 境の B → A）を 55 分で、残りの A を 3 時間で、そのほかを 6 時間で', async () => {
+    const d = new LocalD1(schema());
+    const now = 100_000;
+    const ago = (m: number) => now - m * 60;
+    // id: 1,2 = S、3 = アリ付き、4 = 境の B、5,6 = A（枠 5 件なので 6 は「残りの A」）、7,8 = そのほか
+    const rows = [[1, ago(60)], [2, ago(30)], [3, ago(70)], [4, ago(56)], [5, ago(80)], [6, ago(200)], [7, ago(400)], [8, ago(100)]];
+    d.load('products', rows.map(([id, t]) => ({ id, item_key: `49000000000${id}`, title: 't', first_seen: 1, last_refresh: t, metrics: '{"real":0.1}' })));
+    d.load('votes', [{ product_id: 3, voter: 'v', created_at: 1 }]);
+    d.load('crawl_state', [{ key: 'priority', value: JSON.stringify({ S: [1, 2], A: [5, 6], border: [4] }) }]);
+    const env = { DB: d, REFRESH_PER_RUN: '10', PRIORITY_SLOT: '5' } as unknown as Env;
+    const p = await refreshPlan(env, now);
+    // 2 は 30 分前なので取り直さない。6 は優先枠の外の A で 200 分前（3 時間を過ぎた）。8 は 100 分前なので 6 時間に届かない
+    expect(p.all).toEqual([5, 3, 1, 4, 6, 7]);
+    expect([p.hot, p.warm, p.rest, p.hotPool]).toEqual([4, 1, 1, 5]);
+  });
+});

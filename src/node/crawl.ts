@@ -65,6 +65,9 @@ export async function drain(env: Env, q: LocalQueue<Job>, deadline: number) {
 }
 
 const BUDGET_KEY = 'd1_writes';
+const MARKS_KEY = 'refresh_marks';
+/** 本番の last_refresh がこれより古くなったら、値段が変わらなくても商品の行を書く（Worker 側の「3 日以内」の判定がずれないように） */
+const MARK_MAX_AGE = 86400;
 
 async function main() {
   const e = process.env;
@@ -95,6 +98,17 @@ async function main() {
     return v && v.day === new Date().toISOString().slice(0, 10) ? v.n : 0; // UTC の日付
   })();
   log(`今日（UTC）の D1 書き込み: ${used} / ${budget} 行`);
+  // 値段が変わらなかった取り直しは商品の行を書き直さず、取り直した時刻だけを crawl_state の 1 行（refresh_marks）に覚えている。
+  // 手元では、その時刻を last_refresh に戻してから始める（次に取り直す品の順番がずれないように）
+  const marks = new Map<number, number>();
+  {
+    const r = db.db.prepare('SELECT value FROM crawl_state WHERE key = ?').get(MARKS_KEY) as { value: string } | undefined;
+    const old = now - 7 * 86400;
+    for (const [id, t] of Object.entries(r ? (JSON.parse(r.value) as Record<string, number>) : {})) if (t > old) marks.set(Number(id), t);
+    const st = db.db.prepare('UPDATE products SET last_refresh = ? WHERE id = ? AND last_refresh < ?');
+    for (const [id, t] of marks) st.run(t, id, t);
+    log(`取り直しの時刻だけの記録: ${marks.size} 件`);
+  }
   db.track();
 
   const kv = new LocalKV((k) => kvGet(cf, k));
@@ -465,25 +479,34 @@ async function main() {
   // 変わった行を本番に書き戻す（途中で落ちても進んだ分が残るよう、巡回中にも区切りごとに呼ぶ）
   let written = 0;
   const today = () => new Date().toISOString().slice(0, 10); // D1 の無料枠は UTC の 0 時に戻る
+  const skipped = { same: 0, marked: 0 };
   const flush = async (label: string) => {
-    const changes = db.takeChanges();
+    const changes = db.takeChanges({ markMaxAge: MARK_MAX_AGE });
+    const { same, marks: newMarks } = db.lastTake;
+    skipped.same += same; skipped.marked += newMarks.size;
+    for (const [id, t] of newMarks) marks.set(id, t);
     const byTable: Record<string, number> = {};
     for (const c of changes) byTable[c.table] = (byTable[c.table] ?? 0) + 1;
+    const skip = `（同じ中身で送らない ${same} 行、取り直しの時刻だけ ${newMarks.size} 件）`;
     let n = 0;
     const packs = packSql(changes.map((c) => c.sql));
     if (dry) {
       const bytes = packs.reduce((a, p) => a + Buffer.byteLength(p), 0);
-      log(`書き戻し（${label}、dry なので送らない）: ${changes.length} 行 ${JSON.stringify(byTable)}、${packs.length} 回分 ${bytes} バイト`);
+      log(`書き戻し（${label}、dry なので送らない）: ${changes.length} 行 ${JSON.stringify(byTable)}${skip}、${packs.length} 回分 ${bytes} バイト`);
       return;
     }
     for (const sql of packs) {
       const res = await d1Query(cf, sql);
       n += res.reduce((a, x) => a + (x.meta.rows_written ?? 0), 0);
     }
+    const put = async (key: string, value: string) => {
+      const res = await d1Query(cf, 'INSERT INTO crawl_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [key, value]);
+      n += res.reduce((a, x) => a + (x.meta.rows_written ?? 0), 0);
+    };
+    if (newMarks.size) await put(MARKS_KEY, JSON.stringify(Object.fromEntries(marks)));
     written += n;
-    await d1Query(cf, 'INSERT INTO crawl_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-      [BUDGET_KEY, JSON.stringify({ day: today(), n: used + written })]);
-    log(`書き戻し（${label}）: ${changes.length} 行 ${JSON.stringify(byTable)} → D1 書き込み ${n} 行（今日 ${used + written} 行）`);
+    await put(BUDGET_KEY, JSON.stringify({ day: today(), n: used + written }));
+    log(`書き戻し（${label}）: ${changes.length} 行 ${JSON.stringify(byTable)}${skip} → D1 書き込み ${n} 行（今日 ${used + written} 行）`);
   };
 
   // 2. 巡回（10 分ごとに書き戻す。今日の書き込みが上限に近づいたら止める）
@@ -530,6 +553,9 @@ async function main() {
   }
   const u = domainFrom(env).usage?.();
   if (u) log(`外部 API: ${JSON.stringify(u)}`);
+  // 1 回の更新件数と、1 件あたりの D1 書き込み
+  const touched = (db.db.prepare('SELECT COUNT(*) AS n FROM products WHERE last_refresh >= ?').get(now) as { n: number }).n;
+  log(`更新した品 ${touched} 件、1 件あたり D1 書き込み ${touched ? (written / touched).toFixed(2) : '-'} 行（送らなかった行：同じ中身 ${skipped.same}、取り直しの時刻だけ ${skipped.marked}）`);
   log(`完了（${Math.round((Date.now() - started) / 1000)} 秒、D1 書き込み ${written} 行）`);
 }
 
