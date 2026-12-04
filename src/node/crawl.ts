@@ -186,6 +186,8 @@ async function main() {
     for (const id of (e.SCORES_TRUST ?? '64,105,58').split(',').map(Number)) {
       const x = items.find((i) => i.id === id), y = fixed.find((i) => i.id === id);
       if (!x || !y) { console.log(`SCORES|  #${id} 読み込んだ行に無い`); continue; }
+      const hh = hist.get(id) ?? [];
+      console.log(`SCORES|    offers ${lastDay.get(id)} ${JSON.stringify((latest.get(id) ?? []).map((o) => [o.seller, o.price, o.market_median]))} hist ${hh.length} 日 最大 ${Math.max(...hh.map((p) => p[1]))} 最後 ${JSON.stringify(hh.slice(-3))}`);
       console.log(`SCORES|  #${id} ${a.get(id)!.tier}（今の本番の採点）→ ${b0.get(id)!.tier}（この PR・外す前）→ ${b.get(id)!.tier}（外した後） 割引 ${(x.m.real * 100).toFixed(0)}%→${(y.m.real * 100).toFixed(0)}% 普段 ${x.m.usual}→${y.m.usual}円 基準 ${y.m.usualSrc} 傾向 ${x.m.trend}→${y.m.trend} | ${String(x.name).slice(0, 30)}`);
     }
     console.log(`SCORES|後（外す前） ${JSON.stringify((() => { const c: Record<string, number> = { S: 0, A: 0, B: 0, C: 0, T: 0 }; for (const v of b0.values()) c[v.tier]++; return c; })())}`);
