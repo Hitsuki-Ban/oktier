@@ -229,12 +229,6 @@ async function main() {
     for (const l of lines.join('\n').split('\n')) console.log(`EVAL|${l}`);
     const u = d.usage?.();
     if (u) log(`外部 API: ${JSON.stringify(u)}`);
-  // AI 補足：この回のモデルごとのトークンと、今日（UTC）の合計と上限
-  if (aiUsage.calls || aiUsage.skipped) {
-    log(`OpenAI（この回）: ${JSON.stringify(aiUsage)}`);
-    const today = db.db.prepare('SELECT model, calls, input, output FROM ai_usage WHERE day = ?').all(new Date().toISOString().slice(0, 10));
-    log(`OpenAI（今日の合計 / 上限）: ${JSON.stringify(today)} / ${JSON.stringify(aiRoutes(env).limits)}`);
-  }
     return;
   }
 
@@ -294,6 +288,12 @@ async function main() {
     log(`AI 補足: ${JSON.stringify(await drain(env, q, Math.max(deadline, Date.now() + 5 * 60_000)))}`);
     built = await buildAndStore(env);
     log(`組み立て直し: ${JSON.stringify(built)}`);
+  }
+  // AI 補足：この回のモデルごとのトークン・作り直しの回数と、今日（UTC）の合計と上限
+  if (aiUsage.calls || aiUsage.skipped) {
+    log(`OpenAI（この回）: ${JSON.stringify(aiUsage)}`);
+    const today = db.db.prepare('SELECT model, calls, input, output FROM ai_usage WHERE day = ?').all(new Date().toISOString().slice(0, 10));
+    log(`OpenAI（今日の合計 / 上限）: ${JSON.stringify(today)} / ${JSON.stringify(aiRoutes(env).limits)}`);
   }
   q.items.length = 0; // 組み立て直しで積まれた AI 補足は次の回に回す
   await flush('組み立て');
