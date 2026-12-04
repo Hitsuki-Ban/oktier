@@ -1,4 +1,6 @@
 // 買いアリRANKING フロント。/api/tiers を 1 回取って、全部手元で描く。
+import { CATS, catOf } from './cats.js';
+
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const safeUrl = (u) => (/^https?:\/\//.test(String(u)) ? esc(u) : '#');
@@ -29,7 +31,8 @@ const store = {
 
 const st = {
   data: null,
-  flt: 'すべて',
+  flt: 'すべて',    // 種類の軸（すべて・NEW・最安値更新・急落・分類）。1 つだけ選ぶ
+  cap: null,       // 予算の軸（上限の円。null = 指定なし）。種類の軸と AND
   pts: store.get('oktier.pts', true),
   virt: store.get('oktier.virt', false),
   voted: new Set(store.get('oktier.voted', [])),   // アリを押した商品 = 巣に保存した商品
@@ -51,6 +54,16 @@ const qname = (it) => it.ai?.name || it.c.n;
 // 種類のバッジ：AI の判定。無ければショップの細かいジャンル名が短いときだけ
 // 「その他」（AI が一覧から選べなかった）はバッジにしない
 const kindOf = (it) => (it.ai?.kind && it.ai.kind !== 'その他' ? it.ai.kind : '') || (it.c.leaf && it.c.leaf.length <= 8 && !/[、，,　]/.test(it.c.leaf) ? it.c.leaf : '');
+// 表示の分類（チップ・バッジの色）。AI の種類から、無ければショップのジャンルから
+const catOfIt = (it) => catOf(it.ai?.kind, it.c.g);
+// 種類のバッジ。押すとその分類で絞り込む（ボタンなので、ショップへのリンクの外に置く）
+function kindBtn(it, cls = '') {
+  const kind = kindOf(it);
+  if (!kind) return '';
+  const cat = catOfIt(it);
+  const col = CATS[cat] ?? CATS['その他'];
+  return `<button type="button" class="kind${cls}" data-flt="${esc(cat)}" style="--kb:${col.bg};--kf:${col.fg}" aria-label="${esc(kind)}（${esc(cat)}で絞り込む）">${esc(kind)}</button>`;
+}
 // 中身の量あたりの価格（src/domains/shopping/unit.ts の unitPrice と同じ決め方）。ml・g は 100 あたり、枚・錠などは 1 あたり
 function unitOf(c, price) {
   const ct = c.ct;
@@ -72,16 +85,38 @@ const FIXED = [
   [NEST, (it) => st.voted.has(it.c.id)],
   ['NEW', (it) => it.c.nw],
   ['最安値更新', (it) => it.c.tr === '最安値を更新'],
-  ['急落', (it) => it.c.tr === '直近で急落'],
-  ['〜5千円', (it) => bestOf(it).eff <= 5000],
-  ['〜1万円', (it) => bestOf(it).eff <= 10000]
+  ['急落', (it) => it.c.tr === '直近で急落']
 ];
+// 予算の軸。種類の軸とは別に選べる（同じ軸の中では 1 つだけ）
+const CAPS = [[5000, '〜5千円'], [10000, '〜1万円']];
+const capOk = (it) => st.cap == null || bestOf(it).eff <= st.cap;
+const capName = (v) => CAPS.find(([x]) => x === v)?.[1] ?? '';
+
+// 絞り込みを URL に残す（再読み込み・共有で同じ条件を出す）。?g=種類&max=上限の円。条件なしは / のまま
+function syncUrl() {
+  const q = new URLSearchParams(location.search);
+  q.delete('g'); q.delete('max');
+  if (st.flt !== 'すべて') q.set('g', st.flt);
+  if (st.cap != null) q.set('max', String(st.cap));
+  const s = q.toString();
+  const url = location.pathname + (s ? '?' + s : '') + location.hash;
+  if (url !== location.pathname + location.search + location.hash) history.replaceState(null, '', url);
+}
+function readUrl() {
+  const q = new URLSearchParams(location.search);
+  st.flt = q.get('g') || 'すべて';
+  const m = Number(q.get('max'));
+  st.cap = CAPS.some(([x]) => x === m) ? m : null;
+}
+readUrl();
 function filters(items) {
-  // ジャンルのチップは固定にしない。いま S〜B に多いジャンルから順に出す
+  // 分類のチップは、いま多い分類から順に。「その他」は最後
   const count = new Map();
-  for (const it of items) if (it.t !== 'T' && it.t !== 'C') count.set(it.c.g, (count.get(it.c.g) ?? 0) + 1);
-  const genres = [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([g]) => [g, (it) => it.c.g === g]);
-  return [...FIXED, ...genres];
+  for (const it of items) if (it.t !== 'T') { const c = catOfIt(it); count.set(c, (count.get(c) ?? 0) + 1); }
+  const cats = [...count.entries()]
+    .sort((a, b) => (a[0] === 'その他') - (b[0] === 'その他') || b[1] - a[1])
+    .map(([c]) => [c, (it) => catOfIt(it) === c, CATS[c]]);
+  return [...FIXED, ...cats];
 }
 
 function sparkPaths(c) {
@@ -171,7 +206,6 @@ function cardHtml(it) {
   const c = it.c;
   const best = bestOf(it);
   const save = saveOf(it, best);
-  const kind = kindOf(it);
   const trap = it.t === 'T';
   const voted = st.voted.has(c.id);
   const n = votes(it);
@@ -182,8 +216,9 @@ function cardHtml(it) {
       <span class="ph">${img}
         ${trap ? '<span class="flag">TRAP</span>' : c.nw ? '<span class="flag new">NEW</span>' : ''}
       </span>
-      <span class="ttl">${kind ? `<span class="kind">${esc(kind)}</span>` : ''}<span class="nm">${esc(qname(it))}</span></span>
+      <span class="ttl"><span class="nm">${esc(qname(it))}</span></span>
     </a>
+    ${kindBtn(it, ' kb')}
     <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${ariLabel(n)}" data-tip="巣に保存"><span class="ab">${ANT}<span class="at">アリ</span><span class="an num">${n || ''}</span></span></button>
     <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p></div>
     <div class="pw${st.sv.has(c.id) ? ' sv' : ''}${yen(best.eff).length >= 7 ? ' lp' : ''}">
@@ -213,13 +248,26 @@ function render() {
   if (!d) return;
   const items = d.items.filter((it) => st.virt || !it.vr);
   const F = filters(items);
-  const f = (F.find(([g]) => g === st.flt) ?? F[0])[1];
-  const vis = items.filter(f);
+  // URL の種類が今のデータに無ければ「すべて」に戻す
+  if (!F.some(([g]) => g === st.flt)) st.flt = 'すべて';
+  const f = F.find(([g]) => g === st.flt)[1];
+  const vis = items.filter((it) => f(it) && capOk(it));
+  syncUrl();
 
-  $('#chips').innerHTML = F.map(([g, fn]) => {
-    const n = items.filter((it) => it.t !== 'T' && fn(it)).length;
-    return `<button type="button" class="chip" data-flt="${esc(g)}" aria-pressed="${g === st.flt}">${esc(g)}<span class="num">${n}</span></button>`;
-  }).join('');
+  // チップの数は、もう一方の軸の選択を効かせた件数。0 件のチップは出さない（「すべて」と、いま選んでいるものは残す）
+  const kinds = F.map(([g, fn, col]) => {
+    const n = items.filter((it) => it.t !== 'T' && fn(it) && capOk(it)).length;
+    if (!n && g !== 'すべて' && g !== st.flt) return '';
+    const on = g === 'すべて' ? st.flt === 'すべて' && st.cap == null : g === st.flt;
+    return `<button type="button" class="chip${col ? ' cat' : ''}" data-flt="${esc(g)}" aria-pressed="${on}"${col ? ` style="--kb:${col.bg};--kf:${col.fg}"` : ''}>${esc(g)}<span class="num">${n}</span></button>`;
+  });
+  const caps = CAPS.map(([v, name]) => {
+    const n = items.filter((it) => it.t !== 'T' && f(it) && bestOf(it).eff <= v).length;
+    return `<button type="button" class="chip cap" data-cap="${v}" aria-pressed="${st.cap === v}">${name}<span class="num">${n}</span></button>`;
+  });
+  // 「すべて」の次に予算、その後に種類（分類が多くても予算は左に見えるように）
+  $('#chips').innerHTML = [kinds[0], ...caps, '<span class="csep" aria-hidden="true"></span>', ...kinds.slice(1)].join('');
+  chipEdges();
 
   // S・A・B が少ないうちは C を畳まない（情報が少なく見えるため）
   const upper = vis.filter((it) => it.t === 'S' || it.t === 'A' || it.t === 'B').length;
@@ -232,11 +280,19 @@ function render() {
     const T = k === 'T' ? { name: 'TRAP — アリジゴク', desc: '見せかけの割引' } : TIERS[k];
     const fold = k === 'C' && foldC;
     const show = !fold || st.cOpen;
-    html += `<section aria-label="${T.name}"><div class="th"><span class="tk ${k}">${tkMark(k)}</span><span class="tn"><small>${T.name}</small><b>${T.desc}</b></span>
+    html += `<section aria-label="${T.name}"${k === 'T' ? ' id="trap" tabindex="-1"' : ''}><div class="th"><span class="tk ${k}">${tkMark(k)}</span><span class="tn"><small>${T.name}</small><b>${T.desc}</b></span>
       ${fold ? `<button type="button" class="fold" data-act="fold" aria-expanded="${st.cOpen}">${st.cOpen ? '閉じる' : list.length + '件を見る'}</button>` : `<span class="tc">${list.length}<small> 件</small></span>`}</div>
       ${show ? `<div class="grid${k === 'S' ? ' gS' : ''}">${list.map((it) => cardHtml(it) + (st.open === it.c.id ? dtlHtml(it) : '')).join('')}</div>` : ''}</section>`;
   }
-  if (!vis.length) html = '<p class="empty">該当なし</p>';
+  if (!vis.length) {
+    // 0 件：どちらかの条件を外す・すべてに戻す
+    const off = [];
+    if (st.flt !== 'すべて' && st.cap != null) {
+      off.push(`<button type="button" class="chip" data-cap="${st.cap}">「${esc(capName(st.cap))}」を外す</button>`);
+      off.push(`<button type="button" class="chip" data-flt="${esc(st.flt)}" data-off="1">「${esc(st.flt)}」を外す</button>`);
+    }
+    html = `<div class="empty"><p>この条件の商品はありません</p><div class="eacts">${off.join('')}<button type="button" class="chip" data-flt="すべて">すべてに戻す</button></div></div>`;
+  }
   $('#main').innerHTML = html;
 }
 
@@ -251,7 +307,6 @@ function dtlHtml(it) {
   const c = it.c;
   const T = it.t === 'T' ? { name: 'TRAP', line: '#2B2233' } : TIERS[it.t];
   const ai = it.ai || {};
-  const kind = kindOf(it);
   const ser = it.ser === 'old' ? '旧モデル（後継機あり）' : it.ser === 'new' ? '最新モデル' : '';
   const hasHist = c.us === 'history' && c.h.length > 2;
   const ax = ['お得', '品質', '人気', '同類比'].map((l, i) => {
@@ -263,7 +318,7 @@ function dtlHtml(it) {
     <header class="sh-h">
       <span class="sh-ph">${img}</span>
       <div class="sh-t">
-        <span class="sh-k"><span class="tk ${it.t}">${tkMark(it.t)}</span>${kind ? `<span class="kind">${esc(kind)}</span>` : ''}</span>
+        <span class="sh-k"><span class="tk ${it.t}">${tkMark(it.t)}</span>${kindBtn(it)}</span>
         <h2>${esc(qname(it))}</h2>
       </div>
       <button type="button" class="x" data-act="det" aria-label="詳細を閉じる">${CLOSE}</button>
@@ -451,7 +506,8 @@ function antlion(btn) {
 }
 // 巣のチップの数：render() のチップと同じ数え方（サービス類の表示に合わせた品目のうち、TRAP 以外で巣にある物）。
 // 今のデータに無い商品や TRAP の id は数えない
-const nestCount = () => st.data.items.filter((it) => (st.virt || !it.vr) && it.t !== 'T' && st.voted.has(it.c.id)).length;
+// render() の巣チップと同じ数え方（実体なしの切り替え・予算の軸を効かせる）
+const nestCount = () => st.data.items.filter((it) => (st.virt || !it.vr) && it.t !== 'T' && capOk(it) && st.voted.has(it.c.id)).length;
 const ariLabel = (n) => `アリ（巣に保存）${n}件`;
 function vote(btn, id) {
   const on = !st.voted.has(id);
@@ -491,9 +547,24 @@ function renderHead() {
   const its = d.items.filter((it) => st.virt || !it.vr);
   $('#hs').innerHTML = ['S', 'A', 'B', 'T'].map((t) => {
     const n = its.filter((it) => it.t === t).length;
-    return `<span class="hn"><span class="tk ${t}">${tkMark(t)}</span><b class="num">${n}</b><small>${t === 'T' ? 'TRAP' : '件'}</small></span>`;
-  }).join('');
+    const inner = `<span class="tk ${t}">${tkMark(t)}</span><b class="num">${n}</b><small>${t === 'T' ? 'TRAP' : '件'}</small>`;
+    // TRAP の件数は「見せかけの割引」へのリンク（0 件なら出さない）
+    if (t === 'T') return n ? `<a class="hn go-trap" href="#trap" aria-label="TRAP ${n}件（見せかけの割引を見る）">${inner}</a>` : '';
+    return `<span class="hn">${inner}</span>`;
+  }).join('') + trapExample(its);
   tick();
+}
+// TRAP の実例を 1 件：ショップの表示割引と、このサイトの判定（実質の割引）の差がいちばん大きい物
+function trapExample(its) {
+  let best = null;
+  for (const it of its) {
+    if (it.t !== 'T' || !it.c.shown) continue;
+    const real = Math.max(0, Math.round((1 - bestOf(it).eff / it.c.usual) * 100));
+    const gap = it.c.shown - real;
+    if (gap > 0 && (!best || gap > best.gap)) best = { it, real, gap };
+  }
+  if (!best) return '';
+  return `<a class="hx" href="#trap">例：ショップ表示 <b>-${best.it.c.shown}%</b> → このサイトの判定 <b>${best.real ? `-${best.real}%` : '実質0%'}</b></a>`;
 }
 function tick() {
   const d = st.data;
@@ -507,6 +578,26 @@ function tick() {
   $('#hero').setAttribute('aria-label', `${MODE_LABEL[siteMode(d.sale)]}。${d.sale?.name ?? ''}${tg ? `、${tg.label} ${new Date(tg.t * 1000).toLocaleString('ja-JP')}` : ''}`);
 }
 
+// 絞り込みの列：はみ出した側だけ端をぼかし、マウスの環境では矢印を出す
+function chipEdges() {
+  const el = $('#chips');
+  const l = el.scrollLeft > 2;
+  const r = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+  const bar = $('#cbar');
+  bar.classList.toggle('fl', l);
+  bar.classList.toggle('fr', r);
+  $('#cxl').hidden = !l;
+  $('#cxr').hidden = !r;
+}
+$('#chips').addEventListener('scroll', chipEdges, { passive: true });
+addEventListener('resize', chipEdges);
+for (const [id, dir] of [['#cxl', -1], ['#cxr', 1]]) {
+  $(id).addEventListener('click', () => {
+    const el = $('#chips');
+    el.scrollBy({ left: dir * el.clientWidth * 0.7, behavior: reduced.matches ? 'auto' : 'smooth' });
+  });
+}
+
 // 割引の札の切り替え。再描画せず、その札だけ（ほかのカードの動きを止めないため）
 function toggleSave(btn, id) {
   const on = !st.sv.has(id);
@@ -518,8 +609,37 @@ function toggleSave(btn, id) {
 
 // ───────── 操作 ─────────
 document.addEventListener('click', (e) => {
+  const capBtn = e.target.closest('[data-cap]');
+  if (capBtn) {
+    const v = Number(capBtn.dataset.cap);
+    st.cap = st.cap === v ? null : v;   // もう一度押すと外れる
+    render();
+    return;
+  }
+  // TRAP の件数・実例：絞り込みで TRAP が見えていなければ「すべて」に戻してから移る
+  const toTrap = e.target.closest('a[href="#trap"]');
+  if (toTrap) {
+    e.preventDefault();
+    if (!$('#trap')) { st.flt = 'すべて'; st.cap = null; render(); }
+    const sec = $('#trap');
+    if (sec) { sec.scrollIntoView({ block: 'start', behavior: reduced.matches ? 'auto' : 'smooth' }); sec.focus({ preventScroll: true }); }
+    return;
+  }
   const chip = e.target.closest('[data-flt]');
-  if (chip) { st.flt = chip.dataset.flt; render(); return; }
+  if (chip) {
+    const g = chip.dataset.flt;
+    // 「すべて」は両方の軸を外す。選んでいる種類をもう一度押すと外れる
+    if (g === 'すべて') { st.flt = 'すべて'; st.cap = null; }
+    else st.flt = st.flt === g && !chip.classList.contains('kind') ? 'すべて' : g;
+    render();
+    // カードのバッジから絞り込んだら、絞り込みの列まで戻して、選んだチップを見せる
+    if (chip.classList.contains('kind')) {
+      const bar = $('#cbar');
+      if (bar.getBoundingClientRect().top < 0) bar.scrollIntoView({ block: 'start', behavior: reduced.matches ? 'auto' : 'smooth' });
+      $('#chips [aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: reduced.matches ? 'auto' : 'smooth' });
+    }
+    return;
+  }
   const btn = e.target.closest('[data-act]');
   if (!btn) {
     // カードの本文（商品へのリンク・ボタン以外）を押したら詳細を開く。文字を選んでいるときは開かない
