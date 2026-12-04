@@ -3,6 +3,7 @@
 import { finalize, recLabel, DEFAULT_SCORING, type Metrics, type ScoringConfig, type Series, type Tier } from './scoring';
 import type { SaleState } from './sale';
 import type { SellerBest } from './types';
+import { contentShown } from './content';
 
 export interface Card {
   id: number;
@@ -107,6 +108,21 @@ export function interleave<T extends { genre: string; S: number }>(xs: T[]): T[]
   return out;
 }
 
+/** 作った時のカードを、今の決まりに合わせて直す（取り直しを待たずに効かせる）
+ *  - 普段の価格の根拠が弱い品（wk）：割引は出すが「?」付きの参考扱い。最安の記録・値動きの見出しは出さない
+ *  - 量あたりの価格：入れ物の大きさ（スーツケースの 40L など）なら外す（contentShown） */
+function patchCard(x: { card: string; ai: string | null; weak?: string }): string {
+  const ct = x.card.includes('"ct":');
+  if (!x.weak && !ct) return x.card;
+  const c = JSON.parse(x.card) as Record<string, unknown> & { ct?: { n: number; u: string }; leaf?: string; on?: string; n?: string };
+  if (x.weak) { c.wk = 1; delete c.rec; delete c.tr; }
+  if (c.ct) {
+    const kind = x.ai ? (JSON.parse(x.ai) as { kind?: string }).kind : undefined;
+    if (!contentShown(c.ct, { kind, leaf: c.leaf, title: c.on ?? c.n })) delete c.ct;
+  }
+  return JSON.stringify(c);
+}
+
 export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: number, opts: { demo?: boolean; scoring?: ScoringConfig } = {}): string {
   const parsed = rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics }));
   const fin = finalize(parsed.map((r) => ({
@@ -117,8 +133,9 @@ export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: 
   for (const t of ORDER) {
     for (const x of interleave(items.filter((i) => i.tier === t)).slice(0, CAP[t])) {
       const ax = [x.D, x.m.Q, x.m.P, x.V].map(Math.round);
+      const card = patchCard(x);
       parts.push(
-        `{"t":"${t}","s":${Math.round(x.S)},"why":${JSON.stringify(x.reason)},"w":${JSON.stringify(x.short)},"ax":[${ax}],"ser":${JSON.stringify(x.ser)},"v":${x.votes},"vr":${x.virtual ? 1 : 0},"c":${x.card},"ai":${x.ai ?? 'null'}}`
+        `{"t":"${t}","s":${Math.round(x.S)},"why":${JSON.stringify(x.reason)},"w":${JSON.stringify(x.short)},"ax":[${ax}],"ser":${JSON.stringify(x.ser)},"v":${x.votes},"vr":${x.virtual ? 1 : 0},"c":${card},"ai":${x.ai ?? 'null'}}`
       );
     }
   }

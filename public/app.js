@@ -206,8 +206,11 @@ function saveOf(it, best) {
 }
 // 札を押す（ホバー）と「¥x お得」に変わる。金額が出せないときは押せない札
 // 割引が 1% 未満（四捨五入で 0%）なら札を出さない（「-0%」は割引に見えて紛らわしい）
+// 普段の価格の根拠が弱い品（wk）：割引は出すが、薄い色と小さな「?」。ホバー・タップで一言
+const WK_TIP = '比べた元の価格が怪しいので参考程度に';
 function offHtml(it, save) {
   if (off(it.c) < 1) return '';
+  if (it.c.wk) return `<button type="button" class="off wk" data-act="wq" aria-expanded="false" aria-label="${off(it.c)}%安い。${WK_TIP}"><span class="num op">-${off(it.c)}%</span><span class="wq" aria-hidden="true">?</span><span class="tip" role="tooltip">${WK_TIP}</span></button>`;
   const cls = `off ${offLv(it)}`;
   const pct = `<span class="num op">-${off(it.c)}%</span>`;
   if (!save) return `<span class="${cls}" aria-hidden="true">${pct}</span>`;
@@ -234,7 +237,7 @@ function cardHtml(it) {
       <span class="ttl"><span class="nm">${esc(qname(it))}</span></span>
     </a>
     ${kindBtn(it, ' kb')}
-    <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${ariLabel(n)}" data-tip="巣に保存"><span class="ab">${ANT}<span class="at">アリ</span><span class="an num">${n || ''}</span></span></button>
+    <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${ariLabel(n, it.t === 'T')}" data-tip="巣に保存"><span class="ab">${ANT}<span class="at">${ariWord(it.t === 'T')}</span><span class="an num">${n || ''}</span></span></button>
     <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p></div>
     <div class="pw${st.sv.has(c.id) ? ' saved' : ''}" style="--pl:${[...yen(best.eff)].length}">
       <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}${off(c) >= 1 ? `、実質${off(c)}%安い` : ''}。店舗別の価格と詳しい情報を${open ? '閉じる' : '開く'}">
@@ -390,7 +393,7 @@ function calcHtml(it) {
     <p class="cn">${st.pts ? 'ポイントは通常会員の付与見込み（キャンペーン分は含めない）。' : ''}送料は東京都宛ての目安。${rows.some((r) => !r.sk && r.s) ? '送料が「推定」の店は、ショップの条件から見積もった送料を足しています。' : ''}${rows.some((r) => !r.sk && !r.s) ? '<b>送料が「不明」の店は送料を足していないので、実際はもっと高くなります。</b>' : ''}</p>
     <dl>
       <dt>普段の価格${u.est ? '<em>推定</em>' : ''}</dt><dd><b>${yen(c.usual)}</b>：${esc(u.t)}</dd>
-      <dt>割引</dt><dd>普段 ${yen(c.usual)} に対して、今いちばん安い ${esc(best.nm)} の ${yen(best.eff)} → <b>${real > 0 ? `-${real}%` : '値下げなし'}</b></dd>
+      <dt>割引</dt><dd>普段 ${yen(c.usual)} に対して、今いちばん安い ${esc(best.nm)} の ${yen(best.eff)} → <b>${real > 0 ? `-${real}%` : '値下げなし'}</b>${c.wk && real > 0 ? `<button type="button" class="wq" data-act="wq" aria-expanded="false" aria-label="${WK_TIP}">?<span class="tip" role="tooltip">${WK_TIP}</span></button>` : ''}</dd>
       ${c.shown ? `<dt>ショップ表示の割引</dt><dd>-${c.shown}%${c.list ? `（参考価格 ${yen(c.list)} に対して）` : ''}。このサイトの判定には使っていません</dd>` : ''}
     </dl></details>`;
 }
@@ -589,7 +592,9 @@ function antlion(btn) {
 // 今のデータに無い商品や TRAP の id は数えない
 // render() の巣チップと同じ数え方（実体なしの切り替え・予算の軸を効かせる）
 const nestCount = () => st.data.items.filter((it) => (st.virt || !it.vr) && it.t !== 'T' && capOk(it) && st.voted.has(it.c.id)).length;
-const ariLabel = (n) => `アリ（巣に保存）${n}件`;
+// TRAP の品は「アリ？」（押したときの動き・数え方は同じ）
+const ariWord = (trap) => (trap ? 'アリ？' : 'アリ');
+const ariLabel = (n, trap) => `${ariWord(trap)}（巣に保存）${n}件`;
 function vote(btn, id) {
   const on = !st.voted.has(id);
   if (on) st.voted.add(id);
@@ -598,7 +603,7 @@ function vote(btn, id) {
   const it = st.data.items.find((x) => x.c.id === id);
   const n = it ? votes(it) : 0;
   btn.setAttribute('aria-pressed', String(on));
-  btn.setAttribute('aria-label', ariLabel(n));
+  btn.setAttribute('aria-label', ariLabel(n, !!btn.closest('.card.tT')));
   rollCount(btn.querySelector('.an'), n, on);
   btn.classList.remove('carry', 'undo');
   void btn.offsetWidth; // 動きをやり直す
@@ -735,6 +740,7 @@ document.addEventListener('click', (e) => {
     case 'fold': toggleFold(btn); break;
     case 'ari': vote(btn, id); break;
     case 'sv': toggleSave(btn, id); break;
+    case 'wq': btn.setAttribute('aria-expanded', String(btn.getAttribute('aria-expanded') !== 'true')); break;
   }
 });
 // 商品画像が読めなかったら、壊れた画像の印ではなく、タグの絵に替える
