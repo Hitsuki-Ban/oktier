@@ -152,7 +152,17 @@ async function main() {
     type Row = { id: number; item_key: string; title: string; root_genre: string | null; leaf_genre: string | null; card: string; ai: string; detail: string | null; metrics: string | null };
     const picked: [string, Row][] = [];
     const seen = new Set<number>();
-    for (const [g, where] of groups) {
+    // EVAL_IDS（「id:組,id:組…」）があれば、その品目だけを並び順どおりに使う（前回と同じ品目で比べ直すため）
+    const ids = (e.EVAL_IDS ?? '').split(',').map((x: string) => x.trim()).filter(Boolean).map((x: string) => {
+      const [id, g] = x.split(':');
+      return [Number(id), g?.trim() || '指定'] as const;
+    }).filter(([id]: readonly [number, string]) => id > 0);
+    for (const [id, g] of ids) {
+      const r = db.db.prepare('SELECT id, item_key, title, root_genre, leaf_genre, card, ai, detail, metrics FROM products WHERE id = ? AND ai IS NOT NULL AND card IS NOT NULL').get(id) as Row | undefined;
+      if (r && !seen.has(r.id)) { seen.add(r.id); picked.push([g, r]); } else log(`  #${id} が見つからない（AI 情報・カードが無い）`);
+    }
+    if (ids.length) log(`指定の品目: ${picked.length}/${ids.length} 件`);
+    for (const [g, where] of ids.length ? [] : groups) {
       // ジャンルが偏らないよう、ジャンルごとの順位で並べてから上位を取る
       const rows = db.db.prepare(
         `SELECT id, item_key, title, root_genre, leaf_genre, card, ai, detail, metrics FROM products
@@ -164,7 +174,7 @@ async function main() {
       log(`組 ${g}: ${n} 件`);
     }
     // 足りない組の分は「通常」から足して 6 組 × per 件にする
-    const fill = groups.length * per - picked.length;
+    const fill = ids.length ? 0 : groups.length * per - picked.length;
     if (fill > 0) {
       const rows = db.db.prepare(
         `SELECT id, item_key, title, root_genre, leaf_genre, card, ai, detail, metrics FROM products
@@ -194,7 +204,8 @@ async function main() {
     for (const [i, [g, r]] of picked.entries()) {
       const card = JSON.parse(r.card);
       const old = JSON.parse(r.ai) as AiInfo;
-      const col = await d.collect(r.item_key).catch((err) => { log(`  #${r.id} 取り直し失敗: ${redact(String(err))}`); return null; });
+      // EVAL_FRESH=0 なら取り直さず、保存してある事実（本番の AI 補足が見るもの）を使う。版の比べ直しで入力をそろえるため
+      const col = e.EVAL_FRESH === '0' ? null : await d.collect(r.item_key).catch((err) => { log(`  #${r.id} 取り直し失敗: ${redact(String(err))}`); return null; });
       const detail = col?.detail && Object.keys(col.detail).length ? JSON.stringify(col.detail) : r.detail;
       const facts = factsOf({ ...r, detail }, card);
       const res: (AiInfo | null)[] = [];

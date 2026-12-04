@@ -13,8 +13,17 @@ on:
         description: crawl（巡回＋組み立て）/ build（組み立てだけ）/ dry（実キーで巡回するが D1・KV に書かない）/ probe（D1・KV の読み書きの確認だけ）/ enricheval（AI 補足 v2 を 30 件で、旧版・モデル別・振り分けと比べる。書かない）/ offers（「相場と差が大きすぎる」品目の出品をそのまま出す。書かない）
         required: true
         default: crawl
+      eval_ids:
+        description: enricheval だけ：比べる品目（「id:組,id:組…」）。空なら 6 組から選ぶ
+        required: false
+        default: ''
+      eval_fresh:
+        description: enricheval だけ：1 = Keepa・Yahoo から事実を取り直す / 0 = 保存してある事実を使う（Keepa を使わない）
+        required: false
+        default: '1'
+# 書かないモード（enricheval・offers）は巡回と並んで動いてよいので、巡回の列に並ばせない（並ぶと、後から来た巡回に押し出される）
 concurrency:
-  group: crawl
+  group: ${{ (inputs.mode == 'enricheval' || inputs.mode == 'offers') && format('readonly-{0}', github.run_id) || 'crawl' }}
   cancel-in-progress: false
 permissions:
   contents: read
@@ -60,6 +69,8 @@ jobs:
           # enricheval のときだけ使う：6 組（TRAP・実体なし・付属品・Amazon のみ・Yahoo のみ・通常）から各何件
           EVAL_PER_GROUP: '5'
           EVAL_MODELS: 'gpt-5.6-luna,gpt-6-luna,gpt-6.1-sol'
+          EVAL_IDS: ${{ inputs.eval_ids }}
+          EVAL_FRESH: ${{ inputs.eval_fresh || '1' }}
           RAKUTEN_APP_ID: ${{ secrets.RAKUTEN_APP_ID }}
           RAKUTEN_ACCESS_KEY: ${{ secrets.RAKUTEN_ACCESS_KEY }}
         run: npx tsx src/node/crawl.ts
