@@ -457,18 +457,19 @@ export async function buildRows(env: Env, now: number) {
   const d = domainFrom(env);
   const { results } = await env.DB.prepare(
     `SELECT p.id, COALESCE(p.root_genre, 'その他') AS genre, p.metrics, p.card, p.ai, p.ser, p.title, p.leaf_genre AS leaf,
-            COALESCE(json_extract(p.card, '$.rc'), 0) AS reviews, COALESCE(v.n, 0) AS votes, COALESCE(json_array_length(p.card, '$.sh'), 1) AS shops
+            COALESCE(json_extract(p.card, '$.rc'), 0) AS reviews, COALESCE(v.n, 0) AS votes, COALESCE(json_array_length(p.card, '$.sh'), 1) AS shops, json_extract(p.card, '$.sh[0].k') AS sh0
        FROM products p LEFT JOIN (SELECT product_id, COUNT(*) AS n FROM votes GROUP BY product_id) v ON v.product_id = p.id
       WHERE p.last_refresh > ? AND p.card IS NOT NULL AND p.metrics IS NOT NULL
       ORDER BY (json_extract(p.metrics, '$.trap') IS NOT NULL) DESC, json_extract(p.metrics, '$.D') DESC
       LIMIT ?`
-  ).bind(now - 3 * 86400, num(env.BUILD_LIMIT, 1500)).all<BuildRow & { title: string; leaf: string | null }>();
+  ).bind(now - 3 * 86400, num(env.BUILD_LIMIT, 1500)).all<BuildRow & { title: string; leaf: string | null; sh0: string | null }>();
   // 実体のない物・付属品の見当（AI の判定があれば優先）
   for (const r of results) {
     const k = d.classify?.({ title: r.title, leaf: r.leaf, ai: r.ai ? JSON.parse(r.ai) : null });
     if (k) { r.virtual = k.virtual; r.accessory = k.accessory; }
     if (isBookGenre(r.genre, r.leaf, r.title)) r.resale = true;
     if (isFashion(r.genre, r.leaf, r.title, r.ai ? (JSON.parse(r.ai) as { kind?: string }).kind : null)) r.fashion = true;
+    if ((r.shops ?? 1) <= 1 && r.sh0 === 'a') r.amzOnly = true;
   }
   return results;
 }

@@ -226,8 +226,8 @@ async function main() {
     const dom1 = domainFrom({ ...env, KEEPA_RATING: '1' } as Env);
     const cur = scoringOf(dom0);
     const rows = await buildRows(env, now);
-    type It = { id: number; genre: string; m: Metrics; ser: (typeof rows)[number]['ser']; reviews: number; virtual?: boolean; accessory?: boolean; shops?: number; resale?: boolean; fashion?: boolean; name: string };
-    const base: It[] = rows.map((r) => ({ id: r.id, genre: r.genre, m: JSON.parse(r.metrics) as Metrics, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, name: (r as unknown as { title: string }).title }));
+    type It = { id: number; genre: string; m: Metrics; ser: (typeof rows)[number]['ser']; reviews: number; virtual?: boolean; accessory?: boolean; shops?: number; resale?: boolean; fashion?: boolean; amzOnly?: boolean; name: string };
+    const base: It[] = rows.map((r) => ({ id: r.id, genre: r.genre, m: JSON.parse(r.metrics) as Metrics, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly, name: (r as unknown as { title: string }).title }));
     const amzOf = new Set(rows.filter((r) => (JSON.parse(r.card) as { sh: { k: string }[] }).sh.some((x) => x.k === 'a')).map((r) => r.id));
     const cand = base.filter((it) => (it.shops ?? 1) < 2 && it.m.usualSrc === 'history' && !it.m.trap && ['win', 'stable'].includes(it.m.ub?.how ?? '')
       && it.m.histDays >= 60 && !it.resale && amzOf.has(it.id) && it.m.real >= 0.1);
@@ -238,7 +238,12 @@ async function main() {
     const y0 = usage.yahoo.calls, k0 = usage.keepa.consumed;
     const fresh = new Map<number, It>();
     let i = 0;
-    for (const it of cand.slice(0, max)) {
+    // 名指しで確かめる品（候補に入っていなくても取り直す）
+    const show: number[] = String(e.STRONG_SHOW ?? '955,1517,319,1831').split(',').map(Number).filter(Boolean);
+    const picked = cand.slice(0, max);
+    const extra = base.filter((it) => show.includes(it.id) && !picked.some((x) => x.id === it.id));
+    console.log(`STRONG|名指し ${show.map((id) => `#${id}`).join(' ')}（うち候補の外 ${extra.length} 件、一覧に無い ${show.filter((id) => !base.some((x) => x.id === id)).length} 件）`);
+    for (const it of [...picked, ...extra]) {
       const withR = i++ >= ctl;
       const dom = withR ? dom1 : dom0;
       const p = get.get(it.id) as unknown as ProductRow;
@@ -249,7 +254,7 @@ async function main() {
         if (!col.sellers.length) continue;
         const r = await assess(env, dom, p, col, now);
         const card = r.card as unknown as { sh: { k: string }[]; rc?: number };
-        fresh.set(it.id, { ...it, m: r.m, reviews: card.rc ?? 0, shops: card.sh.length });
+        fresh.set(it.id, { ...it, m: r.m, reviews: card.rc ?? 0, shops: card.sh.length, amzOnly: card.sh.length === 1 && card.sh[0].k === 'a' });
       } catch (err) { console.log(`STRONG|  #${it.id} 失敗 ${redact(String(err)).slice(0, 100)}`); }
     }
     const tally = (xs: number[]) => JSON.stringify(xs.reduce((o: Record<string, number>, x) => { o[x] = (o[x] ?? 0) + 1; return o; }, {}));
@@ -297,6 +302,17 @@ async function main() {
       const why = [it.m.usualCapped === 'list' || it.m.ub?.cap === 'list' ? '参考価格で抑えた' : '', (x.rc ?? 0) < (soloKind(it) === 'brand' ? c.brandReviews : soloKind(it) === 'only' ? c.onlyReviews : c.sMinReviews) ? `レビュー ${x.rc ?? 0} 件` : '', (x.r ?? 0) < c.sMinRating ? `評価 ${x.r ?? '-'}` : '',
         it.fashion && it.m.real > c.fashionReal && ((x.d90 ?? 0) < c.fashionDrops || (x.rc ?? 0) < c.fashionReviews) ? '服などの 60% 超' : ''].filter(Boolean).join('・') || '総合点・枠';
       console.log(`STRONG|  S に届かない #${it.id} ${f.get(it.id)!.tier} ${label(it)} 割引 ${pct(it.m.real)}：${why}`);
+    }
+    // 服・バッグ・靴で根拠が Amazon だけ・割引 50% 以上・Amazon 本体でない品は B まで（この規則が無ければどうだったか）
+    const noAmz = run({ fashionAmzReal: 9 });
+    const hit = its.filter((it) => 'SA'.includes(noAmz.get(it.id)!.tier) && f.get(it.id)!.tier === 'B');
+    console.log(`STRONG|服など・Amazon だけ・50% 以上・本体でない → B：${hit.length} 件（S から ${hit.filter((it) => noAmz.get(it.id)!.tier === 'S').length}・A から ${hit.filter((it) => noAmz.get(it.id)!.tier === 'A').length}）`);
+    for (const it of hit) console.log(`STRONG|  B に #${it.id} ${noAmz.get(it.id)!.tier}→B ${label(it)} 割引 ${pct(it.m.real)} 本体 ${it.m.ev?.body ? 'はい' : it.m.ev ? 'いいえ' : '不明'} | ${it.name.slice(0, 30)}`);
+    for (const id of show) {
+      const it = its.find((x) => x.id === id);
+      if (!it) { console.log(`STRONG|  名指し #${id}：組み立ての対象に無い（3 日以上取り直していない・カードが無いなど）`); continue; }
+      const x = it.m.ev;
+      console.log(`STRONG|  名指し #${id} ${label(it)} 判定 ${f.get(id)!.tier}（規則なしなら ${noAmz.get(id)!.tier}・案なし ${off.get(id)!.tier}）割引 ${pct(it.m.real)} 店 ${it.shops} 売り手 ${it.amzOnly ? 'Amazon だけ' : 'Amazon だけではない'} 本体 ${x?.body ? 'はい' : x ? 'いいえ' : '不明'} 服など ${it.fashion ? 'はい' : 'いいえ'} 十分な履歴 ${f.get(id)!.strong ? 'はい' : 'いいえ'}${x ? `、${facts(it)}` : ''} 取り直し ${fresh.has(id) ? 'した' : 'せず'} | ${it.name.slice(0, 30)}`);
     }
     for (const n of [10, 20, 50]) {
       const g = run({ sMinReviews: n });

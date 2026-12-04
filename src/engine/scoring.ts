@@ -40,6 +40,8 @@ export interface ScoringConfig {
   strong: { on: boolean; minDays: number; minOwn: number; minStab: number; minDrops: number; minReviews: number; minWindow: number;
     /** 1 店（Amazon だけ）のまま S に入れる追加の条件：Keepa のレビュー数・評価。服・バッグ・靴で割引 fashionReal 超は、売れた形跡 fashionDrops 回以上かつレビュー fashionReviews 件以上 */
     sMinReviews: number; sMinRating: number; fashionReal: number; fashionDrops: number; fashionReviews: number;
+    /** 服・バッグ・靴で根拠が Amazon だけ（売り手が Amazon 1 店）の品は、割引がこれ以上なら、今の価格が Amazon 本体（販売・出荷とも Amazon）でない限り最高 B。strong.on に関わらず効く */
+    fashionAmzReal: number;
     /** 1 店が当たり前の品のレビュー件数の基準：Amazon 自社ブランド、Amazon でしか売られていない品 */
     brandReviews: number; onlyReviews: number };
   /** この振れ幅（普段価格比）より値動きが小さい品目は「過去の中での位置」を軽く扱う */
@@ -57,7 +59,7 @@ export const DEFAULT_SCORING: ScoringConfig = {
   marketOnlyMinReal: 0.15,
   marketOnlyMaxReal: 0.5,
   weak: { on: true, spread: 2.5, marketSoloMaxReal: 0.3, marketSoloB: true },
-  strong: { on: true, minDays: 90, minOwn: 0.8, minStab: 0.7, minDrops: 5, minReviews: 1, minWindow: 21, sMinReviews: 20, sMinRating: 4.0, fashionReal: 0.6, fashionDrops: 10, fashionReviews: 100, brandReviews: 5, onlyReviews: 10 },
+  strong: { on: true, minDays: 90, minOwn: 0.8, minStab: 0.7, minDrops: 5, minReviews: 1, minWindow: 21, sMinReviews: 20, sMinRating: 4.0, fashionReal: 0.6, fashionDrops: 10, fashionReviews: 100, brandReviews: 5, onlyReviews: 10, fashionAmzReal: 0.5 },
   flatSpread: 0.15,
   labels: { old: '旧モデル（後継機あり）', new: '最新モデル' }
 };
@@ -363,6 +365,8 @@ export interface Scored {
   soloS?: boolean;
   /** 服・バッグ・靴（参考価格が膨らみやすい） */
   fashion?: boolean;
+  /** 売り手が Amazon 1 店だけ（比べた根拠が Amazon だけ） */
+  amzOnly?: boolean;
 }
 
 /** 服・バッグ・靴か（AI の種類、大ジャンル、細かいジャンル・商品名の言葉で見る） */
@@ -425,8 +429,10 @@ export function strongOf(it: Pick<Scored, 'm' | 'shops' | 'resale'>, cfg: Scorin
  *  - S は価格履歴があり、2 店以上で比べられた物だけ（それ以外は最高 A）
  *  - 普段の価格が相場基準で、1 店だけの物は最高 B（1 店の値段との差は値下げの裏付けにならない）
  */
-export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm' | 'strong' | 'soloS'> & { reviews?: number }, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
+export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm' | 'strong' | 'soloS' | 'fashion' | 'amzOnly'> & { reviews?: number }, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
   if (t === 'T' || t === 'C') return t;
+  // 服・バッグ・靴で根拠が Amazon だけ・大きな割引：出品者の「参考価格」や一時的な高値で割引が膨らみやすいので、Amazon 本体が売る品でなければ B まで
+  if (it.fashion && it.amzOnly && it.m.real >= cfg.strong.fashionAmzReal && !it.m.ev?.body && (t === 'S' || t === 'A')) return 'B';
   if ((it.virtual || it.accessory) && (t === 'S' || t === 'A')) return 'B';
   if (it.reviews !== undefined && it.reviews < cfg.tier.minReviews && (t === 'S' || t === 'A')) return 'B';
   if (cfg.weak.marketSoloB !== false && it.m.usualSrc === 'market' && (it.shops ?? 1) <= 1 && (t === 'S' || t === 'A')) return 'B';

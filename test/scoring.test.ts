@@ -569,3 +569,27 @@ describe('1 店が当たり前の品（自社ブランド・Amazon 限定）は�
     expect(soloSOf({ m: { ...m, real: 0.7, ev: { ...ev, ab: true } }, shops: 1, fashion: true })).toBe(false); // 服などの 60% 超もそのまま
   });
 });
+
+describe('服・バッグ・靴で根拠が Amazon だけ・割引 50% 以上は、Amazon 本体でなければ B まで', () => {
+  const ev = { n: 62, own: 62, in: 50, d30: 4, d90: 12, d180: 20, rc: 300, r: 4.5 };
+  const m = { usual: 10000, usualSrc: 'history', ub: { how: 'win', n: 62, from: 1, to: 62 }, low: 5000, high: 12000, histDays: 120, real: 0.5, D: 95, Q: 80, P: 60, trap: null, trend: '', ev } as Metrics;
+  it('本体でない（出品者の価格）なら S・A とも B', () => {
+    for (const t of ['S', 'A'] as const) expect(capTier(t, { m, shops: 1, fashion: true, amzOnly: true, soloS: true })).toBe('B');
+    expect(capTier('S', { m: { ...m, ev: undefined }, shops: 1, fashion: true, amzOnly: true })).toBe('B'); // 本体か分からない＝本体でない扱い
+  });
+  it('Amazon 本体なら今までどおり（S は soloS の条件しだい）', () => {
+    const body = { ...m, ev: { ...ev, body: true } };
+    expect(capTier('S', { m: body, shops: 1, fashion: true, amzOnly: true, soloS: true })).toBe('S');
+    expect(capTier('A', { m: body, shops: 1, fashion: true, amzOnly: true })).toBe('A');
+  });
+  it('割引 50% 未満・服など以外・Amazon 以外の 1 店・2 店以上は当たらない', () => {
+    expect(capTier('A', { m: { ...m, real: 0.49 }, shops: 1, fashion: true, amzOnly: true })).toBe('A');
+    expect(capTier('A', { m, shops: 1, amzOnly: true })).toBe('A');
+    expect(capTier('A', { m, shops: 1, fashion: true })).toBe('A');
+    expect(capTier('A', { m, shops: 2, fashion: true })).toBe('A');
+  });
+  it('TRAP・C はそのまま', () => {
+    expect(capTier('T', { m, shops: 1, fashion: true, amzOnly: true })).toBe('T');
+    expect(capTier('C', { m, shops: 1, fashion: true, amzOnly: true })).toBe('C');
+  });
+});
