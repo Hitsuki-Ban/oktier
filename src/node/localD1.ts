@@ -34,7 +34,9 @@ class Stmt {
 }
 
 /** 書き戻しの対象にするテーブル（Worker だけが書く votes は対象外） */
-export const SYNC_TABLES = ['products', 'source_codes', 'rank_daily', 'offers_daily', 'sale_signals', 'sale_events', 'market_daily', 'crawl_state', 'keepa_miss'] as const;
+export const SYNC_TABLES = ['products', 'source_codes', 'rank_daily', 'offers_daily', 'sale_signals', 'sale_events', 'market_daily', 'crawl_state', 'keepa_miss', 'ai_usage'] as const;
+/** 書き戻しで、上書きせず「この回に増えたぶん」を足すテーブルと列（OpenAI の使用量。同じ日に他から書かれても数え落とさない） */
+export const ADDITIVE: Record<string, string[]> = { ai_usage: ['calls', 'input', 'output'] };
 
 export class LocalD1 {
   readonly db: DatabaseSync;
@@ -119,7 +121,7 @@ export class LocalD1 {
         continue;
       }
       this.synced.set(key, r);
-      out.push({ table: tbl, sql: upsertSql(tbl, r, this.pk(tbl)) });
+      out.push({ table: tbl, sql: ADDITIVE[tbl] ? addSql(tbl, r, prev, this.pk(tbl), ADDITIVE[tbl]) : upsertSql(tbl, r, this.pk(tbl)) });
     }
     this.lastTake = { same, marks };
     return out;
@@ -150,6 +152,15 @@ export function upsertSql(table: string, r: Record<string, unknown>, pk: string[
   const set = `DO UPDATE SET ${rest.map((c) => `${c} = excluded.${c}`).join(', ')}`;
   // 手動で登録したセールは上書きしない（Worker の管理 API と同時に書いても壊さない）
   return table === 'sale_events' ? `${head} ${set} WHERE sale_events.source != 'manual'` : `${head} ${set}`;
+}
+
+/** 数える列は、本番に送った前の値からの差を足す（行が無ければ差のまま入れる） */
+export function addSql(table: string, r: Record<string, unknown>, prev: Record<string, unknown> | undefined, pk: string[], add: string[]): string {
+  const cols = Object.keys(r);
+  const v = (c: string) => (add.includes(c) ? lit(Number(r[c] ?? 0) - Number(prev?.[c] ?? 0)) : lit(r[c]));
+  const rest = cols.filter((c) => !pk.includes(c));
+  const set = rest.map((c) => (add.includes(c) ? `${c} = ${table}.${c} + excluded.${c}` : `${c} = excluded.${c}`)).join(', ');
+  return `INSERT INTO ${table} (${cols.join(',')}) VALUES (${cols.map(v).join(',')}) ON CONFLICT(${pk.join(',')}) DO UPDATE SET ${set}`;
 }
 
 /** 文を、1 回の送信が maxBytes 以下になるようにまとめる */
