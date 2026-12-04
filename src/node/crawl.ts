@@ -688,11 +688,13 @@ async function main() {
     // 優先枠に入るはずの S/A（S 全部と、枠に入る A）のうち、55 分より前のままの物
     const slot = Number(env.PRIORITY_SLOT ?? 200);
     const want = [...prioAtStart.S, ...prioAtStart.A].slice(0, slot);
-    const stale = want.filter((id) => {
-      const r = db.db.prepare('SELECT last_refresh AS t FROM products WHERE id = ?').get(id) as { t: number } | undefined;
-      return r && r.t < Date.now() / 1000 - 3300;
-    });
-    log(`S/A の取り直し漏れ: ${stale.length} / ${want.length} 件${stale.length ? `（例 ${stale.slice(0, 10).map((x) => `#${x}`).join(' ')}）` : ''}`);
+    // 漏れ = 回の初めに 55 分たっていた（取り直す番だった）のに、この回で取り直せなかった物。
+    // 前の回の直後に走らせると、終わりの時点で 55 分を超えるだけの物が多く出るので、それは「まだ番でない」として別に数える
+    const ages = want.map((id) => (db.db.prepare('SELECT last_refresh AS t FROM products WHERE id = ?').get(id) as { t: number } | undefined)?.t ?? 0);
+    const stale = want.filter((_, i) => ages[i] < now - 3300);
+    const notDue = want.filter((_, i) => ages[i] >= now - 3300 && ages[i] < now).length;
+    const oldest = Math.max(0, ...want.map((_, i) => Math.round((Date.now() / 1000 - ages[i]) / 60)));
+    log(`S/A の取り直し漏れ: ${stale.length} / ${want.length} 件${stale.length ? `（例 ${stale.slice(0, 10).map((x) => `#${x}`).join(' ')}）` : ''}・初めにまだ番でなかった物 ${notDue} 件・いちばん古い物 ${oldest} 分前`);
   }
   log(`完了（${Math.round((Date.now() - started) / 1000)} 秒、D1 書き込み ${written} 行）`);
 }
