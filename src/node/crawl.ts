@@ -160,8 +160,9 @@ async function main() {
     let flagToday = 0, flagItems = 0, flagDays = 0;
     const fixed = items.map((it) => {
       const rows = latest.get(it.id);
-      const mm = rows?.find((o) => o.market_median)?.market_median ?? undefined;
-      const cap = rows?.some((o) => o.seller !== 'a') ? trustCap(mm) : Infinity;
+      // Amazon の行の market_median は Amazon だけの値のことがあるので、Amazon 以外の行の相場を物差しにする
+      const mm = rows?.find((o) => o.seller !== 'a' && o.market_median)?.market_median ?? undefined;
+      const cap = trustCap(mm);
       if (rows?.some((o) => o.seller === 'a' && o.price > cap)) flagToday++;
       const h = hist.get(it.id) ?? [];
       if (!h.length || !Number.isFinite(cap)) return it;

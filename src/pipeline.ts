@@ -203,7 +203,7 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   hist.push([today, bestEff]);
   // 相場（Amazon 以外の出品があるとき）の 3 倍を超える価格は信用しない：履歴から外し（保存する履歴も掃除される）、
   // 通常価格・参考価格にも使わない。外して履歴が足りなくなれば、computeMetrics が相場基準に戻す
-  const cap = col.sellers.some((s) => s.seller !== 'a') ? trustCap(col.marketMedian) : Infinity;
+  const cap = trustCap(col.otherMedian);
   hist = [...dropUntrusted(hist.slice(0, -1), cap).hist, hist[hist.length - 1]]; // 今日の価格（いちばん安い出品）は残す
   const regular = col.regular && col.regular <= cap ? col.regular : undefined;
   const listPrice = col.listPrice && col.listPrice <= cap ? col.listPrice : undefined;

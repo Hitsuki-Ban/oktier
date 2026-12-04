@@ -140,6 +140,8 @@ export function aggregate(all: Offer[]): Collected {
   return {
     sellers: shops,
     marketMedian: median(ok.map((o) => o.price + o.ship)),
+    // Amazon 以外（Yahoo! など）の出品の中央値。Amazon の価格を信用するかの物差し（Amazon 自身が入ると、出品が少ないとき引っぱられる）
+    otherMedian: median(ok.filter((o) => o.shop !== 'a').map((o) => o.price + o.ship)),
     regular: median(regulars),
     listPrice: lists.length ? Math.max(...lists) : undefined,
     rating: reviews ? rated.reduce((s, o) => s + (o.rating ?? 0) * (o.reviews ?? 0), 0) / reviews : undefined,
