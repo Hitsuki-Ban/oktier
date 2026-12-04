@@ -32,7 +32,7 @@ export interface ScoringConfig {
    */
   weak: { on: boolean; spread: number; marketSoloMaxReal: number; marketSoloB?: boolean };
   /**
-   * 十分な履歴（Amazon だけの品でも S・A の候補にする）。すべて満たす品だけ：
+   * 十分な履歴（Amazon だけの品でも A の候補にする。S は今までどおり 2 店以上）。すべて満たす品だけ：
    *  普段が履歴（win・stable）から、履歴 minDays 日以上、比べる期間のうち Amazon 本体（Keepa csv[0]）の日が minOwn 以上で、
    *  その日の価格が普段の ±10% に minStab 以上入る、比べる期間に売れた形跡（Keepa の売れ筋順位の下がった回数・90 日）が minDrops 以上、
    *  Keepa のレビュー数が minReviews 以上、本・音楽 CD ではない
@@ -349,7 +349,7 @@ export interface Scored {
   shops?: number;
   /** 定価で売る品（本・音楽 CD）。相場基準の「割引」は値下げではないので 0 として扱う */
   resale?: boolean;
-  /** Keepa の履歴が十分（長さ・安定・Amazon 本体・売れた形跡）。1 店だけでも S の候補にする（finalize が strongOf で決める） */
+  /** Keepa の履歴が十分（長さ・安定・Amazon 本体・売れた形跡）。Keepa のレビュー数で「レビュー 0 件は B まで」を判断し、spread を外す。1 店なら A まで（finalize が strongOf で決める） */
   strong?: boolean;
 }
 
@@ -374,7 +374,8 @@ export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'sho
   if ((it.virtual || it.accessory) && (t === 'S' || t === 'A')) return 'B';
   if (it.reviews !== undefined && it.reviews < cfg.tier.minReviews && (t === 'S' || t === 'A')) return 'B';
   if (cfg.weak.marketSoloB !== false && it.m.usualSrc === 'market' && (it.shops ?? 1) <= 1 && (t === 'S' || t === 'A')) return 'B';
-  if (t === 'S' && (it.m.usualSrc !== 'history' || ((it.shops ?? 1) < 2 && !it.strong))) return 'A';
+  // 十分な履歴（strong）の品も、1 店のままなら A まで（服・バッグの「高く置いてから下げる」形があるので、S は今までどおり 2 店以上）
+  if (t === 'S' && (it.m.usualSrc !== 'history' || (it.shops ?? 1) < 2)) return 'A';
   return t;
 }
 export interface Final {
