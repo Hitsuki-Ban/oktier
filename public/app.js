@@ -138,7 +138,7 @@ function cardHtml(it) {
     <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p></div>
     <div class="pw">
       <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}、実質${off(c)}%安い。店舗別の価格と詳しい情報を${open ? '閉じる' : '開く'}">
-        <span class="pt"><small><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}</small>${trap && c.shown ? `<s class="was">表示 -${c.shown}%</s>` : ''}</span>
+        <span class="pt"><small><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}${c.q ? `<span class="sx">${c.q}個・1個 ¥${Math.round(best.p / c.q).toLocaleString('ja-JP')}</span>` : ''}</small>${trap && c.shown ? `<s class="was">表示 -${c.shown}%</s>` : ''}</span>
         <span class="pb"><b class="num">${yen(best.eff)}</b><span class="off ${it.t}"><span class="num">-${off(c)}%</span></span>${CHEV}</span>
       </button>
       <div class="hov" aria-hidden="true">${shopRows(it, shopsOf(c), true)}</div>

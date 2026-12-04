@@ -30,6 +30,10 @@ export interface Env {
   RAKUTEN_ACCESS_KEY?: string;
   YAHOO_CLIENT_ID?: string;
   OPENAI_API_KEY?: string;
+  /** crawl.yml を起動する GitHub の fine-grained トークン（wrangler secret。無ければ起動しない） */
+  GH_DISPATCH_TOKEN?: string;
+  /** 起動するリポジトリ（既定 Hitsuki-Ban/oktier） */
+  GH_REPO?: string;
   KEEPA_API_KEY?: string;
   KEEPA_RESERVE?: string;
   KEEPA_MISS_DAYS?: string;

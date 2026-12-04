@@ -30,6 +30,8 @@ export interface Offer {
   past?: [number, number][];
   /** 商品の事実（ブランド・型番・特徴など。出どころ付き） */
   detail?: Detail;
+  /** 何個分か（データ源が数を持つとき。無ければ商品名から読む） */
+  qty?: number;
 }
 
 /** ランキング上の 1 件（探索の起点） */
