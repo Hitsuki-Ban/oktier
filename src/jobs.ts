@@ -8,7 +8,7 @@ export type Job =
   | { type: 'deals' }
   | { type: 'resolve'; cands: Candidate[] }
   | { type: 'refresh'; productIds: number[] }
-  | { type: 'enrich'; productId: number; important?: boolean };
+  | { type: 'enrich'; productId: number };
 
 export function chunk<T>(xs: T[], n: number): T[][] {
   const size = Math.max(1, Math.floor(n));

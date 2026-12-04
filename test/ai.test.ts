@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AI_SCHEMA, KINDS, PROMPT_VERSION, SYSTEM, brandForms, buildInput, enrich, parseAi, validate, width, type AiInfo, type Facts } from '../src/ai';
+import { AI_SCHEMA, KINDS, PROMPT_VERSION, SYSTEM, brandForms, buildInput, enrich, parseAi, standardsOf, validate, width, type AiInfo, type Facts } from '../src/ai';
 
 const base = { name: 'TP-Link Wi-Fi 6 ルーター', brand: 'TP-Link', kind: 'ルーター', virtual: false, accessory: false, tags: ['Wi-Fi 6'], desc: '家の回線を速くしたい人に', specs: [], ser: 'new', confidence: 'high' };
 const facts: Facts = {
@@ -95,14 +95,20 @@ describe('作り方', () => {
   const hard = { model: 'gpt-6.1-sol', effort: 'low' as const };
   const models = (f: ReturnType<typeof vi.fn>) => f.mock.calls.map((c) => JSON.parse(String((c[1] as RequestInit).body)).model);
 
-  it('問題が無ければ bulk だけ。重要な物・確信が低い物・性質の判定が揺れる物は hard で 1 回作り直す', async () => {
+  it('問題が無ければ bulk だけ。確信が低い物・性質の判定が揺れる物だけ hard で 1 回作り直す。TRAP・S/A というだけでは作り直さない', async () => {
     const f = vi.fn(async () => reply(base));
     vi.stubGlobal('fetch', f);
     expect(await enrich('k', bulk, facts, { hard })).toMatchObject({ model: 'gpt-5.6-luna' });
     expect(models(f)).toEqual(['gpt-5.6-luna']);
     f.mockClear();
-    expect(await enrich('k', bulk, facts, { hard, important: true })).toMatchObject({ model: 'gpt-6.1-sol', esc: ['TRAP・S/A'] });
-    expect(models(f)).toEqual(['gpt-5.6-luna', 'gpt-6.1-sol']);
+    expect(await enrich('k', bulk, facts, { hard, important: true } as never)).toMatchObject({ model: 'gpt-5.6-luna' });
+    expect(models(f)).toEqual(['gpt-5.6-luna']);
+    f.mockClear();
+    expect(await enrich('k', bulk, facts, { hard })).not.toHaveProperty('esc');
+    f.mockClear();
+    vi.stubGlobal('fetch', vi.fn(async () => reply({ ...base, confidence: 'low' })));
+    expect(await enrich('k', bulk, facts, { hard })).toMatchObject({ esc: ['確信が低い'] });
+    vi.stubGlobal('fetch', f);
     f.mockClear();
     expect((await enrich('k', bulk, facts, { hard, guess: { virtual: false, accessory: true } }))?.esc).toEqual(['性質の判定が揺れる']);
   });
@@ -122,5 +128,21 @@ describe('作り方', () => {
     f.mockClear();
     expect(await enrich('k', bulk, facts, { hard, allow: () => false })).toBeNull();
     expect(f).not.toHaveBeenCalled();
+  });
+});
+
+describe('規格名の検査', () => {
+  const f = (title: string) => ({ title });
+  const ai = (name: string, tags: string[] = []) => ({ name, brand: '', kind: '日用品', virtual: false, accessory: false, tags, desc: '', specs: [], ser: 'unknown' as const, confidence: 'high' as const });
+  it('商品名の KN95 が名前からもタグからも消えたら不合格', () => {
+    const t = '話題沸騰 tkjp KN95 マスク 100枚 リーフ型 不織布 n95 kf94 爆買';
+    expect(validate(ai('TKJP 不織布マスク リーフ型'), f(t))).toContain('規格名が抜けた（マスク規格）');
+    expect(validate(ai('TKJP KN95マスク リーフ型'), f(t))).toEqual([]);
+    expect(validate(ai('TKJP 立体マスク', ['KN95']), f(t))).toEqual([]);
+  });
+  it('USB-C・Wi-Fi・防水等級も見る。全角や区切りの違いは同じとみなす', () => {
+    expect(standardsOf('Ｗｉ－Ｆｉ ６ ルーター USB Type-C 充電 IPX7 防水')).toEqual(['USB-C', 'Wi-Fi', 'IP']);
+    expect(validate(ai('Anker 充電器 65W'), f('Anker 充電器 USB-C 65W'))).toContain('規格名が抜けた（USB-C）');
+    expect(standardsOf('iPhone 15 ケース')).toEqual([]);
   });
 });

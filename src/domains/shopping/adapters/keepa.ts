@@ -34,6 +34,9 @@ interface KeepaProduct {
   color?: string;
   size?: string;
   images?: { l?: string; m?: string }[];
+  /** 入数（まとめ売り・ケースのとき 2 以上） */
+  numberOfItems?: number;
+  packageQuantity?: number;
 }
 
 const clean = (s: string | undefined, n: number) => (s ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -235,7 +238,9 @@ export class KeepaAdapter implements ShopAdapter {
       image: keepaImage(p),
       detail: keepaDetail(p),
       jan,
-      past
+      past,
+      // 入数が 2 以上なら、まとめ売りとして別に比べる（-1 や 0 は不明）
+      qty: Math.max(p.numberOfItems ?? 0, p.packageQuantity ?? 0) > 1 ? Math.max(p.numberOfItems ?? 0, p.packageQuantity ?? 0) : undefined
     }];
   }
 }

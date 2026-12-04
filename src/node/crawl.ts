@@ -64,7 +64,7 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry', 'enricheval'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   const started = Date.now();
@@ -115,6 +115,23 @@ async function main() {
     KEEPA_API_KEY: e.KEEPA_API_KEY || undefined
   } as unknown as Env;
 
+  if (mode === 'offers') {
+    // 確かめる用（書かない）：「相場と差が大きすぎる」の品目について、JAN の出品をまとめずに出す
+    const tiersNow = await kvGet(cf, 'tiers');
+    const items = tiersNow ? (JSON.parse(tiersNow) as { items: { why: string; c: { id: number; key: string; n: string } }[] }).items : [];
+    const flagged = items.filter((x) => /相場と差/.test(x.why));
+    log(`「相場と差が大きすぎる」: ${flagged.length} 件`);
+    const d = domainFrom(env);
+    for (const x of flagged) {
+      const offers = (await d.offers?.(x.c.key)) ?? [];
+      console.log(`OFFERS|#${x.c.id} ${x.c.key} ${x.c.n.slice(0, 40)}（${offers.length} 件）`);
+      for (const o of offers.sort((a, b) => a.price - b.price)) {
+        console.log(`OFFERS|  ${o.shop} ${o.price}円 送料${o.ship} 通常${o.regularPrice ?? '-'} 定価${o.listPrice ?? '-'} ${o.title.slice(0, 70)}`);
+      }
+    }
+    return;
+  }
+
   if (mode === 'enricheval') {
     // enrich v2 の確かめ（読むだけ。D1・KV には書かない）。性質の違う品目を 6 組から選び、事実を取り直して
     // v2 で作り、今の AI 情報（v1）と並べた Markdown を EVAL| の行で出す（docs/enrich-eval.md の元）
@@ -162,7 +179,7 @@ async function main() {
     // 比べるモデル（単体）と、本番の振り分け（bulk → 必要なら hard で 1 回作り直す）
     const { bulk, hard } = aiRoutes(env);
     const solo: Route[] = (e.EVAL_MODELS ?? 'gpt-5.6-luna,gpt-6-luna,gpt-6.1-sol').split(',').map((m: string) => ({ model: m.trim(), effort }));
-    // 今の Tier（作り直しの対象 TRAP・S/A の判定に使う）
+    // 今の Tier（比べる商品を Tier ごとに選ぶのに使う）
     const tiersNow = await kvGet(cf, 'tiers');
     const tierOf = new Map<number, string>(tiersNow ? (JSON.parse(tiersNow) as { items: { t: string; c: { id: number } }[] }).items.map((x) => [x.c.id, x.t]) : []);
     const fmt = (a: AiInfo | null) => (a ? `${cell(a.name || `（元の名前: ${a.issues?.join('、')}）`)} ／ ${cell(a.kind)}${a.confidence === 'low' ? ' ／ low' : ''}${a.virtual ? ' ／ 実体なし' : ''}${a.accessory ? ' ／ 付属品' : ''}` : '（失敗）');
@@ -190,8 +207,7 @@ async function main() {
         res.push(a);
       }
       const guess = d.classify?.({ title: r.title, leaf: r.leaf_genre, ai: null });
-      const important = ['S', 'A', 'T'].includes(tierOf.get(r.id) ?? '');
-      const routed = await enrich(key, bulk, facts, { hard, important, guess }).catch((err) => { log(`  #${r.id} 振り分け エラー: ${redact(String(err))}`); return null; });
+      const routed = await enrich(key, bulk, facts, { hard, guess }).catch((err) => { log(`  #${r.id} 振り分け エラー: ${redact(String(err))}`); return null; });
       if (routed?.esc) { esc++; for (const w of routed.esc) escWhy[w] = (escWhy[w] ?? 0) + 1; if (routed.model === hard?.model) escHard++; }
       out.push(`| ${i + 1} | ${g} | ${cell(r.title.slice(0, 40))} | ${cell(old.name)} ／ ${cell(old.kind)} | ${res.map(fmt).join(' | ')} | ${fmt(routed)}${routed?.esc ? `（${routed.model === hard?.model ? '作り直し' : '作り直し不採用'}: ${routed.esc.join('・')}）` : ''} |`);
       descs.push(`| ${i + 1} | ${cell(old.desc)} | ${res.map((a) => cell(a?.desc)).join(' | ')} |`);

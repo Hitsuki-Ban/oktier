@@ -44,7 +44,9 @@ max_concurrency = 1
 # 巡回・Tier の組み立ては GitHub Actions（.github/workflows/crawl.yml、1 時間ごと）で行う。Worker は配信・投票・カウントダウンだけ。
 # Worker で巡回に戻すときは CRAWL_IN_WORKER = "true" にして、下の crons を戻す（Queue の設定はそのため残してある）:
 #   crons = ["10 */3 * * *", "0 1-23/3 * * *"]   # 1 本目 = 取得ジョブの投入、2 本目 = 組み立て
-crons = []
+# GitHub の定期実行（crawl.yml の schedule）が動かないときの代わり：毎時 47 分に crawl.yml を起動する（src/dispatch.ts）。
+# トークンは wrangler secret put GH_DISPATCH_TOKEN。無ければ何もしない。巡回が動いている・45 分以内に始まっていれば起動しない
+crons = ["47 * * * *"]
 
 [vars]
 # 公開 URL（楽天 API の Referer チェックと、アプリ登録の「WebサイトURL」に合わせる）

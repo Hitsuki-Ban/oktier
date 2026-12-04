@@ -5,7 +5,7 @@ import { getJson, redact } from './lib/http';
 import type { Detail } from './engine/types';
 
 /** プロンプト・スキーマ・検査を変えたら上げる。保存済みの ai.pv と違う物は作り直す */
-export const PROMPT_VERSION = 'v2.2';
+export const PROMPT_VERSION = 'v2.3';
 
 /** カードのバッジに使う種類。表記をそろえるため、この中から選ばせる（どれにも当たらなければ「その他」） */
 export const KINDS = [
@@ -88,7 +88,7 @@ export const SYSTEM = `あなたは日本の通販サイトの商品情報を、
 # 規則
 1. 入力にある事実だけを使う。入力に無い数値・仕様・評判は書かない。
 2. brand: 「ブランド」欄の値をそのまま書く（括弧で英語表記が併記されていれば、どちらか一方）。ブランド欄が無ければ「メーカー」欄、それも無ければ空文字。ただし出典が Yahoo のブランドで、商品名から別の製品向けの互換品・対応品・交換部品と読めるとき（「対応」「互換」「用」など）は、その値は対象の製品名なので brand にせず空文字にする。
-3. name: 全角20字以内（英数字は半角で0.5字）。「ブランド＋商品の種類＋特徴1つ」の形。brand が空でなければ必ず含める。互換品・対応品は「◯◯用」と対象を書く。ゲーム・本・映像・音楽など作品名がある物は、作品名を訳さずそのまま入れる。型番は「型番」欄にあり、かつ8文字以下のときだけ入れてよい。宣伝文句・送料・ポイント・セール・検索用の語の羅列は入れない。
+3. name: 全角20字以内（英数字は半角で0.5字）。「ブランド＋商品の種類＋特徴1つ」の形。brand が空でなければ必ず含める。互換品・対応品は「◯◯用」と対象を書く。ゲーム・本・映像・音楽など作品名がある物は、作品名を訳さずそのまま入れる。型番は「型番」欄にあり、かつ8文字以下のときだけ入れてよい。KN95・N95・USB-C・Wi-Fi 6・IPX7 のような規格名は型番ではなく、買う人が比べる性能なので、商品名にあれば name か tags に必ず残す。宣伝文句・送料・ポイント・セール・検索用の語の羅列は入れない。
 4. kind: 一覧から最も近い種類を1つ選ぶ。どれにも当たらなければ「その他」。
 5. virtual: 形のある物でなければ true（レンタル、回線、データチャージ、ギフト券、ダウンロード版、保証・工事などのサービス）。
 6. accessory: 特定の製品・サービス専用の付属品・交換部品・追加チャージなら true。単体で使える物なら false。
@@ -178,9 +178,27 @@ export function brandForms(brand: string): string[] {
   return [...new Set(parts.map(norm).filter((x) => x.length >= 2))];
 }
 
+// 規格名：買う人が比べる性能。商品名にあれば、名前かタグに残っていること（KN95 → 「不織布マスク」のように消さない）
+const STANDARDS: [RegExp, string][] = [
+  // マスクの規格は 1 つにまとめる（検索用に「n95 kf94」と並べた商品名が多いので、どれか 1 つ残っていればよい）
+  [/(?<![A-Z0-9])(KN95|N95|KF94|FFP[23])(?![0-9])/, 'マスク規格'],
+  [/(?<![A-Z0-9])(USB ?)?TYPE ?C(?![A-Z0-9])|(?<![A-Z0-9])USB ?C(?![A-Z0-9])/, 'USB-C'], [/(?<![A-Z0-9])WIFI ?(6E|6|7)(?![0-9])/, 'Wi-Fi'], [/(?<![A-Z0-9])IPX?[0-8]{1,2}(?![0-9])/, 'IP'],
+];
+// 全角・大文字小文字・「-」「.」の違いをそろえる。語の区切り（空白）は残す
+const stdKey = (s: string) => s.normalize('NFKC').toUpperCase().replace(/[\-_・.]/g, '').replace(/\s+/g, ' ');
+export function standardsOf(s: string): string[] {
+  const k = stdKey(s);
+  return STANDARDS.filter(([re]) => re.test(k)).map(([, n]) => n);
+}
+
 /** 出力の検査。問題があれば理由を返す（空なら合格） */
 export function validate(info: AiInfo, f: Facts): string[] {
   const issues: string[] = [];
+  if (info.name) {
+    const kept = new Set(standardsOf([info.name, ...info.tags].join(' ')));
+    const lost = standardsOf(f.title).filter((s) => !kept.has(s));
+    if (lost.length) issues.push(`規格名が抜けた（${lost.join('・')}）`);
+  }
   if (!info.name) issues.push('名前が空');
   else if (width(info.name) > 20) issues.push(`名前が長い（${width(info.name)}字）`);
   if (!(KINDS as readonly string[]).includes(info.kind)) issues.push(`種類が一覧に無い（${info.kind}）`);
@@ -245,8 +263,6 @@ export interface Route { model: string; effort: Effort }
 export interface EnrichOptions {
   /** 難しい物を作り直すモデル。無ければ作り直さない */
   hard?: Route;
-  /** TRAP や S/A の候補（作り直しの対象） */
-  important?: boolean;
   /** 商品名・ジャンルからの性質の見当。AI の判定と食い違えば作り直す */
   guess?: { virtual: boolean; accessory: boolean };
   /** そのモデルを今日まだ使えるか（1 日のトークン上限） */
@@ -302,13 +318,12 @@ export function escalationReasons(info: AiInfo | null, issues: string[], o: Enri
   const r: string[] = [];
   if (!info || issues.length) r.push('検査');
   if (info?.confidence === 'low') r.push('確信が低い');
-  if (o.important) r.push('TRAP・S/A');
   if (info && o.guess && (o.guess.virtual !== info.virtual || o.guess.accessory !== info.accessory)) r.push('性質の判定が揺れる');
   return r;
 }
 
 /**
- * 1 商品分を作る。まず bulk のモデルで作り、検査に通らない・確信が低い・重要・性質の判定が揺れるときは
+ * 1 商品分を作る。まず bulk のモデルで作り、検査に通らない・確信が低い・性質の判定が揺れるときだけ
  * hard のモデルで 1 回だけ作り直す（今日の上限を超えていれば作り直さず bulk の結果を使う）。
  * hard が使えず検査にも通らなければ、bulk を medium で 1 回やり直す。それでも通らなければ
  * 名前は空（＝カードは元の商品名のまま）にして confidence を low にする。bulk が今日の上限を超えていれば作らない（null）。

@@ -1,6 +1,7 @@
 // 通販ドメイン：出品の突き合わせと集約（JAN で同じ商品をまとめ、エンジンの Collected にする）
 import { effective, type Collected, type Detail, type DetailKey, type SellerBest } from '../../engine/types';
 import type { Offer, ShopKey } from './adapters/types';
+import { packQty } from './pack';
 
 export const SHOP_LABEL: Record<ShopKey, string> = { a: 'Amazon', r: '楽天', y: 'Yahoo!' };
 
@@ -97,10 +98,15 @@ export function mergeDetail(offers: Offer[]): Detail | undefined {
 }
 
 /** 同じ JAN の出品を、ショップ別の最安と市場の目安価格にまとめる */
-export function aggregate(offers: Offer[]): Collected {
+export function aggregate(all: Offer[]): Collected {
+  // 同じ JAN でも、2 個セット・ケース売りの出品は別の物として比べる（混ぜると相場が上がり、1 個の出品が極端に安く見える）。
+  // 1 個の出品があればそれを、無ければいちばん多い個数の出品を使う
+  const { offers, qty } = pickPack(all);
   const center = median(offers.map((o) => o.price));
-  // 部品・付属品・まとめ売りなどの外れ値を落とす
-  const ok = center ? offers.filter((o) => o.price >= center * 0.45 && o.price <= center * 2.5) : [];
+  // 部品・付属品などの外れ値を落とす
+  const inBand = center ? offers.filter((o) => o.price >= center * 0.45 && o.price <= center * 2.5) : [];
+  // 個数が商品名から読めないまとめ売り：価格が「安い塊の 2〜6 倍ちょうど」の塊に分かれていれば、高い塊を落とす
+  const ok = dropMultiples(inBand);
   const byShop = new Map<ShopKey, Offer[]>();
   for (const o of ok) byShop.set(o.shop, [...(byShop.get(o.shop) ?? []), o]);
 
@@ -145,6 +151,49 @@ export function aggregate(offers: Offer[]): Collected {
     description: ok.find((o) => o.description)?.description,
     periods: ok.filter((o) => o.period).map((o) => ({ source: o.shop, ...o.period! })),
     past: scalePast(offers, shops),
-    detail: mergeDetail(ok)
+    detail: mergeDetail(ok),
+    ...(qty > 1 ? { packQty: qty } : {})
   };
+}
+
+/** 何個分かで出品を分け、比べる組を選ぶ */
+export function pickPack(all: Offer[]): { offers: Offer[]; qty: number } {
+  const groups = new Map<number, Offer[]>();
+  for (const o of all) {
+    const q = o.qty && o.qty > 1 ? o.qty : packQty(o.title);
+    groups.set(q, [...(groups.get(q) ?? []), o]);
+  }
+  if (groups.size === 0) return { offers: [], qty: 1 };
+  // いちばん多い塊を選ぶ。1 個の塊は、いちばん多い塊の半分以上あれば優先（1 個の出品で比べたいため）
+  const sorted = [...groups].sort((a, b) => b[1].length - a[1].length || a[0] - b[0]);
+  const one = groups.get(1);
+  const [qty, chosen] = one && one.length * 2 >= sorted[0][1].length ? [1, one] as const : sorted[0];
+  // 個数の読み違い（「180組／箱 1パック（5箱）」が 1、「18g×10袋」が 10 など）：値段がほぼ同じ塊は同じ物とみなして足す
+  const mid = median(chosen.map((o) => o.price))!;
+  const offers = [...chosen];
+  for (const [q, g] of groups) {
+    if (q === qty) continue;
+    const r = median(g.map((o) => o.price))! / mid;
+    if (r >= 0.7 && r <= 1.4) offers.push(...g);
+  }
+  return { offers, qty };
+}
+
+/**
+ * 価格が 2 つの塊に分かれ、高い塊の中央値が安い塊のほぼ整数倍（2〜6 倍、±12%）なら、高い塊をまとめ売りとみなして落とす。
+ * 1 店だけの大きな値下げ（安い塊が 1 件）は落とさない（本物の値下げを消さないため、安い塊が 2 件以上のときだけ）。
+ */
+export function dropMultiples(offers: Offer[]): Offer[] {
+  if (offers.length < 4) return offers;
+  const s = [...offers].sort((a, b) => a.price - b.price);
+  let cut = -1, gap = 1;
+  for (let i = 1; i < s.length; i++) {
+    const r = s[i].price / s[i - 1].price;
+    if (r > gap) { gap = r; cut = i; }
+  }
+  if (gap < 1.5 || cut < 2) return offers;
+  const lo = median(s.slice(0, cut).map((o) => o.price))!;
+  const hi = median(s.slice(cut).map((o) => o.price))!;
+  const k = Math.round(hi / lo);
+  return k >= 2 && k <= 6 && Math.abs(hi / lo - k) / k <= 0.12 ? s.slice(0, cut) : offers;
 }
