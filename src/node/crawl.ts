@@ -166,10 +166,20 @@ async function main() {
       const p = a.get(x.id)!, n = b.get(x.id)!;
       return `SCORES|#${x.id} ${p.tier}→${n.tier} S ${p.S.toFixed(1)}→${n.S.toFixed(1)} D ${x.m.D.toFixed(0)}→${n.D.toFixed(0)} Q ${x.m.Q.toFixed(0)} P ${x.m.P.toFixed(0)} V ${n.V.toFixed(0)} 割引 ${(x.m.real * 100).toFixed(0)}% 普段 ${x.m.usual}円 基準 ${x.m.usualSrc} 記録 ${recLabel(x.m.rec) ?? '-'} 加点 rec+${recBonus(x.m, cur).toFixed(1)} 円+${yenBonus(x.m, cur).toFixed(1)} | ${String(x.name).slice(0, 36)} | ${n.reason}`;
     };
-    const moved = items.filter((x) => a.get(x.id)!.tier !== b.get(x.id)!.tier)
-      .sort((x, y) => (ord.indexOf(a.get(x.id)!.tier) - ord.indexOf(b.get(x.id)!.tier)) - (ord.indexOf(a.get(y.id)!.tier) - ord.indexOf(b.get(y.id)!.tier)));
-    console.log(`SCORES|Tier が変わった ${moved.length} 件（上がった順）`);
-    for (const x of moved.slice(0, 60)) console.log(line(x));
+    // S の割引の幅（加点で小さな割引が S に入っていないか）
+    const sReal = items.filter((x) => b.get(x.id)!.tier === 'S').map((x) => x.m.real).sort((p, q) => p - q);
+    if (sReal.length) console.log(`SCORES|S ${sReal.length} 件の割引：最小 ${(sReal[0] * 100).toFixed(0)}%、中央値 ${(sReal[Math.floor(sReal.length / 2)] * 100).toFixed(0)}%、15% 未満 ${sReal.filter((r) => r < 0.15).length} 件`);
+    // 上がった・下がった：Tier の段数、同じなら総合点の差の大きい順
+    const step = (x: (typeof items)[number]) => ord.indexOf(a.get(x.id)!.tier) - ord.indexOf(b.get(x.id)!.tier);
+    const dS = (x: (typeof items)[number]) => b.get(x.id)!.S - a.get(x.id)!.S;
+    const moved = items.filter((x) => step(x) !== 0);
+    const up = moved.filter((x) => step(x) > 0).sort((x, y) => step(y) - step(x) || dS(y) - dS(x));
+    const down = moved.filter((x) => step(x) < 0).sort((x, y) => step(x) - step(y) || dS(x) - dS(y));
+    console.log(`SCORES|Tier が変わった ${moved.length} 件（上がった ${up.length}・下がった ${down.length}）`);
+    console.log('SCORES|上がった上位 10 件');
+    for (const x of up.slice(0, 10)) console.log(line(x));
+    console.log('SCORES|下がった上位 10 件');
+    for (const x of down.slice(0, 10)) console.log(line(x));
     const watch = (e.SCORES_WATCH ?? '').split(',').map(Number).filter(Boolean);
     if (watch.length) {
       console.log('SCORES|見張り（包装違いだった品目）');

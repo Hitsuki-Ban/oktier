@@ -130,6 +130,12 @@ describe('カードの短い理由', () => {
 });
 
 describe('最安の記録と加点', () => {
+  it('Tier の足切り（SminD・minD）は加点前の D で見る：割引 7% に +9 しても S にしない', () => {
+    const m = { D: 76, Q: 80, trap: null, usualSrc: 'history' as const, real: 0.07 };
+    expect(tierOf(m, 85)).toBe('S');           // 加点後の D だけで見ると S
+    expect(tierOf(m, 85, undefined, 67)).toBe('A'); // 加点前 67 < SminD 75
+    expect(tierOf(m, 85, undefined, 40)).toBe('C'); // 加点前 40 < minD 45
+  });
   const past = (days: number, price: number): [number, number][] => Array.from({ length: days }, (_, i) => [today - days + i, price]);
   it('記録の中で今より安い日が無ければ first、あれば何日ぶりか', () => {
     expect(recordOf(past(200, 10000), today, 9000)).toEqual({ since: 200, first: true });
@@ -138,16 +144,23 @@ describe('最安の記録と加点', () => {
     const h2 = past(60, 10000); h2[30][1] = 8800; // 30 日前
     expect(recordOf(h2, today, 9000)).toEqual({ since: 30, first: false });
   });
-  it('数円の揺れ（0.5% 未満）は同じ値段、記録が 14 日未満・直近 14 日以内に安い日があれば無し', () => {
+  it('数円の揺れ（0.5% 未満）は同じ値段、記録が 30 日未満・直近 30 日以内に安い日があれば無し', () => {
     const h = past(60, 10000); h[50][1] = 8990;
     expect(recordOf(h, today, 9000)).toEqual({ since: 60, first: true });
     expect(recordOf(past(10, 10000), today, 9000)).toBeUndefined();
+    // 記録が 25 日しか無い品は、今が最安でも「記録開始以来最安」と言わない
+    expect(recordOf(past(25, 10000), today, 9000)).toBeUndefined();
+    const h4 = past(120, 10000); h4[100][1] = 8800; // 20 日前に安い日
+    expect(recordOf(h4, today, 9000)).toBeUndefined();
     const h3 = past(60, 10000); h3[55][1] = 8000;
     expect(recordOf(h3, today, 9000)).toBeUndefined();
   });
   it('バッジの文言', () => {
     expect(recLabel({ since: 200, first: true })).toBe('史上最安');
     expect(recLabel({ since: 40, first: true })).toBe('記録開始以来最安');
+    // 記録の中に安い日が無くても、記録が 90 日以上あれば「90日最安」（ほぼ全品が約 120 日あるので、区別のため）
+    expect(recLabel({ since: 120, first: true })).toBe('90日最安');
+    expect(recLabel({ since: 180, first: true })).toBe('史上最安');
     expect(recLabel({ since: 120, first: false })).toBe('90日最安');
     expect(recLabel({ since: 37, first: false })).toBe('37日ぶり最安');
     expect(recLabel(undefined)).toBeUndefined();
@@ -156,7 +169,9 @@ describe('最安の記録と加点', () => {
     const m = { rec: { since: 200, first: true }, real: 0.2, usualSrc: 'history' as const, trap: null };
     expect(recBonus(m)).toBe(12);
     expect(recBonus({ ...m, rec: { since: 120, first: false } })).toBe(9);
-    expect(recBonus({ ...m, rec: { since: 14, first: false } })).toBe(3);
+    expect(recBonus({ ...m, rec: { since: 30, first: false } })).toBe(3);
+    expect(recBonus({ ...m, rec: { since: 120, first: true } })).toBe(9);
+    expect(recBonus({ ...m, rec: { since: 20, first: false } })).toBe(0);
     expect(recBonus({ ...m, usualSrc: 'market' })).toBe(0);
     expect(recBonus({ ...m, real: 0.03 })).toBe(0);
     expect(recBonus({ ...m, trap: { kind: 'hike', weeks: 1 } })).toBe(0);

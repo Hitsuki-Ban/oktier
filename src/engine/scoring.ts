@@ -31,7 +31,7 @@ export interface ScoringConfig {
 export const DEFAULT_SCORING: ScoringConfig = {
   // お得 D を重く。品質 Q は主に minQ（足切り）で効かせ、人気 P は軽く
   weights: { D: 0.5, Q: 0.1, P: 0.1, V: 0.3 },
-  bonus: { recAll: 12, rec90: 9, recMin: 3, recMinDays: 14, recMinReal: 0.05, yenFrom: 300, yenPerDecade: 4, yenMax: 8 },
+  bonus: { recAll: 12, rec90: 9, recMin: 3, recMinDays: 30, recMinReal: 0.05, yenFrom: 300, yenPerDecade: 4, yenMax: 8 },
   tier: { S: 78, SminD: 75, A: 65, B: 50, minQ: 35, minD: 45, minReviews: 1 },
   quality: { priorMean: 4.0, priorWeight: 200, floor: 3.6, span: 1.0 },
   trap: { hikeRatio: 1.1, hikeMinDays: 3, hikeMaxShare: 0.6, revertRatio: 0.97, listShown: 0.3, listReal: 0.05 },
@@ -103,15 +103,20 @@ export function recordOf(past: [number, number][], today: number, now: number, m
   if (past.length < minDays) return undefined;
   let last = -1;
   for (const [d, p] of past) if (p < now * 0.995 && d > last) last = d;
-  if (last < 0) return { since: today - past[0][0], first: true };
+  // 記録が minDays 日に満たないうちは、今が最安でも記録と言わない（バッジも加点も無し）
+  if (last < 0) return today - past[0][0] >= minDays ? { since: today - past[0][0], first: true } : undefined;
   const since = today - last;
   return since >= minDays ? { since, first: false } : undefined;
 }
 
-/** バッジの文言。史上最安・90日最安・◯日ぶり最安・記録開始以来最安 */
+/**
+ * バッジの文言。記録の中に今より安い日が無い（first）ときは、記録の長さで言い分ける：
+ * 180 日以上 → 史上最安、90 日以上 → 90日最安、30〜89 日 → 記録開始以来最安。
+ * 安い日があったときは 90 日以上前なら 90日最安、それより近ければ ◯日ぶり最安
+ */
 export function recLabel(r: Rec | undefined): string | undefined {
   if (!r) return undefined;
-  if (r.first) return r.since >= REC_ALL_DAYS ? '史上最安' : '記録開始以来最安';
+  if (r.first) return r.since >= REC_ALL_DAYS ? '史上最安' : r.since >= 90 ? '90日最安' : '記録開始以来最安';
   if (r.since >= 90) return '90日最安';
   return `${r.since}日ぶり最安`;
 }
@@ -120,10 +125,10 @@ export function recLabel(r: Rec | undefined): string | undefined {
 export function recBonus(m: Pick<Metrics, 'rec' | 'real' | 'usualSrc' | 'trap'>, cfg: ScoringConfig = DEFAULT_SCORING): number {
   const b = cfg.bonus;
   const r = m.rec;
-  if (!r || m.trap || m.usualSrc !== 'history' || m.real < b.recMinReal) return 0;
+  if (!r || m.trap || m.usualSrc !== 'history' || m.real < b.recMinReal || r.since < b.recMinDays) return 0;
   if (r.first && r.since >= REC_ALL_DAYS) return b.recAll;
   if (r.since >= 90) return b.rec90;
-  // 14 日ぶり → recMin、90 日に近づくほど rec90 へ
+  // recMinDays（30 日）ぶり → recMin、90 日に近づくほど rec90 へ
   return b.recMin + (b.rec90 - b.recMin) * Math.min(1, (r.since - b.recMinDays) / (90 - b.recMinDays));
 }
 
@@ -234,12 +239,16 @@ export function trendOf(past: [number, number][], today: number, now: number, tr
   return '横ばい';
 }
 
-export function tierOf(m: Pick<Metrics, 'D' | 'Q' | 'trap' | 'usualSrc' | 'real'>, S: number, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
+/**
+ * Tier。S は総合点（最安の記録の加点を含む）。足切り（SminD・minD・minQ）は加点前のお得 D で見る
+ * （加点で割引 7% の品が S に入らないように）。gateD を省けば m.D
+ */
+export function tierOf(m: Pick<Metrics, 'D' | 'Q' | 'trap' | 'usualSrc' | 'real'>, S: number, cfg: ScoringConfig = DEFAULT_SCORING, gateD = m.D): Tier {
   if (m.trap) return 'T';
   const c = cfg.tier;
-  let t: Tier = S >= c.S && m.D >= c.SminD ? 'S' : S >= c.A ? 'A' : S >= c.B ? 'B' : 'C';
+  let t: Tier = S >= c.S && gateD >= c.SminD ? 'S' : S >= c.A ? 'A' : S >= c.B ? 'B' : 'C';
   if (m.Q < c.minQ && (t === 'S' || t === 'A')) t = 'B';
-  if (m.D < c.minD) t = 'C';
+  if (gateD < c.minD) t = 'C';
   // 履歴がまだ無い品目は「本物の値下げ」と言い切れないので S にしない（実データで、セット違いの価格が S に入った）。
   // 相場より極端に安いものは、データの食い違いとみなして C に
   if (m.usualSrc === 'market') {
@@ -311,8 +320,8 @@ export function shortReason(reason: string): string {
 export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING): Map<number, Final> {
   const byGenre = new Map<string, number[]>();
   const base = (s: Scored) => 0.5 * s.m.D + 0.5 * s.m.Q;
-  // 最安の記録はお得 D に足す（同類比 V・Tier の足切り SminD・minD にも効く）
-  const boosted = items.map((it) => ({ ...it, m: { ...it.m, D: clamp(it.m.D + recBonus(it.m, cfg)) } }));
+  // 最安の記録はお得 D に足す（総合点と同類比 V に効く）。Tier の足切りと理由文は加点前の D で見る
+  const boosted = items.map((it) => ({ ...it, raw: it.m, m: { ...it.m, D: clamp(it.m.D + recBonus(it.m, cfg)) } }));
   for (const it of boosted) byGenre.set(it.genre, [...(byGenre.get(it.genre) ?? []), base(it)]);
 
   const w = cfg.weights;
@@ -326,10 +335,10 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
     const adj = it.ser === 'old' ? (it.m.real >= 0.3 ? -5 : -15) : it.ser === 'new' ? 5 : 0;
     const V = clamp(peer + adj);
     const S = w.D * it.m.D + w.Q * it.m.Q + w.P * it.m.P + w.V * V + yenBonus(it.m, cfg);
-    const tier = capTier(tierOf(it.m, S, cfg), it, cfg);
+    const tier = capTier(tierOf(it.m, S, cfg, it.raw.D), it, cfg);
     const reason = tier !== 'T' && it.virtual ? 'サービス・チャージ類（物の値下げではない）'
       : tier !== 'T' && it.accessory ? '特定の製品向けの付属品'
-      : reasonOf(it.m, it.ser, tier, it.reviews, cfg);
+      : reasonOf(it.raw, it.ser, tier, it.reviews, cfg);
     out.set(it.id, { V, S, D: it.m.D, tier, reason, short: shortReason(reason) });
   }
   return out;
