@@ -506,7 +506,8 @@ function antlion(btn) {
 }
 // 巣のチップの数：render() のチップと同じ数え方（サービス類の表示に合わせた品目のうち、TRAP 以外で巣にある物）。
 // 今のデータに無い商品や TRAP の id は数えない
-const nestCount = () => st.data.items.filter((it) => (st.virt || !it.vr) && it.t !== 'T' && st.voted.has(it.c.id)).length;
+// render() の巣チップと同じ数え方（実体なしの切り替え・予算の軸を効かせる）
+const nestCount = () => st.data.items.filter((it) => (st.virt || !it.vr) && it.t !== 'T' && capOk(it) && st.voted.has(it.c.id)).length;
 const ariLabel = (n) => `アリ（巣に保存）${n}件`;
 function vote(btn, id) {
   const on = !st.voted.has(id);
