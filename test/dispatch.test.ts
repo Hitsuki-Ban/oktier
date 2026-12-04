@@ -16,6 +16,11 @@ describe('crawl.yml を Worker の cron から起動する', () => {
     expect(skipReason([run(30, 'completed', 'schedule')], now)).toMatch(/30 分前.*schedule/);
   });
 
+  it('ブランチで動いている確かめ用の実行（enricheval・scores）は数えない', () => {
+    expect(skipReason([{ ...run(5, 'in_progress'), head_branch: 'feat/scoring' }, { ...run(10), head_branch: 'eval/v2.3' }, run(70)], now)).toBeNull();
+    expect(skipReason([{ ...run(5, 'in_progress'), head_branch: 'main' }], now)).toMatch(/in_progress/);
+  });
+
   it('トークンが無ければ何もしない', async () => {
     const f = vi.fn();
     vi.stubGlobal('fetch', f);
