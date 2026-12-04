@@ -77,7 +77,7 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'saleprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   const started = Date.now();
@@ -220,6 +220,12 @@ async function main() {
     for (const x of extra) { const k = fin.get(x.id)!.tier; t[k] = (t[k] ?? 0) + 1; }
     console.log(`DEALS|10 件の Tier ${JSON.stringify(t)}、2 店以上 ${extra.filter((x) => (x.shops ?? 1) >= 2).length} 件`);
     console.log(`DEALS|外部 API：${JSON.stringify(dom.usage?.() ?? {})}`);
+    return;
+  }
+
+  if (mode === 'saleprobe') {
+    const { saleProbe } = await import('./saleprobe');
+    await saleProbe(env, db, e as Record<string, string | undefined>, now);
     return;
   }
 
