@@ -280,6 +280,8 @@ button.off:active{transform:scale(.96);transition:transform 80ms var(--e-out)}
 .pt .bl{position:absolute;inset:0;display:flex;align-items:center;gap:4px;font-size:11px;font-weight:700;color:var(--sub);white-space:nowrap;opacity:0;pointer-events:none;transition:opacity 120ms var(--e-in)}
 .pt .bl s{text-decoration-thickness:1.5px}
 .pt .bl .bln{color:var(--ink);font-weight:900}
+/* 店名の行に重ねるのは「¥x お得」だけ（全幅で同じ形。札・価格・行の高さは動かさない） */
+.pt .bl .blw{display:none}
 .pt .sh{transition:opacity 120ms var(--e-in)}
 .pw.saved .pt .bl{opacity:1;transition-timing-function:var(--e-out)}
 .pw.saved .pt .sh,.pw.saved .pt .was{opacity:0}
@@ -287,14 +289,9 @@ button.off:active{transform:scale(.96);transition:transform 80ms var(--e-out)}
 .card.tT .pw.saved button.off{outline-color:#F5F2EA}
 @media (hover:hover){
   .pw:has(button.off:hover) .pt .bl{opacity:1;transition-timing-function:var(--e-out)}
-  .pw:has(button.off:hover) .pt .sh{opacity:0}
+  .pw:has(button.off:hover) .pt .sh,.pw:has(button.off:hover) .pt .was{opacity:0}
 }
-@keyframes osin{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
-/* 狭いカード：札は % のまま、店名の行に「¥x お得」を出す（価格が潰れないように） */
-@container (max-width:200px){
-  .pt .bl .blw{display:none}
-}
-@media (prefers-reduced-motion:reduce){.off .os{animation:none!important}}
+@media (prefers-reduced-motion:reduce){.pt .bl,.pt .sh{transition:none}}
 .off .num{font-size:16px}
 .gS .off .num{font-size:19px}
 .off s{font-size:11px;opacity:.8}
