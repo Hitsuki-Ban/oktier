@@ -28,7 +28,8 @@ const st = {
   virt: store.get('oktier.virt', false),
   voted: new Set(store.get('oktier.voted', [])),
   cOpen: false,
-  open: null       // 詳細を開いている商品の id（1 件だけ）
+  open: null,      // 詳細を開いている商品の id（1 件だけ）
+  calcOpen: false  // 詳細の「価格の計算」を開いているか（描き直しても保つ）
 };
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -217,6 +218,7 @@ function dtlHtml(it) {
     <p class="why${it.ax[1] < 35 || it.ser === 'old' || it.t === 'T' ? ' warn' : ''}">${esc(it.why)}</p>
     <div class="rows" role="group" aria-label="ショップ別の実質価格">${shopRows(it, shopsOf(c))}</div>
     ${graphHtml(it, T.line, hasHist)}
+    ${calcHtml(it)}
     <div class="axes">${ax}</div>
     ${ai.tags?.length ? `<div class="tags">${ai.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
     ${c.desc || ai.desc ? `<p class="desc">${esc(ai.desc || c.desc)}</p>` : ''}
@@ -225,6 +227,42 @@ function dtlHtml(it) {
     ${c.on ? `<p class="orig"><small>ショップでの商品名</small>${esc(c.on)}</p>` : ''}
   </div></section>`;
 }
+
+// ───────── 計算の内訳（詳細） ─────────
+// 実質価格（商品価格＋送料−ポイント）と、普段の価格をどこから出したか。分からない値は 0 円や確定値として見せない
+function usualBasis(c) {
+  const ub = c.ub;
+  const span = ub && ub.from != null ? `${md(ub.from)}〜${md(ub.to)}` : '';
+  const kp = ub?.kp ? `。うち ${ub.kp} 日分は Amazon の価格履歴（Keepa）で補った値` : '';
+  if (!ub) return c.us === 'history' ? { t: 'このサイトの価格記録の中央値', est: false } : { t: '他店の出品価格・ショップの通常価格から（履歴が足りないため）', est: true };
+  switch (ub.how) {
+    case 'win': return { t: `${span} の価格記録 ${ub.n} 日分の中央値${kp}`, est: false };
+    case 'all': return { t: `${span} の価格記録 ${ub.n} 日分の中央値（直近 7 日を除く）${kp}`, est: false };
+    case 'reg': return { t: 'ショップの通常価格（価格記録が足りないため）', est: true };
+    case 'mkt': return { t: '他店の出品価格の中央値＝相場（価格記録が足りないため）', est: true };
+    default: return { t: '比べる価格が無い（今の価格のまま。割引は 0% 扱い）', est: true };
+  }
+}
+function calcHtml(it) {
+  const c = it.c;
+  const rows = shopsOf(c);
+  const best = rows[0];
+  const u = usualBasis(c);
+  const real = Math.round((1 - best.eff / c.usual) * 100);
+  const shop = (r) => `<tr><th scope="row">${esc(r.nm)}</th><td>${yen(r.p)}</td><td>${r.sk ? (r.s ? '＋' + yen(r.s) : '無料') : `<span class="unk">${r.s ? '＋' + yen(r.s) + '（推定）' : '不明'}</span>`}</td>${st.pts ? `<td>${r.pt ? '−' + yen(r.pt) : '0'}</td>` : ''}<td><b>${yen(r.eff)}</b>${r.sk ? '' : r.s ? '<small>推定</small>' : '<small>以上</small>'}</td></tr>`;
+  return `<details class="calc"${st.calcOpen ? ' open' : ''}><summary>価格の計算</summary>
+    <table><caption>実質価格（${st.pts ? '商品価格＋送料−ポイント' : '商品価格＋送料。ポイントは除く'}）</caption>
+      <thead><tr><th scope="col">ショップ</th><th scope="col">価格</th><th scope="col">送料</th>${st.pts ? '<th scope="col">還元</th>' : ''}<th scope="col">実質</th></tr></thead>
+      <tbody>${rows.map(shop).join('')}</tbody></table>
+    <p class="cn">${st.pts ? 'ポイントは通常会員の付与見込み（キャンペーン分は含めない）。' : ''}送料は東京都宛ての目安。${rows.some((r) => !r.sk && r.s) ? '送料が「推定」の店は、ショップの条件から見積もった送料を足しています。' : ''}${rows.some((r) => !r.sk && !r.s) ? '<b>送料が「不明」の店は送料を足していないので、実際はもっと高くなります。</b>' : ''}</p>
+    <dl>
+      <dt>普段の価格${u.est ? '<em>推定</em>' : ''}</dt><dd><b>${yen(c.usual)}</b>：${esc(u.t)}</dd>
+      <dt>割引</dt><dd>普段 ${yen(c.usual)} に対して、今いちばん安い ${esc(best.nm)} の ${yen(best.eff)} → <b>${real > 0 ? `-${real}%` : '値下げなし'}</b></dd>
+      ${c.shown ? `<dt>ショップ表示の割引</dt><dd>-${c.shown}%${c.list ? `（参考価格 ${yen(c.list)} に対して）` : ''}。このサイトの判定には使っていません</dd>` : ''}
+    </dl></details>`;
+}
+
+document.addEventListener('toggle', (e) => { if (e.target.classList?.contains('calc')) st.calcOpen = e.target.open; }, true);
 
 // ───────── 価格のグラフ（詳細） ─────────
 // なぞる（マウス・指・矢印キー）と、その日の価格を出す。セール期間は帯、点線は普段の価格、点は今の価格。

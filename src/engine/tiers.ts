@@ -28,6 +28,7 @@ export interface Card {
   real: number;         // 実質割引率 %
   shown?: number;       // 表示割引率 %
   desc?: string;
+  ub?: { how: string; n: number; from?: number; to?: number; kp?: number };  // 普段の価格の出し方（kp = うち Amazon の価格履歴（Keepa）で補った日数）
   q?: number;           // 比べている出品が何個分か（2 以上のときだけ。カードに 1 個あたりの価格を出す）
 }
 
@@ -42,6 +43,8 @@ export function makeCard(p: {
   id: number; key: string; title: string; originalTitle?: string; image?: string; rootGenre: string; leafGenre?: string; firstSeen: number; now: number;
   rating?: number; reviews: number; rank?: number; sellers: SellerBest[]; links?: { label: string; url: string }[];
   hist: [number, number][]; m: Metrics; listPrice?: number; description?: string; packQty?: number;
+  /** 売り手の過去の価格（Keepa など）から埋めた日（日インデックス） */
+  filled?: Set<number>;
 }): Card {
   const pts = p.hist.map(([, v]) => v);
   const step = Math.max(1, Math.ceil(pts.length / 40));
@@ -49,6 +52,7 @@ export function makeCard(p: {
     id: p.id,
     key: p.key,
     n: p.title,
+    ...(p.m.ub ? { ub: { ...p.m.ub, ...(p.filled?.size && p.m.ub.from != null ? { kp: p.hist.filter(([d]) => d >= p.m.ub!.from! && d <= p.m.ub!.to! && p.filled!.has(d)).length } : {}) } } : {}),
     on: p.originalTitle && p.originalTitle !== p.title ? p.originalTitle : undefined,
     img: p.image,
     g: p.rootGenre,

@@ -187,13 +187,17 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   let hist = JSON.parse(p.hist) as [number, number][];
   hist = hist.filter(([x]) => x !== today && x > today - HIST_DAYS);
   // 売り手の過去の価格（Keepa の Amazon 履歴など）で、自前の記録が無い日を埋める。自前の記録が優先
+  const filled = new Set<number>();
   if (col.past?.length) {
     const have = new Set(hist.map(([x]) => x));
     for (const [t, price] of col.past) {
       const x = dayIndex(t);
-      if (x < today && x > today - HIST_DAYS && !have.has(x) && price > 0) { hist.push([x, price]); have.add(x); }
+      if (x < today && x > today - HIST_DAYS && !have.has(x) && price > 0) { hist.push([x, price]); have.add(x); filled.add(x); }
     }
     hist.sort((a, b) => a[0] - b[0]);
+    // 前の取得で埋めた日も数える（記録が Keepa の値と同じ日 = Keepa 由来）
+    const kv = new Map(col.past.map(([t, price]) => [dayIndex(t), price]));
+    for (const [x, price] of hist) if (kv.get(x) === price) filled.add(x);
   }
   hist.push([today, bestEff]);
 
@@ -215,7 +219,7 @@ export async function refresh(env: Env, d: Domain, productId: number) {
     id: p.id, key: p.item_key, title: ai?.name || p.title, originalTitle: p.title, image: col.image ?? p.image ?? undefined, rootGenre,
     leafGenre: col.leafGenre ?? p.leaf_genre ?? undefined, firstSeen: p.first_seen, now,
     rating: col.rating, reviews: col.reviews, rank, sellers: col.sellers, links: col.links, hist, m, listPrice: col.listPrice,
-    description: ai?.desc || col.description?.slice(0, 120), packQty: col.packQty
+    description: ai?.desc || col.description?.slice(0, 120), packQty: col.packQty, filled
   });
 
   const stmts: D1PreparedStatement[] = [
