@@ -368,7 +368,7 @@ function usualBasis(c) {
 }
 function baseBasis(ub, span, kp) {
   switch (ub.how) {
-    case 'stable': return { t: `直近 28 日のうち ${ub.n} 日（${span}）が今とほぼ同じ値段（−5〜+6%）なので、その値段が普段の価格`, est: false };
+    case 'stable': return { t: `直近 28 日のうち ${ub.n} 日（${span}）が今の値段とほぼ同じかそれより安いので、その日たちの値段が普段の価格`, est: false };
     case 'win': return { t: `${span} の価格記録 ${ub.n} 日分の中央値${kp}`, est: false };
     case 'all': return { t: `${span} の価格記録 ${ub.n} 日分の中央値（直近 7 日を除く）${kp}`, est: false };
     case 'reg': return { t: 'ショップの通常価格（価格記録が足りないため）', est: true };
