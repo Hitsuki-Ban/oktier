@@ -7,6 +7,7 @@ import {
   mergeEvent, nowSec, windows, type BuildRow, type PriorityLists, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
+import { addCodes } from './i18n/tiers';
 import { num } from './env';
 import { chunk, type Job } from './jobs';
 import { redact, SkipError } from './lib/http';
@@ -474,7 +475,7 @@ export async function buildAndStore(env: Env) {
 
   // まだ 1 件も無いうち（最初の取得前）は書き込まず、デモデータを出したままにする
   let prio: PriorityLists | null = null;
-  const tiersJson = results.length ? buildTiers(results, sale, now, { scoring: scoringOf(d), onPriority: (p) => { prio = p; } }) : null;
+  const tiersJson = results.length ? buildTiers(results, sale, now, { scoring: scoringOf(d), codes: addCodes, onPriority: (p) => { prio = p; } }) : null;
   if (tiersJson) await env.KV.put('tiers', tiersJson);
   // 次の巡回で優先して取り直す品（S・A・A のすぐ下の B）。値段が同じなら書き込みは増えないよう、中身が変わったときだけ書く。
   // 画面の Tier と食い違わないよう、取り直しのやり方（REFRESH_MODE）や組み立ての出どころ（巡回・管理用の組み立て）にかかわらず毎回そろえる
