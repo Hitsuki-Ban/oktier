@@ -16,7 +16,7 @@ import { computeMetrics, dayInfoOf, dropSolo, dropUntrusted, listCapOf, usualCap
 import { windows } from '../engine/sale';
 import { dayIndex } from '../engine/time';
 import { scoringOf } from '../domain';
-import { d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
+import { d1Bookmark, d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
 import { LocalD1, LocalKV, LocalQueue, packSql } from './localD1';
 
 const log = (msg: string) => console.log(redact(msg));
@@ -98,6 +98,8 @@ async function main() {
     return v && v.day === new Date().toISOString().slice(0, 10) ? v.n : 0; // UTC の日付
   })();
   log(`今日（UTC）の D1 書き込み: ${used} / ${budget} 行`);
+  // 戻すときの印（D1 Time Travel の bookmark）。この回が書き始める前の時点
+  log(`D1 の復元点（書き始める前）: ${await d1Bookmark(cf).catch((err) => `読めなかった（${redact(String(err)).slice(0, 120)}）`)}`);
   // 値段が変わらなかった取り直しは商品の行を書き直さず、取り直した時刻だけを crawl_state の 1 行（refresh_marks）に覚えている。
   // 手元では、その時刻を last_refresh に戻してから始める（次に取り直す品の順番がずれないように）
   const marks = new Map<number, number>();
@@ -109,6 +111,11 @@ async function main() {
     for (const [id, t] of marks) st.run(t, id, t);
     log(`取り直しの時刻だけの記録: ${marks.size} 件`);
   }
+  // この回の初めの優先の並び（終わったあとで、S/A の取り直し漏れを数える）
+  const prioAtStart = (() => {
+    const r = db.db.prepare("SELECT value FROM crawl_state WHERE key = 'priority'").get() as { value: string } | undefined;
+    return r ? (JSON.parse(r.value) as { S: number[]; A: number[] }) : null;
+  })();
   db.track();
 
   const kv = new LocalKV((k) => kvGet(cf, k));
@@ -124,6 +131,8 @@ async function main() {
     YAHOO_CALLS_PER_RUN: over('YAHOO_CALLS_PER_RUN'),
     ENRICH_PER_RUN: over('ENRICH_PER_RUN'),
     BUILD_LIMIT: over('BUILD_LIMIT'),
+    PRIORITY_SLOT: over('PRIORITY_SLOT'),
+    REFRESH_MODE: e.CRAWL_REFRESH === 'priority' ? 'priority' : 'legacy',
     JOB_BATCH: '10',
     DB: db as unknown as D1Database,
     KV: kv as unknown as KVNamespace,
@@ -481,7 +490,8 @@ async function main() {
   const today = () => new Date().toISOString().slice(0, 10); // D1 の無料枠は UTC の 0 時に戻る
   const skipped = { same: 0, marked: 0 };
   const flush = async (label: string) => {
-    const changes = db.takeChanges({ markMaxAge: MARK_MAX_AGE });
+    // legacy は前のやり方（変わった行はすべて書く）
+    const changes = env.REFRESH_MODE === 'priority' ? db.takeChanges({ markMaxAge: MARK_MAX_AGE }) : db.takeChanges({ keepAll: true });
     const { same, marks: newMarks } = db.lastTake;
     skipped.same += same; skipped.marked += newMarks.size;
     for (const [id, t] of newMarks) marks.set(id, t);
@@ -558,6 +568,16 @@ async function main() {
   // 1 回の更新件数と、1 件あたりの D1 書き込み
   const touched = (db.db.prepare('SELECT COUNT(*) AS n FROM products WHERE last_refresh >= ?').get(now) as { n: number }).n;
   log(`更新した品 ${touched} 件、1 件あたり D1 書き込み ${touched ? (written / touched).toFixed(2) : '-'} 行（送らなかった行：同じ中身 ${skipped.same}、取り直しの時刻だけ ${skipped.marked}）`);
+  if (prioAtStart && env.REFRESH_MODE === 'priority') {
+    // 優先枠に入るはずの S/A（S 全部と、枠に入る A）のうち、55 分より前のままの物
+    const slot = Number(env.PRIORITY_SLOT ?? 200);
+    const want = [...prioAtStart.S, ...prioAtStart.A].slice(0, slot);
+    const stale = want.filter((id) => {
+      const r = db.db.prepare('SELECT last_refresh AS t FROM products WHERE id = ?').get(id) as { t: number } | undefined;
+      return r && r.t < Date.now() / 1000 - 3300;
+    });
+    log(`S/A の取り直し漏れ: ${stale.length} / ${want.length} 件${stale.length ? `（例 ${stale.slice(0, 10).map((x) => `#${x}`).join(' ')}）` : ''}`);
+  }
   log(`完了（${Math.round((Date.now() - started) / 1000)} 秒、D1 書き込み ${written} 行）`);
 }
 

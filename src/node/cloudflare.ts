@@ -42,6 +42,14 @@ export async function d1ReadAll(c: CfConfig, table: string, where = '1', pageSiz
   }
 }
 
+/** D1 Time Travel の今の bookmark（戻すときの印。秘密ではない） */
+export async function d1Bookmark(c: CfConfig): Promise<string> {
+  const res = await call(c, `/d1/database/${c.d1Id}/time_travel/bookmark`, { method: 'GET' });
+  const j = (await res.json().catch(() => ({}))) as { success?: boolean; result?: { bookmark?: string } };
+  if (!res.ok || !j.success || !j.result?.bookmark) throw new Error(`HTTP ${res.status}`);
+  return j.result.bookmark;
+}
+
 export async function kvGet(c: CfConfig, key: string): Promise<string | null> {
   const res = await call(c, `/storage/kv/namespaces/${c.kvId}/values/${encodeURIComponent(key)}`, { method: 'GET' });
   if (res.status === 404) return null;

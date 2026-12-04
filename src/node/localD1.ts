@@ -101,7 +101,7 @@ export class LocalD1 {
    * 本番の last_refresh が markMaxAge 秒より新しければ送らず、marks（id → last_refresh）として返す（呼ぶ側がまとめて 1 行に覚える）
    */
   lastTake: { same: number; marks: Map<number, number> } = { same: 0, marks: new Map() };
-  takeChanges(opts: { markMaxAge?: number } = {}): { table: string; sql: string }[] {
+  takeChanges(opts: { markMaxAge?: number; keepAll?: boolean } = {}): { table: string; sql: string }[] {
     const out: { table: string; sql: string }[] = [];
     const marks = new Map<number, number>();
     let same = 0;
@@ -112,7 +112,7 @@ export class LocalD1 {
       if (!r) continue; // その後 REPLACE で置き換わった行
       const key = this.keyOf(tbl, r);
       const prev = this.synced.get(key);
-      if (prev && sameRow(prev, r)) { same++; continue; }
+      if (!opts.keepAll && prev && sameRow(prev, r)) { same++; continue; }
       if (prev && tbl === 'products' && opts.markMaxAge && sameRow(prev, r, 'last_refresh')
           && Number(r.last_refresh) - Number(prev.last_refresh) < opts.markMaxAge) {
         marks.set(Number(r.id), Number(r.last_refresh));

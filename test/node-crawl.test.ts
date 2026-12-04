@@ -177,10 +177,15 @@ describe('優先度つきの取り直し', () => {
     d.load('products', rows.map(([id, t]) => ({ id, item_key: `49000000000${id}`, title: 't', first_seen: 1, last_refresh: t, metrics: '{"real":0.1}' })));
     d.load('votes', [{ product_id: 3, voter: 'v', created_at: 1 }]);
     d.load('crawl_state', [{ key: 'priority', value: JSON.stringify({ S: [1, 2], A: [5, 6], border: [4] }) }]);
-    const env = { DB: d, REFRESH_PER_RUN: '10', PRIORITY_SLOT: '5' } as unknown as Env;
+    const env = { DB: d, REFRESH_PER_RUN: '10', PRIORITY_SLOT: '5', REFRESH_MODE: 'priority' } as unknown as Env;
     const p = await refreshPlan(env, now);
     // 2 は 30 分前なので取り直さない。6 は優先枠の外の A で 200 分前（3 時間を過ぎた）。8 は 100 分前なので 6 時間に届かない
     expect(p.all).toEqual([5, 3, 1, 4, 6, 7]);
     expect([p.hot, p.warm, p.rest, p.hotPool]).toEqual([4, 1, 1, 5]);
+    expect(p.hotKinds).toEqual({ S: 1, アリ: 1, 境のB: 1, A: 1 });
+    // legacy（切り替えで前のやり方に戻す）：優先枠を使わず、6 時間より前の物を古い順だけ
+    const old = await refreshPlan({ ...env, REFRESH_MODE: 'legacy' } as Env, now);
+    expect(old.all).toEqual([7]);
+    expect(old.mode).toBe('legacy');
   });
 });

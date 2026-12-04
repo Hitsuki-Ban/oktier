@@ -47,7 +47,7 @@ export async function scheduleCrawl(env: Env) {
   if (d.canCollect) {
     const ids = await refreshPlan(env);
     for (const c of chunk(ids.all, num(env.JOB_BATCH, 4))) jobs.push({ type: 'refresh', productIds: c });
-    console.log(`取り直し: 優先枠 ${ids.hot} 件・残りの A ${ids.warm} 件・そのほか ${ids.rest} 件（優先枠の候補 ${ids.hotPool} 件）`);
+    console.log(`取り直し（${ids.mode}）: 優先枠 ${ids.hot} 件 ${JSON.stringify(ids.hotKinds)}・残りの A ${ids.warm} 件・そのほか ${ids.rest} 件（優先枠の候補 ${ids.hotPool} 件）`);
   }
   await sendAll(env, jobs);
   return { queued: jobs.length };
@@ -65,10 +65,23 @@ const PRIORITY_KEY = 'priority';
  */
 export async function refreshPlan(env: Env, now = nowSec()) {
   const limit = num(env.REFRESH_PER_RUN, 200);
-  const raw = await getState(env, PRIORITY_KEY);
+  const legacy = env.REFRESH_MODE !== 'priority';
+  let raw = legacy ? null : await getState(env, PRIORITY_KEY);
+  if (!legacy && !raw) {
+    // まだ並びが無い（priority にして最初の回）：今の行から組み立てと同じ計算で作る（KV には置かない）
+    let made: PriorityLists | null = null;
+    const rows = await buildRows(env, now);
+    if (rows.length) buildTiers(rows, null, now, { scoring: scoringOf(domainFrom(env)), onPriority: (x) => { made = x; } });
+    if (made) {
+      const m = made as PriorityLists;
+      raw = JSON.stringify({ S: m.S, A: m.A, border: m.border });
+      await setState(env, PRIORITY_KEY, raw);
+    }
+  }
   const p = raw ? (JSON.parse(raw) as { S: number[]; A: number[]; border: number[] }) : { S: [], A: [], border: [] };
-  const { results: voted } = await env.DB.prepare('SELECT DISTINCT product_id AS id FROM votes').all<{ id: number }>();
+  const { results: voted } = legacy ? { results: [] as { id: number }[] } : await env.DB.prepare('SELECT DISTINCT product_id AS id FROM votes').all<{ id: number }>();
   const slot = num(env.PRIORITY_SLOT, 200);
+  const vset = new Set(voted.map((v) => v.id));
   const hotPool = [...new Set([...p.S, ...voted.map((v) => v.id), ...p.border, ...p.A])].slice(0, slot);
   const hotSet = new Set(hotPool);
   const warmPool = p.A.filter((id) => !hotSet.has(id));
@@ -92,7 +105,12 @@ export async function refreshPlan(env: Env, now = nowSec()) {
     .bind(now - 6 * 3600, now - 3300, limit)
     .all<{ id: number }>();
   const rest = results.map((r) => r.id).filter((id) => !taken.has(id)).slice(0, limit - taken.size);
-  return { all: [...hot, ...warm, ...rest], hot: hot.length, warm: warm.length, rest: rest.length, hotPool: hotPool.length };
+  // 優先枠の内訳（S / アリ付き / A のすぐ下の B / 上位 A）。1 件が複数に当たるときは前の方で数える
+  const sSet = new Set(p.S), bSet = new Set(p.border);
+  const kindOf = (id: number) => (sSet.has(id) ? 'S' : vset.has(id) ? 'アリ' : bSet.has(id) ? '境のB' : 'A');
+  const hotKinds: Record<string, number> = { S: 0, アリ: 0, 境のB: 0, A: 0 };
+  for (const id of hot) hotKinds[kindOf(id)]++;
+  return { all: [...hot, ...warm, ...rest], hot: hot.length, warm: warm.length, rest: rest.length, hotPool: hotPool.length, hotKinds, mode: legacy ? 'legacy' : 'priority' };
 }
 
 // ───────────────────────── Queue: 1 件ずつ処理 ─────────────────────────
@@ -457,7 +475,7 @@ export async function buildAndStore(env: Env) {
   const tiersJson = results.length ? buildTiers(results, sale, now, { scoring: scoringOf(d), onPriority: (p) => { prio = p; } }) : null;
   if (tiersJson) await env.KV.put('tiers', tiersJson);
   // 次の巡回で優先して取り直す品（S・A・A のすぐ下の B）。値段が同じなら書き込みは増えないよう、中身が変わったときだけ書く
-  if (prio) {
+  if (prio && env.REFRESH_MODE === 'priority') {
     const p = prio as PriorityLists;
     const v = JSON.stringify({ S: p.S, A: p.A, border: p.border });
     if ((await getState(env, PRIORITY_KEY)) !== v) await setState(env, PRIORITY_KEY, v);
