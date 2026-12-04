@@ -258,7 +258,7 @@ function miniSpark(it) {
   const c = it.c;
   if (c.us !== 'history' || c.h.length < 3) return '';
   const sp = sparkPaths(c);
-  return `<span class="ms" style="color:${it.t === 'T' ? '#F5B400' : LINE[it.t]}" aria-hidden="true"><svg viewBox="0 0 100 30" preserveAspectRatio="none"><path d="${sp.u}" fill="none" stroke="#C9C3B5" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>${c.rec ? recBadge(c.rec) : HOT.has(c.tr) ? `<b>${esc(c.tr)}</b>` : ''}</span>`;
+  return `<span class="ms" style="color:${it.t === 'T' ? '#F5B400' : LINE[it.t]}" aria-hidden="true"><svg viewBox="0 0 100 30" preserveAspectRatio="none">${c.wk ? '' : `<path d="${sp.u}" fill="none" stroke="#C9C3B5" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>`}<path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>${c.rec ? recBadge(c.rec) : HOT.has(c.tr) ? `<b>${esc(c.tr)}</b>` : ''}</span>`;
 }
 
 function render() {
@@ -319,7 +319,7 @@ function render() {
 function sparkHtml(c, color) {
   const sp = sparkPaths(c);
   // wk = 普段の価格の根拠が弱い品。「普段」の値と線は出さない
-  return `<div class="spark" style="color:${color}"><div class="sl"><b>${esc(c.rec || c.tr)}</b>${c.wk ? '' : `<span>普段 ${yen(c.usual)}</span>`}</div>
+  return `<div class="spark" style="color:${color}"><div class="sl"><b>${c.wk ? '' : esc(c.rec || c.tr)}</b>${c.wk ? '' : `<span>普段 ${yen(c.usual)}</span>`}</div>
     <span class="sv"><svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">${c.wk ? '' : `<path d="${sp.u}" fill="none" stroke="#B8B2A3" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>`}<path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><span class="dot" style="top:${sp.top};background:${color}"></span></span></div>`;
 }
 
@@ -435,7 +435,7 @@ function graphHtml(it, color, hasHist) {
   const minP = Math.min(...pts.map((x) => x.p));
   const minQ = pts.find((x) => x.p === minP);
   const label = `価格の推移。今 ${yen(now)}、${c.wk ? '' : `普段 ${yen(c.usual)}、`}記録の最安 ${yen(minP)}${minQ.dated ? `（${md(minQ.d)}）` : ''}。左右の矢印キーで日ごとの価格`;
-  return `<div class="gr" style="color:${color}" data-n="${pts.length}"><div class="gl"><b>${esc(c.rec || c.tr)}</b>${c.wk ? '' : `<span>普段 ${yen(c.usual)}</span>`}</div>
+  return `<div class="gr" style="color:${color}" data-n="${pts.length}"><div class="gl"><b>${c.wk ? '' : esc(c.rec || c.tr)}</b>${c.wk ? '' : `<span>普段 ${yen(c.usual)}</span>`}</div>
     <div class="gp" tabindex="0" role="slider" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="${pts.length - 1}" aria-valuenow="${pts.length - 1}" aria-valuetext="今 ${yen(now)}"
       data-pts='${JSON.stringify(pts.map((q) => [q.dated ? md(q.d) : '', q.p, +X(q.d).toFixed(2), +((Y(q.p) / 40) * 100).toFixed(1)]))}'>
       <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${band}${c.wk ? '' : `<path d="M0 ${Y(c.usual).toFixed(2)} H100" class="gu"/>`}<path d="${line}" class="gline"/></svg>

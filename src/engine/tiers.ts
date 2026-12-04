@@ -117,8 +117,8 @@ export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: 
   for (const t of ORDER) {
     for (const x of interleave(items.filter((i) => i.tier === t)).slice(0, CAP[t])) {
       const ax = [x.D, x.m.Q, x.m.P, x.V].map(Math.round);
-      // 普段の価格の根拠が弱い品：割引率と最安の記録を出さない（wk = 画面で「普段」も出さない）
-      const card = x.weak ? (() => { const c = JSON.parse(x.card) as Record<string, unknown>; c.real = 0; c.wk = 1; delete c.rec; return JSON.stringify(c); })() : x.card;
+      // 普段の価格の根拠が弱い品：割引率・最安の記録・値動きの見出しを出さない（wk = 画面で「普段」も出さない）
+      const card = x.weak ? (() => { const c = JSON.parse(x.card) as Record<string, unknown>; c.real = 0; c.wk = 1; delete c.rec; delete c.tr; return JSON.stringify(c); })() : x.card;
       parts.push(
         `{"t":"${t}","s":${Math.round(x.S)},"why":${JSON.stringify(x.reason)},"w":${JSON.stringify(x.short)},"ax":[${ax}],"ser":${JSON.stringify(x.ser)},"v":${x.votes},"vr":${x.virtual ? 1 : 0},"c":${card},"ai":${x.ai ?? 'null'}}`
       );

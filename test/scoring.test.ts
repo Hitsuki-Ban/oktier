@@ -405,9 +405,9 @@ describe('普段の価格の根拠が弱い品（割引を出さず、ランク�
     expect(off.get(1)!.weak).toBeUndefined();
   });
   it('カードは real 0・wk 1 にし、最安の記録を外す', () => {
-    const card = { n: 'x', real: 40, rec: '過去最安', sh: [{ nm: 'A' }] };
+    const card = { n: 'x', real: 40, rec: '過去最安', tr: '直近で急落', sh: [{ nm: 'A' }] };
     const out = JSON.parse(bt([{ id: 1, genre: 'g', metrics: JSON.stringify(m0), card: JSON.stringify(card), ai: null, ser: null, reviews: 0, votes: 0 }], null, 1));
     const c = out.items[0].c;
-    expect([c.real, c.wk, c.rec]).toEqual([0, 1, undefined]);
+    expect([c.real, c.wk, c.rec, c.tr]).toEqual([0, 1, undefined, undefined]);
   });
 });
