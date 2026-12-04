@@ -13,6 +13,18 @@ on:
         description: crawl（巡回＋組み立て）/ build（組み立てだけ）/ dry（実キーで巡回するが D1・KV に書かない）/ probe（D1・KV の読み書きの確認だけ）/ enricheval（AI 補足 v2 を 30 件で、旧版・モデル別・振り分けと比べる。書かない）/ offers（「相場と差が大きすぎる」品目の出品をそのまま出す。書かない）/ scores（前の採点と今の採点で Tier を比べる。書かない）/ stats（scores と同じ集計を D1 を読むだけで出す。Keepa・Yahoo! を呼ばない。書かない）
         required: true
         default: crawl
+      refresh:
+        description: crawl・dry だけ：取り直しのやり方。priority（優先枠・書き込みを減らす）/ legacy（前のやり方）。空ならリポジトリ変数 CRAWL_REFRESH、それも無ければ priority
+        required: false
+        default: ''
+      yahoo_calls:
+        description: crawl・dry だけ：1 回の Yahoo! の呼び出しの上限。空ならリポジトリ変数 CRAWL_YAHOO_CALLS_PER_RUN、それも無ければ 800
+        required: false
+        default: ''
+      refresh_per_run:
+        description: crawl・dry だけ：1 回に取り直す上限。空ならリポジトリ変数 CRAWL_REFRESH_PER_RUN、それも無ければ 650
+        required: false
+        default: ''
       eval_ids:
         description: enricheval だけ：比べる品目（「id:組,id:組…」）。空なら 6 組から選ぶ
         required: false
@@ -51,11 +63,14 @@ jobs:
           CRAWL_MODE: ${{ inputs.mode || 'crawl' }}
           # 1 回の上限。D1 の書き込み（無料枠 10 万行/日）と Keepa（20 トークン/分）に合わせる
           CRAWL_MINUTES: '45'
-          CRAWL_REFRESH_PER_RUN: '450'
+          CRAWL_REFRESH: ${{ inputs.refresh || vars.CRAWL_REFRESH || 'priority' }}
+          CRAWL_REFRESH_PER_RUN: ${{ inputs.refresh_per_run || vars.CRAWL_REFRESH_PER_RUN || '650' }}
           CRAWL_DISCOVER_GENRES_PER_RUN: '6'
           CRAWL_DISCOVER_WORDS_PER_GENRE: '2'
           CRAWL_DEALS_PER_RUN: '20'
-          CRAWL_YAHOO_CALLS_PER_RUN: '600'
+          CRAWL_YAHOO_CALLS_PER_RUN: ${{ inputs.yahoo_calls || vars.CRAWL_YAHOO_CALLS_PER_RUN || '800' }}
+          # 毎時取り直す優先枠（S 全部・アリ・A のすぐ下の B・A の上位）
+          CRAWL_PRIORITY_SLOT: '225'
           CRAWL_ENRICH_PER_RUN: '60'
           CRAWL_BUILD_LIMIT: '20000'
           D1_WRITES_PER_DAY: '85000'

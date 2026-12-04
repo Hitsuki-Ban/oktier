@@ -109,6 +109,13 @@ export function interleave<T extends { genre: string; S: number }>(xs: T[]): T[]
   return out;
 }
 
+/** 優先して取り直す品の並び（S 全部、A は総合点の高い順、A のすぐ下の B を総合点の高い順に border 件） */
+export interface PriorityLists { at: number; S: number[]; A: number[]; border: number[] }
+export function priorityLists(xs: { id: number; tier: Tier; S: number }[], at: number, border = 50): PriorityLists {
+  const by = (t: Tier) => xs.filter((x) => x.tier === t).sort((a, b) => b.S - a.S).map((x) => x.id);
+  return { at, S: by('S'), A: by('A'), border: by('B').slice(0, border) };
+}
+
 /** 作った時のカードを、今の決まりに合わせて直す（取り直しを待たずに効かせる）
  *  - 普段の価格の根拠が弱い品（wk）：割引は出すが「?」付きの参考扱い。最安の記録・値動きの見出しは出さない
  *  - 量あたりの価格：入れ物の大きさ（スーツケースの 40L など）なら外す（contentShown） */
@@ -125,12 +132,13 @@ function patchCard(x: { card: string; ai: string | null; weak?: string; resale?:
   return JSON.stringify(c);
 }
 
-export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: number, opts: { demo?: boolean; scoring?: ScoringConfig } = {}): string {
+export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: number, opts: { demo?: boolean; scoring?: ScoringConfig; onPriority?: (p: PriorityLists) => void } = {}): string {
   const parsed = rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics }));
   const fin = finalize(parsed.map((r) => ({
     id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale
   })), opts.scoring ?? DEFAULT_SCORING);
   const items = parsed.map((r) => ({ ...r, ...fin.get(r.id)! }));
+  opts.onPriority?.(priorityLists(items, updatedAt));
   const parts: string[] = [];
   for (const t of ORDER) {
     for (const x of interleave(items.filter((i) => i.tier === t)).slice(0, CAP[t])) {
