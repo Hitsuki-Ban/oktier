@@ -77,3 +77,4 @@ export function unitPrice(price: number, c: Content): { per: string; yen: number
   const yen = (price / c.n) * base;
   return { per: `${base}${c.u}`, yen: yen < 10 ? Math.round(yen * 10) / 10 : Math.round(yen) };
 }
+

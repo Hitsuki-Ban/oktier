@@ -64,10 +64,21 @@ function kindBtn(it, cls = '') {
   const col = CATS[cat] ?? CATS['その他'];
   return `<button type="button" class="kind${cls}" data-flt="${esc(cat)}" style="--kb:${col.bg};--kf:${col.fg}" aria-label="${esc(kind)}（${esc(cat)}で絞り込む）">${esc(kind)}</button>`;
 }
+// ml・g が中身の量の種類だけ量あたりを出す（src/engine/content.ts の contentShown と同じ。古いカードもここで止める）
+const CONSUMABLE_KINDS = new Set([
+  '日用品', '洗剤', '食品', '飲料', 'お酒', 'サプリメント', '化粧品', 'ヘアケア', 'ボディケア', '医薬品', 'ベビー用品', 'ペット用品'
+]);
+const CONSUMABLE_WORDS = /食品|飲料|ドリンク|水|茶|コーヒー|ジュース|酒|ビール|ワイン|調味料|油|米|麺|菓子|スナック|洗剤|柔軟剤|漂白|シャンプー|コンディショナー|トリートメント|ボディ|ソープ|石けん|石鹸|化粧|スキンケア|乳液|ローション|美容液|クリーム|日焼け止め|サプリ|プロテイン|医薬|フード|おやつ|消臭|芳香|入浴剤|歯磨|洗口|殺虫|虫よけ/;
+const amountOk = (c, it) => {
+  const k = it?.ai?.kind;
+  if (k && k !== 'その他') return CONSUMABLE_KINDS.has(k) || CONSUMABLE_WORDS.test(k);
+  return CONSUMABLE_WORDS.test(c.leaf || c.n || '');
+};
 // 中身の量あたりの価格（src/domains/shopping/unit.ts の unitPrice と同じ決め方）。ml・g は 100 あたり、枚・錠などは 1 あたり
-function unitOf(c, price) {
+function unitOf(c, price, it) {
   const ct = c.ct;
   if (!ct || !(ct.n > 0) || !(price > 0)) return '';
+  if ((ct.u === 'ml' || ct.u === 'g') && !amountOk(c, it)) return '';
   let base = ct.u === 'ml' || ct.u === 'g' ? 100 : 1;
   while ((price / ct.n) * base < 1 && base < 1000) base *= 10;
   if (ct.n < base / 10) return '';
@@ -75,7 +86,7 @@ function unitOf(c, price) {
   return `${base}${ct.u}あたり ¥${v < 10 ? (Math.round(v * 10) / 10).toLocaleString('ja-JP') : Math.round(v).toLocaleString('ja-JP')}`;
 }
 // カードの店名の横：中身の量が分かれば量あたり、まとめ売りなら 1 個あたり
-const perOf = (c, price) => unitOf(c, price) || (c.q ? `${c.q}個・1個 ¥${Math.round(price / c.q).toLocaleString('ja-JP')}` : '');
+const perOf = (c, price, it) => unitOf(c, price, it) || (c.q ? `${c.q}個・1個 ¥${Math.round(price / c.q).toLocaleString('ja-JP')}` : '');
 const votes = (it) => it.v + (st.voted.has(it.c.id) ? 1 : 0);
 const off = (c) => Math.max(0, c.real);
 
@@ -176,7 +187,7 @@ function shopRows(it, rows, mouseOnly = false) {
   const shops = rows.map((r, i) =>
     `<a class="row${i === 0 ? ' best' : ''}" href="${safeUrl(r.u)}" target="_blank" rel="noopener sponsored"${ti}>
       <span class="rn"><span class="rs">${esc(r.nm)}</span>${i === 0 ? '<em class="lo">表示中</em>' : ''}${r.sk ? '' : '<em>送料目安</em>'}</span>
-      <span class="rp">${unitOf(it.c, r.eff) ? `<small class="ru">${unitOf(it.c, r.eff)}</small>` : ''}<span class="num">${yen(r.eff)}</span>${ARROW}</span></a>`).join('');
+      <span class="rp">${unitOf(it.c, r.eff, it) ? `<small class="ru">${unitOf(it.c, r.eff, it)}</small>` : ''}<span class="num">${yen(r.eff)}</span>${ARROW}</span></a>`).join('');
   const extra = (it.c.ex ?? []).map(({ nm, u }) =>
     `<a class="row sub" href="${safeUrl(u)}" target="_blank" rel="noopener"${ti}><span class="rn">${esc(nm)}</span><span class="rp">で検索${ARROW}</span></a>`).join('');
   return `${shops}${extra}<p class="cap">${st.pts ? 'ポイント・送料込みの実質価格' : '送料込み・ポイント除く'}</p>`;
@@ -228,7 +239,7 @@ function cardHtml(it) {
     <div class="pw${st.sv.has(c.id) ? ' saved' : ''}" style="--pl:${[...yen(best.eff)].length}">
       <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}${off(c) >= 1 ? `、実質${off(c)}%安い` : ''}。店舗別の価格と詳しい情報を${open ? '閉じる' : '開く'}">
         <span class="pt"><small class="sh"><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 && !mori ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}</small>${mori}${save ? `<small class="bl" aria-hidden="true"><span class="blw">普段 <s>${yen(c.usual)}</s></span><b class="bln">${yen(save)} お得</b></small>` : ''}</span>
-        ${perOf(c, best.eff) ? `<span class="pu">${perOf(c, best.eff)}</span>` : ''}
+        ${perOf(c, best.eff, it) ? `<span class="pu">${perOf(c, best.eff, it)}</span>` : ''}
         <span class="pb"><b class="num">${yen(best.eff)}</b><span class="osp" aria-hidden="true"></span>${CHEV}</span>
       </button>
       ${offHtml(it, save)}
