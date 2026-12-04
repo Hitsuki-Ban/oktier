@@ -239,7 +239,7 @@ async function main() {
     const fresh = new Map<number, It>();
     let i = 0;
     // 名指しで確かめる品（候補に入っていなくても取り直す）
-    const show: number[] = String(e.STRONG_SHOW ?? '955,1517,319,1831').split(',').map(Number).filter(Boolean);
+    const show: number[] = String(e.STRONG_SHOW ?? '955,1517,319,1831,2265').split(',').map(Number).filter(Boolean);
     const picked = cand.slice(0, max);
     const extra = base.filter((it) => show.includes(it.id) && !picked.some((x) => x.id === it.id));
     console.log(`STRONG|名指し ${show.map((id) => `#${id}`).join(' ')}（うち候補の外 ${extra.length} 件、一覧に無い ${show.filter((id) => !base.some((x) => x.id === id)).length} 件）`);
@@ -305,6 +305,8 @@ async function main() {
     }
     // 服・バッグ・靴で根拠が Amazon だけ・割引 50% 以上・Amazon 本体でない品は B まで（この規則が無ければどうだったか）
     const noAmz = run({ fashionAmzReal: 9 });
+    const thin = its.filter((it) => f.get(it.id)!.weak === 'amzThin');
+    console.log(`STRONG|1 店・割引 70% 以上で Amazon 本体の裏付けが足りない（疑わしい割引）：${thin.length} 件（Keepa の裏付けなし ${thin.filter((it) => !it.m.ev).length}・あり ${thin.filter((it) => it.m.ev).length}）。案なしで S/A だった ${thin.filter((it) => 'SA'.includes(off.get(it.id)!.tier)).length} 件`);
     const hit = its.filter((it) => 'SA'.includes(noAmz.get(it.id)!.tier) && f.get(it.id)!.tier === 'B');
     console.log(`STRONG|服など・Amazon だけ・50% 以上・本体でない → B：${hit.length} 件（S から ${hit.filter((it) => noAmz.get(it.id)!.tier === 'S').length}・A から ${hit.filter((it) => noAmz.get(it.id)!.tier === 'A').length}）`);
     for (const it of hit) console.log(`STRONG|  B に #${it.id} ${noAmz.get(it.id)!.tier}→B ${label(it)} 割引 ${pct(it.m.real)} 本体 ${it.m.ev?.body ? 'はい' : it.m.ev ? 'いいえ' : '不明'} | ${it.name.slice(0, 30)}`);
@@ -312,7 +314,7 @@ async function main() {
       const it = its.find((x) => x.id === id);
       if (!it) { console.log(`STRONG|  名指し #${id}：組み立ての対象に無い（3 日以上取り直していない・カードが無いなど）`); continue; }
       const x = it.m.ev;
-      console.log(`STRONG|  名指し #${id} ${label(it)} 判定 ${f.get(id)!.tier}（規則なしなら ${noAmz.get(id)!.tier}・案なし ${off.get(id)!.tier}）割引 ${pct(it.m.real)} 店 ${it.shops} 売り手 ${it.amzOnly ? 'Amazon だけ' : 'Amazon だけではない'} 本体 ${x?.body ? 'はい' : x ? 'いいえ' : '不明'} 服など ${it.fashion ? 'はい' : 'いいえ'} 十分な履歴 ${f.get(id)!.strong ? 'はい' : 'いいえ'}${x ? `、${facts(it)}` : ''} 取り直し ${fresh.has(id) ? 'した' : 'せず'} | ${it.name.slice(0, 30)}`);
+      console.log(`STRONG|  名指し #${id} ${label(it)} 判定 ${f.get(id)!.tier}（規則なしなら ${noAmz.get(id)!.tier}・案なし ${off.get(id)!.tier}）割引 ${pct(it.m.real)} 店 ${it.shops} 売り手 ${it.amzOnly ? 'Amazon だけ' : 'Amazon だけではない'} 本体 ${x?.body ? 'はい' : x ? 'いいえ' : '不明'} 120 日の裏付け ${x?.in120 ?? '-'} 日 ${f.get(id)!.weak ? `疑わしい割引（${f.get(id)!.weak}）` : ''} 服など ${it.fashion ? 'はい' : 'いいえ'} 十分な履歴 ${f.get(id)!.strong ? 'はい' : 'いいえ'}${x ? `、${facts(it)}` : ''} 取り直し ${fresh.has(id) ? 'した' : 'せず'} | ${it.name.slice(0, 30)}`);
     }
     for (const n of [10, 20, 50]) {
       const g = run({ sMinReviews: n });

@@ -593,3 +593,33 @@ describe('服・バッグ・靴で根拠が Amazon だけ・割引 50% 以上は
     expect(capTier('C', { m, shops: 1, fashion: true, amzOnly: true })).toBe('C');
   });
 });
+
+import { thinAmz, weakEvidence as weakEv2, finalize as fin2 } from '../src/engine/scoring';
+describe('PR #47 の最終：服などの A のレビュー 10 件、1 店で 70% 以上の裏付け', () => {
+  const ev = { n: 62, own: 62, in: 50, d30: 4, d90: 12, d180: 20, rc: 300, r: 4.5, body: true, in120: 40 };
+  const m = { usual: 10000, usualSrc: 'history', ub: { how: 'win', n: 62, from: 1, to: 62 }, low: 5000, high: 12000, histDays: 120, real: 0.6, D: 95, Q: 80, P: 60, trap: null, trend: '', ev } as Metrics;
+  it('服・バッグ・靴で 1 店・割引 50% 以上は、A にもレビュー 10 件以上（カードと Keepa の多い方）', () => {
+    const few = { ...m, ev: { ...ev, rc: 3 } };
+    expect(capTier('A', { m: few, shops: 1, fashion: true, reviews: 3 })).toBe('B');
+    expect(capTier('A', { m: few, shops: 1, fashion: true, reviews: 10 })).toBe('A');     // カードの件数で足りる
+    expect(capTier('A', { m: { ...m, ev: { ...ev, rc: 10 } }, shops: 1, fashion: true, reviews: 1 })).toBe('A'); // Keepa の件数で足りる
+    expect(capTier('A', { m: { ...few, real: 0.49 }, shops: 1, fashion: true, reviews: 3 })).toBe('A');
+    expect(capTier('A', { m: few, shops: 2, fashion: true, reviews: 3 })).toBe('A');
+    expect(capTier('A', { m: few, shops: 1, reviews: 3 })).toBe('A');                    // 服など以外は当たらない
+  });
+  it('1 店で 70% 以上は、直近 120 日に Amazon 本体が普段の ±10% で 30 日以上売っていなければ疑わしい割引', () => {
+    const big = { ...m, real: 0.7 };
+    expect(thinAmz({ m: big, shops: 1 })).toBeNull();
+    expect(thinAmz({ m: { ...big, ev: { ...ev, in120: 29 } }, shops: 1 })).toBe('amzThin');
+    expect(thinAmz({ m: { ...big, ev: undefined }, shops: 1 })).toBe('amzThin');          // Keepa の裏付けが無い
+    expect(thinAmz({ m: { ...big, real: 0.69, ev: undefined }, shops: 1 })).toBeNull();
+    expect(thinAmz({ m: { ...big, ev: undefined }, shops: 2 })).toBeNull();
+    expect(weakEv2({ m: { ...big, ev: undefined }, shops: 1, reviews: 50 })).toBe('amzThin');
+  });
+  it('十分な履歴の品にも効き、順位では割引 0 として扱う', () => {
+    const big = { ...m, real: 0.84, ev: { ...ev, in120: 10 } };
+    const r = fin2([{ id: 1, genre: 'g', m: big, ser: null, reviews: 300, shops: 1 }]);
+    expect(r.get(1)!.weak).toBe('amzThin');
+    expect(r.get(1)!.reason).toBe('比べた元の価格が怪しい');
+  });
+});

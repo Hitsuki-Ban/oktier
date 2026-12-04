@@ -296,7 +296,10 @@ export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected,
     const win = hist.filter(([x]) => x >= m.ub!.from! && x <= m.ub!.to!);
     const ownWin = win.filter(([x]) => own.has(x));
     const { ownDays: _o, ...st } = col.amz;
-    m.ev = { n: win.length, own: ownWin.length, in: ownWin.filter(([, v]) => Math.abs(v / m.usual - 1) <= 0.1).length, ...st,
+    const near = ([, v]: [number, number]) => Math.abs(v / m.usual - 1) <= 0.1;
+    // 直近 120 日で、Amazon 本体の価格が普段の ±10% だった日数（1 店で大きな割引の裏付け。thinAmz）
+    const in120 = hist.filter(([x]) => x > today - 120 && own.has(x)).filter(near).length;
+    m.ev = { n: win.length, own: ownWin.length, in: ownWin.filter(near).length, in120, ...st,
       ...(isAmazonBrand(col.detail?.brand?.v, col.detail?.maker?.v) ? { ab: true } : {}) };
   }
   const ai = p.ai ? (JSON.parse(p.ai) as { name?: string; desc?: string; kind?: string }) : null;
