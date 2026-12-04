@@ -15,7 +15,8 @@ export interface ScoringConfig {
    * - yen：いくら安くなったか（円）。log で効かせ、総合 S に足す。安い品も S に届くよう、上限は小さめ
    */
   bonus: { recAll: number; rec90: number; recMin: number; recMinDays: number; recMinReal: number; yenFrom: number; yenPerDecade: number; yenMax: number };
-  tier: { S: number; SminD: number; A: number; B: number; minQ: number; minD: number; /** S・A に必要なレビュー件数（0 なら見ない） */ minReviews: number; /** S・A に必要な実質割引（普段の価格比） */ minReal: number };
+  tier: { S: number; SminD: number; A: number; B: number; minQ: number; minD: number; /** S・A に必要なレビュー件数（0 なら見ない） */ minReviews: number; /** S・A に必要な実質割引（普段の価格比） */ minReal: number;
+    /** S・A の枠：TRAP を除いた全品のうち、総合点の上位何割か（A は S を含む）。S の候補に要る実質割引 */ sShare: number; aShare: number; sMinReal: number };
   /** 品質 Q：評価のベイズ平均を floor〜floor+span で 0〜100 に写す。評価の尺度（★5、% など）に合わせる */
   quality: { priorMean: number; priorWeight: number; floor: number; span: number };
   trap: { hikeRatio: number; hikeMinDays: number; hikeMaxShare: number; revertRatio: number; listShown: number; listReal: number };
@@ -32,7 +33,7 @@ export const DEFAULT_SCORING: ScoringConfig = {
   // お得 D を重く。品質 Q は主に minQ（足切り）で効かせ、人気 P は軽く
   weights: { D: 0.5, Q: 0.1, P: 0.1, V: 0.3 },
   bonus: { recAll: 12, rec90: 9, recMin: 3, recMinDays: 30, recMinReal: 0.05, yenFrom: 300, yenPerDecade: 4, yenMax: 8 },
-  tier: { S: 78, SminD: 75, A: 65, B: 50, minQ: 35, minD: 45, minReviews: 1, minReal: 0.1 },
+  tier: { S: 78, SminD: 75, A: 65, B: 50, minQ: 35, minD: 45, minReviews: 1, minReal: 0.1, sShare: 0.03, aShare: 0.15, sMinReal: 0.2 },
   quality: { priorMean: 4.0, priorWeight: 200, floor: 3.6, span: 1.0 },
   trap: { hikeRatio: 1.1, hikeMinDays: 3, hikeMaxShare: 0.6, revertRatio: 0.97, listShown: 0.3, listReal: 0.05 },
   marketOnlyMinReal: 0.15,
@@ -367,6 +368,7 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
 
   const w = cfg.weights;
   const out = new Map<number, Final>();
+  const pre: { it: (typeof boosted)[number]; V: number; S: number; t0: Tier }[] = [];
   for (const it of boosted) {
     const peers = byGenre.get(it.genre)!;
     const b = base(it);
@@ -376,7 +378,25 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
     const adj = it.ser === 'old' ? (it.m.real >= 0.3 ? -5 : -15) : it.ser === 'new' ? 5 : 0;
     const V = clamp(peer + adj);
     const S = w.D * it.m.D + w.Q * it.m.Q + w.P * it.m.P + w.V * V + yenBonus(it.m, cfg);
-    const tier = capTier(tierOf(it.m, S, cfg, it.raw.D), it, cfg);
+    pre.push({ it, V, S, t0: capTier(tierOf(it.m, S, cfg, it.raw.D), it, cfg) });
+  }
+  // S・A は枠で決める（毎回、組み立てのたびに数える）。母数は TRAP を除いた全品。
+  //  S：総合点の上位 sShare。候補は実質割引 sMinReal 以上・普段の価格が履歴由来・2 店以上・レビューあり・評価とお得の足切りを通る品
+  //  A：同じ母数で上位 aShare まで（S を含む）。候補は実質割引 minReal 以上で、足切りを通る品
+  // 候補が枠より少なければ、その分 S・A を減らす（下の品で埋めない）。枠から漏れた品は B
+  const c = cfg.tier;
+  const pool = pre.filter((x) => x.t0 !== 'T');
+  const sSlots = Math.round(pool.length * c.sShare);
+  const aSlots = Math.round(pool.length * c.aShare);
+  const okA = (x: (typeof pre)[number]) => x.t0 !== 'T' && x.t0 !== 'C' && x.it.raw.real >= c.minReal && x.it.raw.Q >= c.minQ
+    && capTier('A', x.it, cfg) === 'A';
+  const okS = (x: (typeof pre)[number]) => okA(x) && x.it.raw.real >= c.sMinReal && x.it.raw.D >= c.SminD
+    && capTier('S', x.it, cfg) === 'S';
+  const byS = [...pool].sort((a, b) => b.S - a.S);
+  const sSet = new Set(byS.filter(okS).slice(0, sSlots).map((x) => x.it.id));
+  const aSet = new Set(byS.filter((x) => okA(x) && !sSet.has(x.it.id)).slice(0, Math.max(0, aSlots - sSet.size)).map((x) => x.it.id));
+  for (const { it, V, S, t0 } of pre) {
+    const tier: Tier = t0 === 'T' || t0 === 'C' ? t0 : sSet.has(it.id) ? 'S' : aSet.has(it.id) ? 'A' : t0 === 'S' || t0 === 'A' ? 'B' : t0;
     const reason = tier !== 'T' && it.virtual ? 'サービス・チャージ類（物の値下げではない）'
       : tier !== 'T' && it.accessory ? '特定の製品向けの付属品'
       : reasonOf(it.raw, it.ser, tier, it.reviews, cfg);

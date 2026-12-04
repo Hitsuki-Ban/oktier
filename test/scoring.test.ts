@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Metrics } from '../src/engine/scoring';
 import { computeMetrics, dropUntrusted, finalize, trustCap, popularityScore, qualityScore, recBonus, recLabel, recordOf, tierOf, yenBonus, type MetricsInput } from '../src/engine/scoring';
 
 const today = 2500;
@@ -189,7 +190,8 @@ describe('最安の記録と加点', () => {
     const hist: [number, number][] = [...flat(600, 200), [today, 380]];
     const m = computeMetrics(base({ hist, now: 380, nowBody: 380, rating: 4.4, reviews: 800 }));
     expect(m.rec?.first).toBe(true);
-    const peers = Array.from({ length: 6 }, (_, i) => ({ id: 10 + i, genre: '日用品', m: { ...m, D: 40, real: 0.1, rec: undefined }, ser: null, reviews: 100, shops: 2 }));
+    // S は母数（TRAP 以外）の上位 3%：41 件なら 1 枠
+    const peers = Array.from({ length: 40 }, (_, i) => ({ id: 10 + i, genre: '日用品', m: { ...m, D: 40, real: 0.1, rec: undefined }, ser: null, reviews: 100, shops: 2 }));
     const f = finalize([{ id: 1, genre: '日用品', m, ser: null, reviews: 800, shops: 2 }, ...peers]);
     expect(f.get(1)!.tier).toBe('S');
   });
@@ -313,5 +315,44 @@ describe('S・A に要る実質割引', () => {
     expect(tierOf({ ...m, real: 0.09 }, 70)).toBe('B');
     expect(tierOf({ ...m, real: 0.1 }, 90)).toBe('S');
     expect(tierOf({ ...m, real: 0.12 }, 70)).toBe('A');
+  });
+});
+
+describe('S・A の枠（上位 3%・15%）', () => {
+  const mk = (id: number, D: number, real: number, extra: Partial<Metrics> = {}) => ({
+    id, genre: 'g' + (id % 5), ser: null, reviews: 300, shops: 2,
+    m: { usual: 1000, usualSrc: 'history', low: 0, high: 0, histDays: 90, real, D, Q: 80, P: 60, trap: null, trend: '', ...extra } as Metrics
+  });
+  const count = (f: Map<number, { tier: string }>) => { const c: Record<string, number> = {}; for (const v of f.values()) c[v.tier] = (c[v.tier] ?? 0) + 1; return c; };
+  it('S は TRAP を除く母数の上位 3%、A は S を含めて 15% まで', () => {
+    const items = Array.from({ length: 200 }, (_, i) => mk(i, 50 + (i % 50), 0.25));
+    const trap = Array.from({ length: 20 }, (_, i) => mk(1000 + i, 90, 0.5, { trap: { kind: 'hike', weeks: 1 } }));
+    const c = count(finalize([...items, ...trap]));
+    expect(c.S).toBe(6);            // 200 × 3%
+    expect(c.S + c.A).toBe(30);     // 200 × 15%
+    expect(c.T).toBe(20);
+  });
+  it('候補が枠より少なければ S を減らす（実質割引 20% 未満・相場基準・1 店・レビュー無しは S にしない）', () => {
+    const items = [
+      ...Array.from({ length: 196 }, (_, i) => mk(i, 50, 0.12)),
+      mk(500, 95, 0.3),
+      mk(501, 95, 0.15),
+      { ...mk(502, 95, 0.3), shops: 1 },
+      { ...mk(503, 95, 0.3), reviews: 0 }
+    ];
+    const f = finalize(items);
+    expect([...f.entries()].filter(([, v]) => v.tier === 'S').map(([k]) => k)).toEqual([500]);
+    expect(f.get(501)!.tier).toBe('A');
+    expect(f.get(502)!.tier).toBe('A');
+    expect(f.get(503)!.tier).toBe('B');
+  });
+  it('A は実質割引 10% 以上。枠から漏れた S・A の点の品は B', () => {
+    const items = Array.from({ length: 100 }, (_, i) => mk(i, 99, i < 50 ? 0.05 : 0.3));
+    const f = finalize(items);
+    for (let i = 0; i < 50; i++) expect(['B', 'C']).toContain(f.get(i)!.tier);
+    const c = count(f);
+    expect(c.S).toBe(3);
+    expect(c.A).toBe(12);
+    expect(c.B).toBe(85);
   });
 });
