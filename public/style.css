@@ -129,6 +129,8 @@ section{display:flex;flex-direction:column;gap:10px}
 .pt small{display:flex;gap:3px;min-width:0;font-size:11px;font-weight:700;color:var(--sub);white-space:nowrap}
 .pt .sn{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .pt .sx{flex:none}
+/* 量あたり・1 個あたりの価格：店名の下に 1 行（狭いカードで店名を潰さないため） */
+.pu{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:700;color:var(--sub);font-variant-numeric:tabular-nums}
 /* TRAP：見せかけの割引率は店名の行の右に、取り消し線で */
 .pt .was{flex:none;margin-left:auto;font-size:11px;font-weight:700;color:var(--sub)}
 .pb{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
@@ -193,6 +195,8 @@ section{display:flex;flex-direction:column;gap:10px}
 .rn em:not(.lo){white-space:normal}
 .rn em.lo{padding:0 5px;border-radius:4px;background:#D8361C;color:#fff;line-height:1.6}
 .rp{display:flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap}
+.rp:has(.ru){flex-wrap:wrap;justify-content:flex-end;row-gap:0}
+.rp .ru{flex-basis:100%;text-align:right;font-size:10px;font-weight:700;line-height:1.2;color:var(--sub)}
 .row .num{font-size:17px}
 .row.best .num{color:#B42A12}
 .cap{margin:0;font-size:11px;color:var(--sub);padding:4px 8px 2px}

@@ -30,6 +30,7 @@ export interface Card {
   desc?: string;
   ub?: { how: string; n: number; from?: number; to?: number; kp?: number };  // 普段の価格の出し方（kp = うち Amazon の価格履歴（Keepa）で補った日数）
   q?: number;           // 比べている出品が何個分か（2 以上のときだけ。カードに 1 個あたりの価格を出す）
+  ct?: { n: number; u: string };   // 出品 1 つの中身の量（カードに 100ml あたりなどの価格を出す）
 }
 
 /** 間引いた価格推移の点の日付（最初の日と、そこからの日数） */
@@ -42,7 +43,7 @@ function daysOf(hist: [number, number][], step: number): { d0?: number; hd?: num
 export function makeCard(p: {
   id: number; key: string; title: string; originalTitle?: string; image?: string; rootGenre: string; leafGenre?: string; firstSeen: number; now: number;
   rating?: number; reviews: number; rank?: number; sellers: SellerBest[]; links?: { label: string; url: string }[];
-  hist: [number, number][]; m: Metrics; listPrice?: number; description?: string; packQty?: number;
+  hist: [number, number][]; m: Metrics; listPrice?: number; description?: string; packQty?: number; content?: { n: number; u: string };
   /** 売り手の過去の価格（Keepa など）から埋めた日（日インデックス） */
   filled?: Set<number>;
 }): Card {
@@ -72,7 +73,8 @@ export function makeCard(p: {
     real: Math.round(p.m.real * 100),
     shown: p.m.shown !== undefined ? Math.round(p.m.shown * 100) : undefined,
     desc: p.description,
-    q: p.packQty && p.packQty > 1 ? p.packQty : undefined
+    q: p.packQty && p.packQty > 1 ? p.packQty : undefined,
+    ct: p.content
   };
 }
 
