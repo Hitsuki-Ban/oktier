@@ -1,5 +1,6 @@
 // 通販ドメインのデータ源アダプタ（楽天・Yahoo!・Keepa）の共通インターフェース。
 // 新しいショップや有料の価格履歴 API は、これを実装して domains/shopping/index.ts の一覧に足す。
+import type { Detail } from '../../../engine/types';
 
 export type ShopKey = 'r' | 'y' | 'a';
 
@@ -27,6 +28,8 @@ export interface Offer {
   period?: { start: number; end: number };
   /** 過去の日ごとの価格 [日の始まりの UNIX 秒, 円]（Keepa のように履歴を持つデータ源だけ） */
   past?: [number, number][];
+  /** 商品の事実（ブランド・型番・特徴など。出どころ付き） */
+  detail?: Detail;
   /** 何個分か（データ源が数を持つとき。無ければ商品名から読む） */
   qty?: number;
 }
