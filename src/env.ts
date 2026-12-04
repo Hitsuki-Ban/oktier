@@ -19,6 +19,10 @@ export interface Env {
   OPENAI_DAILY_BUDGET?: string;
   OPENAI_DAILY_BUDGET_HARD?: string;
   REFRESH_PER_RUN: string;
+  /** 毎回優先して取り直す件数（S・アリ付き・A のすぐ下の B・A の上位）。既定 200 */
+  PRIORITY_SLOT?: string;
+  /** 取り直しのやり方：priority（優先枠・書き込みを減らす）/ legacy（前のやり方）。既定 legacy */
+  REFRESH_MODE?: string;
   DISCOVER_GENRES_PER_RUN: string;
   ENRICH_PER_RUN: string;
   SHIPPING_ESTIMATE: string;

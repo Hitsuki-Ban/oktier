@@ -18,7 +18,7 @@ import { computeMetrics, dayInfoOf, dropSolo, dropUntrusted, listCapOf, usualCap
 import { windows } from '../engine/sale';
 import { dayIndex } from '../engine/time';
 import { scoringOf } from '../domain';
-import { d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
+import { d1Bookmark, d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
 import { LocalD1, LocalKV, LocalQueue, packSql } from './localD1';
 
 const log = (msg: string) => console.log(redact(msg));
@@ -67,6 +67,9 @@ export async function drain(env: Env, q: LocalQueue<Job>, deadline: number) {
 }
 
 const BUDGET_KEY = 'd1_writes';
+const MARKS_KEY = 'refresh_marks';
+/** 本番の last_refresh がこれより古くなったら、値段が変わらなくても商品の行を書く（Worker 側の「3 日以内」の判定がずれないように） */
+const MARK_MAX_AGE = 86400;
 
 async function main() {
   const e = process.env;
@@ -97,6 +100,28 @@ async function main() {
     return v && v.day === new Date().toISOString().slice(0, 10) ? v.n : 0; // UTC の日付
   })();
   log(`今日（UTC）の D1 書き込み: ${used} / ${budget} 行`);
+  // 戻すときの印（D1 Time Travel の bookmark）。この回が書き始める前の時点
+  // bookmark は時点の印で秘密ではないが、長い英数字なので log の伏せ字に当たる。形を確かめてからそのまま出す
+  {
+    const bm = await d1Bookmark(cf).catch((err) => `読めなかった（${redact(String(err)).slice(0, 120)}）`);
+    console.log(`D1 の復元点（書き始める前）: ${/^[0-9a-f]+(-[0-9a-f]+)+$/.test(bm) ? bm : redact(bm)}`);
+  }
+  // 値段が変わらなかった取り直しは商品の行を書き直さず、取り直した時刻だけを crawl_state の 1 行（refresh_marks）に覚えている。
+  // 手元では、その時刻を last_refresh に戻してから始める（次に取り直す品の順番がずれないように）
+  const marks = new Map<number, number>();
+  {
+    const r = db.db.prepare('SELECT value FROM crawl_state WHERE key = ?').get(MARKS_KEY) as { value: string } | undefined;
+    const old = now - 7 * 86400;
+    for (const [id, t] of Object.entries(r ? (JSON.parse(r.value) as Record<string, number>) : {})) if (t > old) marks.set(Number(id), t);
+    const st = db.db.prepare('UPDATE products SET last_refresh = ? WHERE id = ? AND last_refresh < ?');
+    for (const [id, t] of marks) st.run(t, id, t);
+    log(`取り直しの時刻だけの記録: ${marks.size} 件`);
+  }
+  // この回の初めの優先の並び（終わったあとで、S/A の取り直し漏れを数える）
+  const prioAtStart = (() => {
+    const r = db.db.prepare("SELECT value FROM crawl_state WHERE key = 'priority'").get() as { value: string } | undefined;
+    return r ? (JSON.parse(r.value) as { S: number[]; A: number[] }) : null;
+  })();
   db.track();
 
   const kv = new LocalKV((k) => kvGet(cf, k));
@@ -114,6 +139,8 @@ async function main() {
     YAHOO_CALLS_PER_RUN: over('YAHOO_CALLS_PER_RUN'),
     ENRICH_PER_RUN: over('ENRICH_PER_RUN'),
     BUILD_LIMIT: over('BUILD_LIMIT'),
+    PRIORITY_SLOT: over('PRIORITY_SLOT'),
+    REFRESH_MODE: e.CRAWL_REFRESH === 'priority' ? 'priority' : 'legacy',
     JOB_BATCH: '10',
     DB: db as unknown as D1Database,
     KV: kv as unknown as KVNamespace,
@@ -721,35 +748,58 @@ async function main() {
   // 変わった行を本番に書き戻す（途中で落ちても進んだ分が残るよう、巡回中にも区切りごとに呼ぶ）
   let written = 0;
   const today = () => new Date().toISOString().slice(0, 10); // D1 の無料枠は UTC の 0 時に戻る
+  const skipped = { same: 0, marked: 0 };
   const flush = async (label: string) => {
-    const changes = db.takeChanges();
+    // legacy は前のやり方（変わった行はすべて書く）
+    const changes = env.REFRESH_MODE === 'priority' ? db.takeChanges({ markMaxAge: MARK_MAX_AGE }) : db.takeChanges({ keepAll: true });
+    const { same, marks: newMarks } = db.lastTake;
+    skipped.same += same; skipped.marked += newMarks.size;
+    for (const [id, t] of newMarks) marks.set(id, t);
     const byTable: Record<string, number> = {};
     for (const c of changes) byTable[c.table] = (byTable[c.table] ?? 0) + 1;
+    const skip = `（同じ中身で送らない ${same} 行、取り直しの時刻だけ ${newMarks.size} 件）`;
     let n = 0;
     const packs = packSql(changes.map((c) => c.sql));
     if (dry) {
       const bytes = packs.reduce((a, p) => a + Buffer.byteLength(p), 0);
-      log(`書き戻し（${label}、dry なので送らない）: ${changes.length} 行 ${JSON.stringify(byTable)}、${packs.length} 回分 ${bytes} バイト`);
+      log(`書き戻し（${label}、dry なので送らない）: ${changes.length} 行 ${JSON.stringify(byTable)}${skip}、${packs.length} 回分 ${bytes} バイト`);
       return;
     }
     for (const sql of packs) {
       const res = await d1Query(cf, sql);
       n += res.reduce((a, x) => a + (x.meta.rows_written ?? 0), 0);
     }
+    const put = async (key: string, value: string) => {
+      const res = await d1Query(cf, 'INSERT INTO crawl_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [key, value]);
+      n += res.reduce((a, x) => a + (x.meta.rows_written ?? 0), 0);
+    };
+    if (newMarks.size) await put(MARKS_KEY, JSON.stringify(Object.fromEntries(marks)));
     written += n;
-    await d1Query(cf, 'INSERT INTO crawl_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-      [BUDGET_KEY, JSON.stringify({ day: today(), n: used + written })]);
-    log(`書き戻し（${label}）: ${changes.length} 行 ${JSON.stringify(byTable)} → D1 書き込み ${n} 行（今日 ${used + written} 行）`);
+    await put(BUDGET_KEY, JSON.stringify({ day: today(), n: used + written }));
+    log(`書き戻し（${label}）: ${changes.length} 行 ${JSON.stringify(byTable)}${skip} → D1 書き込み ${n} 行（今日 ${used + written} 行）`);
   };
 
   // 2. 巡回（10 分ごとに書き戻す。今日の書き込みが上限に近づいたら止める）
   if ((mode === 'crawl' || dry) && used < budget) {
     log(`投入: ${JSON.stringify(await scheduleCrawl(env))}`);
     const step = Number(e.CRAWL_FLUSH_MINUTES ?? 10) * 60_000;
+    // 取り直しで S の割引が下がっても、組み立てるまで画面は前の S のまま（回の終わりまで最大 40 分）。
+    // S の取り直しが終わった最初の書き戻しのあとで一度組み立て、その遅れを 10〜15 分に縮める
+    const sAtStart = new Set(prioAtStart?.S ?? []);
+    let midBuilt = !sAtStart.size;
     while (q.items.length && Date.now() < deadline) {
       const r = await drain(env, q, Math.min(deadline, Date.now() + step));
       log(`巡回: ${JSON.stringify(r)}`);
       await flush('巡回');
+      if (!midBuilt && !q.items.some((j) => j.type === 'refresh' && j.productIds.some((id) => sAtStart.has(id)))) {
+        midBuilt = true;
+        log(`途中の組み立て（S の取り直しが済んだので）: ${JSON.stringify(await buildAndStore(env))}`);
+        // 組み立てが積んだ AI 補足は、いつもどおり回の終わりの組み立てで積み直す（巡回の途中では呼ばない）
+        q.items.splice(0, q.items.length, ...q.items.filter((j) => j.type !== 'enrich'));
+        await flush('途中の組み立て');
+        const t = kv.puts.get('tiers');
+        if (t && !dry) { await kvPut(cf, 'tiers', t); log(`KV tiers（途中）: ${t.length} バイト`); }
+      }
       if (used + written >= budget) { log('今日の D1 書き込みが上限に近いので巡回を止める'); break; }
     }
     q.items.length = 0; // 時間切れで残った分は次の回が拾う
@@ -788,6 +838,21 @@ async function main() {
   }
   const u = domainFrom(env).usage?.();
   if (u) log(`外部 API: ${JSON.stringify(u)}`);
+  // 1 回の更新件数と、1 件あたりの D1 書き込み
+  const touched = (db.db.prepare('SELECT COUNT(*) AS n FROM products WHERE last_refresh >= ?').get(now) as { n: number }).n;
+  log(`更新した品 ${touched} 件、1 件あたり D1 書き込み ${touched ? (written / touched).toFixed(2) : '-'} 行（送らなかった行：同じ中身 ${skipped.same}、取り直しの時刻だけ ${skipped.marked}）`);
+  if (prioAtStart && env.REFRESH_MODE === 'priority') {
+    // 優先枠に入るはずの S/A（S 全部と、枠に入る A）のうち、55 分より前のままの物
+    const slot = Number(env.PRIORITY_SLOT ?? 225);
+    const want = [...prioAtStart.S, ...prioAtStart.A].slice(0, slot);
+    // 漏れ = 回の初めに 55 分たっていた（取り直す番だった）のに、この回で取り直せなかった物。
+    // 前の回の直後に走らせると、終わりの時点で 55 分を超えるだけの物が多く出るので、それは「まだ番でない」として別に数える
+    const ages = want.map((id) => (db.db.prepare('SELECT last_refresh AS t FROM products WHERE id = ?').get(id) as { t: number } | undefined)?.t ?? 0);
+    const stale = want.filter((_, i) => ages[i] < now - 3300);
+    const notDue = want.filter((_, i) => ages[i] >= now - 3300 && ages[i] < now).length;
+    const oldest = Math.max(0, ...want.map((_, i) => Math.round((Date.now() / 1000 - ages[i]) / 60)));
+    log(`S/A の取り直し漏れ: ${stale.length} / ${want.length} 件${stale.length ? `（例 ${stale.slice(0, 10).map((x) => `#${x}`).join(' ')}）` : ''}・初めにまだ番でなかった物 ${notDue} 件・いちばん古い物 ${oldest} 分前`);
+  }
   log(`完了（${Math.round((Date.now() - started) / 1000)} 秒、D1 書き込み ${written} 行）`);
 }
 

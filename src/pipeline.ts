@@ -4,7 +4,7 @@ import { enrich, PROMPT_VERSION, type Effort, type EnrichOptions, type Facts, ty
 import { domainFrom, scoringOf } from './domain';
 import {
   buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
-  mergeEvent, nowSec, windows, type BuildRow, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
+  mergeEvent, nowSec, windows, type BuildRow, type PriorityLists, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
 import { num } from './env';
@@ -45,18 +45,72 @@ export async function scheduleCrawl(env: Env) {
   }
   if (d.deals && Number(env.DEALS_PER_RUN ?? 0) > 0) jobs.push({ type: 'deals' });
   if (d.canCollect) {
-    // 6 時間より前に更新した物を古い順に。割引 60% 以上を履歴から出している物は、1 時間たてば先に取り直す
-    // （当てにならない Amazon の価格が普段の価格に入っていれば、取り直しで外れる）
-    const { results } = await env.DB.prepare(
-      `SELECT id FROM products
-        WHERE last_refresh < ? OR (last_refresh < ? AND json_extract(metrics, '$.real') >= 0.6 AND json_extract(metrics, '$.usualSrc') = 'history')
-        ORDER BY (json_extract(metrics, '$.real') >= 0.6 AND json_extract(metrics, '$.usualSrc') = 'history') DESC, last_refresh LIMIT ?`)
-      .bind(nowSec() - 6 * 3600, nowSec() - 3300, num(env.REFRESH_PER_RUN, 200))
-      .all<{ id: number }>();
-    for (const ids of chunk(results.map((r) => r.id), num(env.JOB_BATCH, 4))) jobs.push({ type: 'refresh', productIds: ids });
+    const ids = await refreshPlan(env);
+    for (const c of chunk(ids.all, num(env.JOB_BATCH, 4))) jobs.push({ type: 'refresh', productIds: c });
+    console.log(`取り直し（${ids.mode}）: 優先枠 ${ids.hot} 件 ${JSON.stringify(ids.hotKinds)}・残りの A ${ids.warm} 件・そのほか ${ids.rest} 件（優先枠の候補 ${ids.hotPool} 件）`);
   }
   await sendAll(env, jobs);
   return { queued: jobs.length };
+}
+
+const PRIORITY_KEY = 'priority';
+
+/**
+ * この回に取り直す品。
+ * 1. 優先枠（PRIORITY_SLOT 件、既定 225）：S 全部 → アリが付いた品 → A のすぐ下の B 上位 → 残りは A の上位。55 分たっていれば毎回
+ * 2. 優先枠に入らなかった A：3 時間たっていれば
+ * 3. そのほか：6 時間より前に更新した物を古い順に。割引 60% 以上を履歴から出している物は、1 時間たてば先に
+ *    （当てにならない Amazon の価格が普段の価格に入っていれば、取り直しで外れる）
+ * 合わせて REFRESH_PER_RUN 件まで
+ */
+export async function refreshPlan(env: Env, now = nowSec()) {
+  const limit = num(env.REFRESH_PER_RUN, 200);
+  const legacy = env.REFRESH_MODE !== 'priority';
+  let raw = legacy ? null : await getState(env, PRIORITY_KEY);
+  if (!legacy && !raw) {
+    // まだ並びが無い（priority にして最初の回）：今の行から組み立てと同じ計算で作る（KV には置かない）
+    let made: PriorityLists | null = null;
+    const rows = await buildRows(env, now);
+    if (rows.length) buildTiers(rows, null, now, { scoring: scoringOf(domainFrom(env)), onPriority: (x) => { made = x; } });
+    if (made) {
+      const m = made as PriorityLists;
+      raw = JSON.stringify({ S: m.S, A: m.A, border: m.border });
+      await setState(env, PRIORITY_KEY, raw);
+    }
+  }
+  const p = raw ? (JSON.parse(raw) as { S: number[]; A: number[]; border: number[] }) : { S: [], A: [], border: [] };
+  const { results: voted } = legacy ? { results: [] as { id: number }[] } : await env.DB.prepare('SELECT DISTINCT product_id AS id FROM votes').all<{ id: number }>();
+  const slot = num(env.PRIORITY_SLOT, 225);
+  const vset = new Set(voted.map((v) => v.id));
+  const hotPool = [...new Set([...p.S, ...voted.map((v) => v.id), ...p.border, ...p.A])].slice(0, slot);
+  const hotSet = new Set(hotPool);
+  const warmPool = p.A.filter((id) => !hotSet.has(id));
+  // id の一覧から、age 秒より前に更新した物を古い順に（D1 の 1 文の引数は 100 個までなので分ける）
+  const due = async (pool: number[], age: number) => {
+    const out: { id: number; t: number }[] = [];
+    for (const c of chunk(pool, 90)) {
+      const { results } = await env.DB.prepare(`SELECT id, last_refresh AS t FROM products WHERE last_refresh < ? AND id IN (${c.map(() => '?').join(',')})`)
+        .bind(now - age, ...c).all<{ id: number; t: number }>();
+      out.push(...results);
+    }
+    return out.sort((a, b) => a.t - b.t).map((x) => x.id);
+  };
+  const hot = (await due(hotPool, 3300)).slice(0, limit);
+  const warm = (await due(warmPool, 3 * 3600)).slice(0, limit - hot.length);
+  const taken = new Set([...hot, ...warm]);
+  const { results } = await env.DB.prepare(
+    `SELECT id FROM products
+      WHERE last_refresh < ? OR (last_refresh < ? AND json_extract(metrics, '$.real') >= 0.6 AND json_extract(metrics, '$.usualSrc') = 'history')
+      ORDER BY (json_extract(metrics, '$.real') >= 0.6 AND json_extract(metrics, '$.usualSrc') = 'history') DESC, last_refresh LIMIT ?`)
+    .bind(now - 6 * 3600, now - 3300, limit)
+    .all<{ id: number }>();
+  const rest = results.map((r) => r.id).filter((id) => !taken.has(id)).slice(0, limit - taken.size);
+  // 優先枠の内訳（S / アリ付き / A のすぐ下の B / 上位 A）。1 件が複数に当たるときは前の方で数える
+  const sSet = new Set(p.S), bSet = new Set(p.border);
+  const kindOf = (id: number) => (sSet.has(id) ? 'S' : vset.has(id) ? 'アリ' : bSet.has(id) ? '境のB' : 'A');
+  const hotKinds: Record<string, number> = { S: 0, アリ: 0, 境のB: 0, A: 0 };
+  for (const id of hot) hotKinds[kindOf(id)]++;
+  return { all: [...hot, ...warm, ...rest], hot: hot.length, warm: warm.length, rest: rest.length, hotPool: hotPool.length, hotKinds, mode: legacy ? 'legacy' : 'priority' };
 }
 
 // ───────────────────────── Queue: 1 件ずつ処理 ─────────────────────────
@@ -427,8 +481,16 @@ export async function buildAndStore(env: Env) {
     .bind(jstDay(now), mk?.tracked ?? 0, mk?.discounted ?? 0).run();
 
   // まだ 1 件も無いうち（最初の取得前）は書き込まず、デモデータを出したままにする
-  const tiersJson = results.length ? buildTiers(results, sale, now, { scoring: scoringOf(d) }) : null;
+  let prio: PriorityLists | null = null;
+  const tiersJson = results.length ? buildTiers(results, sale, now, { scoring: scoringOf(d), onPriority: (p) => { prio = p; } }) : null;
   if (tiersJson) await env.KV.put('tiers', tiersJson);
+  // 次の巡回で優先して取り直す品（S・A・A のすぐ下の B）。値段が同じなら書き込みは増えないよう、中身が変わったときだけ書く。
+  // 画面の Tier と食い違わないよう、取り直しのやり方（REFRESH_MODE）や組み立ての出どころ（巡回・管理用の組み立て）にかかわらず毎回そろえる
+  if (prio) {
+    const p = prio as PriorityLists;
+    const v = JSON.stringify({ S: p.S, A: p.A, border: p.border });
+    if ((await getState(env, PRIORITY_KEY)) !== v) await setState(env, PRIORITY_KEY, v);
+  }
 
   // 画面に出る品目に、短い名前・種類・性質（AI）を補う。まだ無い物、古い物、種類（kind）を持たない古い形式の物、
   // 別のモデル（OPENAI_MODEL・OPENAI_MODEL_HARD 以外）や前の版のプロンプト（PROMPT_VERSION）で作った物。TRAP と上位から。

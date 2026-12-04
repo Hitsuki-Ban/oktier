@@ -57,6 +57,10 @@ export class LocalD1 {
   }
   async exec(sql: string) { this.db.exec(sql); return { count: 1, duration: 0 }; }
 
+  /** 本番にある（と分かっている）行。主キー → 行の中身。同じ中身の行は書き戻さない */
+  private synced = new Map<string, Record<string, unknown>>();
+  private keyOf(table: string, r: Record<string, unknown>) { return `${table}|${this.pk(table).map((c) => String(r[c])).join('|')}`; }
+
   /** 本番から読んだ行を入れる（変更の記録を始める前に呼ぶ） */
   load(table: string, rows: Record<string, unknown>[]) {
     if (!rows.length) return;
@@ -65,6 +69,9 @@ export class LocalD1 {
     this.db.exec('BEGIN');
     for (const r of rows) st.run(...cols.map((c) => norm(r[c])));
     this.db.exec('COMMIT');
+    if ((SYNC_TABLES as readonly string[]).includes(table)) {
+      for (const r of this.db.prepare(`SELECT * FROM ${table}`).all() as Record<string, unknown>[]) this.synced.set(this.keyOf(table, r), r);
+    }
   }
 
   /** ここから後の INSERT・UPDATE を記録する */
@@ -88,18 +95,42 @@ export class LocalD1 {
     return k;
   }
 
-  /** 記録した変更を、本番に流す SQL 文（値は埋め込み済み）にして、記録を空にする */
-  takeChanges(): { table: string; sql: string }[] {
+  /**
+   * 記録した変更を、本番に流す SQL 文（値は埋め込み済み）にして、記録を空にする。
+   * 本番と同じ中身の行は送らない（same）。商品の行で last_refresh だけが変わったもの（値段が変わらなかった取り直し）も、
+   * 本番の last_refresh が markMaxAge 秒より新しければ送らず、marks（id → last_refresh）として返す（呼ぶ側がまとめて 1 行に覚える）
+   */
+  lastTake: { same: number; marks: Map<number, number> } = { same: 0, marks: new Map() };
+  takeChanges(opts: { markMaxAge?: number; keepAll?: boolean } = {}): { table: string; sql: string }[] {
     const out: { table: string; sql: string }[] = [];
+    const marks = new Map<number, number>();
+    let same = 0;
     const rows = this.db.prepare('SELECT tbl, rid FROM _changed ORDER BY tbl, rid').all() as { tbl: string; rid: number }[];
     this.db.exec('DELETE FROM _changed');
     for (const { tbl, rid } of rows) {
       const r = this.db.prepare(`SELECT * FROM ${tbl} WHERE rowid = ?`).get(rid) as Record<string, unknown> | undefined;
       if (!r) continue; // その後 REPLACE で置き換わった行
+      const key = this.keyOf(tbl, r);
+      const prev = this.synced.get(key);
+      if (!opts.keepAll && prev && sameRow(prev, r)) { same++; continue; }
+      if (prev && tbl === 'products' && opts.markMaxAge && sameRow(prev, r, 'last_refresh')
+          && Number(r.last_refresh) - Number(prev.last_refresh) < opts.markMaxAge) {
+        marks.set(Number(r.id), Number(r.last_refresh));
+        continue;
+      }
+      this.synced.set(key, r);
       out.push({ table: tbl, sql: upsertSql(tbl, r, this.pk(tbl)) });
     }
+    this.lastTake = { same, marks };
     return out;
   }
+}
+
+/** 2 つの行の中身が同じか（skip の列は比べない） */
+export function sameRow(a: Record<string, unknown>, b: Record<string, unknown>, skip?: string): boolean {
+  const ks = Object.keys(b);
+  if (Object.keys(a).length !== ks.length) return false;
+  return ks.every((k) => k === skip || norm(a[k]) === norm(b[k]));
 }
 
 export function lit(v: unknown): string {
