@@ -70,6 +70,26 @@ Worker と同じ `src/pipeline.ts` を Node で動かす。
 
 Worker で巡回に戻すとき（Workers Paid にした場合など）は、`wrangler.toml` の `CRAWL_IN_WORKER` を `"true"` にして `crons` を戻す。Queue の設定とコードは残してある。
 
+## 巡回の起動（GitHub の定期実行が動かないときの代わり）
+
+`crawl.yml` の `schedule` が動かないときのために、Worker の cron（毎時 47 分）が GitHub の API で `crawl.yml` を起動する（`src/dispatch.ts`）。
+巡回が動いている・待っている・45 分以内に始まっているときは起動しない（手動の起動・GitHub の定期実行と重ならない。`crawl.yml` の `concurrency` でも 1 本ずつになる）。
+トークンが無ければ何もしない。
+
+トークンの作り方（Hitsuki さんが行う。トークンはチャットやコード・Issue に貼らない）:
+
+1. GitHub → 右上のアイコン → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token
+2. Token name: `oktier-crawl-dispatch`、Expiration: **90 日**（期限が来たら同じ手順で作り直して入れ替える）
+3. Resource owner: **Hitsuki-Ban**、Repository access: **Only select repositories** → `oktier` だけ
+4. Permissions → Repository permissions → **Actions: Read and write**（ほかは触らない。Metadata: Read-only は自動で付く）
+5. Generate token → 表示された値をコピー
+6. Cloudflare に入れる（どちらか）:
+   - ダッシュボード：Workers & Pages → `oktier` → Settings → Variables and Secrets → Add → Type **Secret**、Name `GH_DISPATCH_TOKEN`、Value に貼る → Deploy
+   - 手元の端末：`npx wrangler secret put GH_DISPATCH_TOKEN`（聞かれたら貼る）
+7. 確かめる：Workers & Pages → `oktier` → Logs に、毎時 47 分の `cron 47 * * * *: 巡回を起動した`（または「起動しない：…」）が出る
+
+止めるとき：Cloudflare の `GH_DISPATCH_TOKEN` を消す（または GitHub でトークンを Revoke する）。
+
 ## セール期間を手で直す
 
 自動判定（出品に付いているセール期間・ポイント倍率の期間、値下がり指数）が外れたときは、`admin.yml` を `action=sale` で実行する（名前・開始・終了を ISO 8601 で入れる）。手動登録は自動判定より優先され、巡回が上書きすることはない。

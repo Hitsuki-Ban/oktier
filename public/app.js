@@ -41,7 +41,8 @@ function shopsOf(c) {
 const bestOf = (it) => shopsOf(it.c)[0];
 const qname = (it) => it.ai?.name || it.c.n;
 // 種類のバッジ：AI の判定。無ければショップの細かいジャンル名が短いときだけ
-const kindOf = (it) => it.ai?.kind || (it.c.leaf && it.c.leaf.length <= 8 && !/[、，,　]/.test(it.c.leaf) ? it.c.leaf : '');
+// 「その他」（AI が一覧から選べなかった）はバッジにしない
+const kindOf = (it) => (it.ai?.kind && it.ai.kind !== 'その他' ? it.ai.kind : '') || (it.c.leaf && it.c.leaf.length <= 8 && !/[、，,　]/.test(it.c.leaf) ? it.c.leaf : '');
 // 中身の量あたりの価格（src/domains/shopping/unit.ts の unitPrice と同じ決め方）。ml・g は 100 あたり、枚・錠などは 1 あたり
 function unitOf(c, price) {
   const ct = c.ct;

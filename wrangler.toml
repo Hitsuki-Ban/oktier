@@ -44,7 +44,9 @@ max_concurrency = 1
 # 巡回・Tier の組み立ては GitHub Actions（.github/workflows/crawl.yml、1 時間ごと）で行う。Worker は配信・投票・カウントダウンだけ。
 # Worker で巡回に戻すときは CRAWL_IN_WORKER = "true" にして、下の crons を戻す（Queue の設定はそのため残してある）:
 #   crons = ["10 */3 * * *", "0 1-23/3 * * *"]   # 1 本目 = 取得ジョブの投入、2 本目 = 組み立て
-crons = []
+# GitHub の定期実行（crawl.yml の schedule）が動かないときの代わり：毎時 47 分に crawl.yml を起動する（src/dispatch.ts）。
+# トークンは wrangler secret put GH_DISPATCH_TOKEN。無ければ何もしない。巡回が動いている・45 分以内に始まっていれば起動しない
+crons = ["47 * * * *"]
 
 [vars]
 # 公開 URL（楽天 API の Referer チェックと、アプリ登録の「WebサイトURL」に合わせる）
@@ -53,8 +55,13 @@ SITE_URL = "https://oktier.hitsuki.space"
 RAKUTEN_SEARCH_URL = "https://openapi.rakuten.co.jp/ichibams/api/IchibaItem/Search/20260701"
 RAKUTEN_RANKING_URL = "https://openapi.rakuten.co.jp/ichibaranking/api/IchibaItem/Ranking/20220601"
 YAHOO_SEARCH_URL = "https://shopping.yahooapis.jp/ShoppingWebService/V3/itemSearch"
-OPENAI_MODEL = "gpt-6-luna"
+# AI 補足：ふだんは安い OPENAI_MODEL、難しい物（検査に通らない・確信が低い・TRAP や S/A 候補・性質の判定が揺れる）は
+# OPENAI_MODEL_HARD で 1 回だけ作り直す。各モデルの 1 日（UTC）のトークン上限を超えたら、その段は 00:00 UTC まで飛ばす
+OPENAI_MODEL = "gpt-5.6-luna"
+OPENAI_MODEL_HARD = "gpt-6.1-sol"
 OPENAI_EFFORT = "low"
+OPENAI_DAILY_BUDGET = "9000000"
+OPENAI_DAILY_BUDGET_HARD = "900000"
 # Worker の cron・Queue で巡回するか（ふだんは "false"。巡回は GitHub Actions）
 CRAWL_IN_WORKER = "false"
 # 以下は Worker で巡回するときの値。Actions の巡回は crawl.yml の CRAWL_* で上書きする

@@ -1,5 +1,5 @@
 // 通販ドメイン：出品の突き合わせと集約（JAN で同じ商品をまとめ、エンジンの Collected にする）
-import { effective, type Collected, type SellerBest } from '../../engine/types';
+import { effective, type Collected, type Detail, type DetailKey, type SellerBest } from '../../engine/types';
 import type { Offer, ShopKey } from './adapters/types';
 import { packQty } from './pack';
 import { pickSize } from './unit';
@@ -79,6 +79,25 @@ export function scalePast(offers: Offer[], sellers: SellerBest[]): [number, numb
   return r === 1 ? src.past : src.past.map(([t, p]) => [t, Math.round(p * r)]);
 }
 
+/** 項目ごとに、どのショップの値を優先するか（Amazon は型番・特徴が構造化されている。Yahoo! はジャンルの階層と説明が日本語で揃う） */
+const DETAIL_ORDER: Record<DetailKey, ShopKey[]> = {
+  brand: ['a', 'y', 'r'], maker: ['a', 'y', 'r'], model: ['a', 'y', 'r'], part: ['a', 'y', 'r'], group: ['a', 'y', 'r'],
+  features: ['a', 'y', 'r'], color: ['a', 'y', 'r'], size: ['a', 'y', 'r'],
+  category: ['y', 'a', 'r'], desc: ['y', 'a', 'r']
+};
+
+/** 出品ごとの事実を 1 つにまとめる（項目ごとに優先するショップの値を取る） */
+export function mergeDetail(offers: Offer[]): Detail | undefined {
+  const out: Detail = {};
+  for (const k of Object.keys(DETAIL_ORDER) as DetailKey[]) {
+    for (const shop of DETAIL_ORDER[k]) {
+      const hit = offers.find((o) => o.shop === shop && o.detail?.[k]?.v);
+      if (hit) { out[k] = hit.detail![k]; break; }
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** 同じ JAN の出品を、ショップ別の最安と市場の目安価格にまとめる */
 export function aggregate(all: Offer[]): Collected {
   // 同じ JAN でも、2 個セット・ケース売りの出品は別の物として比べる（混ぜると相場が上がり、1 個の出品が極端に安く見える）。
@@ -135,6 +154,7 @@ export function aggregate(all: Offer[]): Collected {
     description: ok.find((o) => o.description)?.description,
     periods: ok.filter((o) => o.period).map((o) => ({ source: o.shop, ...o.period! })),
     past: scalePast(offers, shops),
+    detail: mergeDetail(ok),
     ...(qty > 1 ? { packQty: qty } : {}),
     ...(content ? { content } : {})
   };

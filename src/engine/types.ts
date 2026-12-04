@@ -27,6 +27,10 @@ export const effective = (s: Pick<SellerBest, 'price' | 'points' | 'ship'>, with
 /** セール期間の手がかり（出品に付いていたセール価格・キャンペーンの期間） */
 export interface PeriodHint { source: string; start: number; end: number }
 
+/** 商品の事実（AI 補足の入力）。項目ごとに値と出どころ（「Amazon」「Yahoo!」）を持つ */
+export type Detail = Partial<Record<DetailKey, { v: string; src: string }>>;
+export type DetailKey = 'brand' | 'maker' | 'model' | 'part' | 'group' | 'category' | 'features' | 'desc' | 'color' | 'size';
+
 /** ドメインが 1 品目について集めてくる情報 */
 export interface Collected {
   sellers: SellerBest[];       // 実質価格の安い順
@@ -48,6 +52,8 @@ export interface Collected {
   links?: { label: string; url: string }[];
   /** 売り手が持っている過去の日ごとの価格 [日の始まりの UNIX 秒, 価格]。自前の記録が無い日の穴埋めに使う */
   past?: [number, number][];
+  /** 商品の事実（ブランド・型番・特徴など）。AI 補足の入力にする */
+  detail?: Detail;
 }
 
 /** 探索で見つかった候補（まだ品目の同一性が決まっていない） */
