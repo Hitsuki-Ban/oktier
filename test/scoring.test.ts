@@ -295,9 +295,17 @@ describe('普段の価格（続いている値段・参考価格）', () => {
     expect(m.usualStable).toBe(true);
     expect(m.ub?.how).toBe('stable');
     expect(m.real).toBeLessThan(0.05);
-    // 帯（0.95〜1.06 倍）に入る日が 20 日しかなければ、前の普段の価格のまま
+    // 今の 1.06 倍以下の日が 20 日しかなければ、前の普段の価格のまま
     const short = hist.map(([d, p]) => [d, d >= 72 && d < 80 ? 900 : p] as [number, number]);
     expect(computeMetrics(base({ hist: short, today: 100, now: 659, nowBody: 659 })).usualStable).toBeUndefined();
+  });
+  it('今より安い日が混じっても切らない（#413 の形：普段 24,901 円、45 日 11,023〜11,878 円・一度 9,655 円、今 11,800 円）', () => {
+    const hist: [number, number][] = Array.from({ length: 40 }, (_, i) => [20 + i, 24901] as [number, number]);
+    for (let d = 60; d < 100; d++) hist.push([d, d === 70 ? 9655 : d >= 78 && d < 84 ? 11023 : 11365 + (d % 5) * 100]);
+    const m = computeMetrics(base({ hist, today: 100, now: 11800, nowBody: 11800 }));
+    expect(m.usualStable).toBe(true);
+    expect(m.usual).toBeLessThan(11800);
+    expect(m.real).toBeLessThanOrEqual(0);
   });
   it('普段の価格は参考価格の 1.2 倍まで', () => {
     expect(listCapOf(698)).toBeCloseTo(837.6);
