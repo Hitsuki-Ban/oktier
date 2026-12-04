@@ -12,7 +12,9 @@ button{font-family:inherit;color:inherit}
 .head{display:flex;flex-direction:column;gap:12px}
 .top{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap}
 h1{margin:0;font-size:26px;font-weight:900;line-height:1.1;letter-spacing:-.01em;font-feature-settings:"palt"}
-.tierword{display:inline-block;margin-left:4px;padding:0 8px;background:var(--S);color:#fff;border-radius:6px;font-family:'Anton',sans-serif;font-weight:400;letter-spacing:.04em}
+/* ロゴ（public/brand/header-light.svg）。絵には手を入れず、高さだけ決める */
+h1.logo{display:flex;line-height:0}
+h1.logo img{display:block;height:48px;width:auto;margin:-4px 0 -4px -6px}
 .tgs{display:flex;gap:6px}
 .tg{display:inline-flex;align-items:center;gap:5px;min-height:44px;padding:0 12px 0 9px;border:1.5px solid var(--line);border-radius:999px;background:#fff;color:var(--sub);font-size:12px;font-weight:900;cursor:pointer;transition:transform .1s,background .15s,color .15s,border-color .15s;-webkit-tap-highlight-color:transparent;font-feature-settings:"palt"}
 .ti{width:18px;height:18px;flex:0 0 auto;transition:transform .25s cubic-bezier(.3,1.6,.5,1)}
@@ -49,7 +51,7 @@ h1{margin:0;font-size:26px;font-weight:900;line-height:1.1;letter-spacing:-.01em
 .hn b{font-size:22px;line-height:1}
 .hn small{font-size:11px;font-weight:900;color:#C9C3B5}
 @media (min-width:720px){.hs{position:absolute;right:22px;bottom:18px;margin:0;gap:18px}.hn .tk,.hn .tk.S{flex-basis:30px;height:30px;font-size:17px}.hn b{font-size:34px}}
-@media (min-width:720px){.hero{padding:16px 22px 18px}.hname{font-size:24px}.u b{font-size:56px}h1{font-size:32px}}
+@media (min-width:720px){.hero{padding:16px 22px 18px}.hname{font-size:24px}.u b{font-size:56px}h1.logo img{height:60px}}
 
 .chips{display:flex;gap:8px;overflow-x:auto;margin:0 -16px;padding:0 16px 2px;scrollbar-width:none}
 .chips::-webkit-scrollbar{display:none}

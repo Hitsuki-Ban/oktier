@@ -1,4 +1,4 @@
-// お買い得TIER フロント。/api/tiers を 1 回取って、全部手元で描く。
+// 買いアリRANKING フロント。/api/tiers を 1 回取って、全部手元で描く。
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const safeUrl = (u) => (/^https?:\/\//.test(String(u)) ? esc(u) : '#');
