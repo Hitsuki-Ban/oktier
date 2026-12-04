@@ -70,7 +70,7 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   const started = Date.now();
@@ -138,8 +138,9 @@ async function main() {
     return;
   }
 
-  if (mode === 'scores') {
-    // 確かめる用（書かない）：前の採点と今の採点で Tier を比べる。最安の記録は、保存してある価格履歴から計算し直す
+  if (mode === 'scores' || mode === 'stats') {
+    // 確かめる用（書かない）：前の採点と今の採点で Tier を比べる。最安の記録は、保存してある価格履歴から計算し直す。
+    // stats は D1 を読むだけ（取り直しをしないので、Keepa・Yahoo! を呼ばない）
     const cur = scoringOf(domainFrom(env));
     const old: ScoringConfig = scoringConfig({ ...cur, weights: { D: 0.4, Q: 0.2, P: 0.15, V: 0.25 }, bonus: { ...cur.bonus, recAll: 0, rec90: 0, recMin: 0, yenMax: 0 }, tier: { ...cur.tier, minReviews: 0, minReal: 0 } });
     const rows = await buildRows(env, now);
@@ -215,7 +216,7 @@ async function main() {
 
     // ② 取り直し（Keepa・Yahoo! を呼ぶ。Keepa は 1 件おおむね 1 トークン）
     const watchTrust = (e.SCORES_TRUST ?? '678,64,105,58').split(',').map(Number);
-    const liveIds = [...new Set([...watchTrust, ...items.filter((it) => patBefore.get(it.id)!.length).map((it) => it.id)])].slice(0, Number(e.SCORES_LIVE_MAX ?? 120));
+    const liveIds = [...new Set([...watchTrust, ...items.filter((it) => patBefore.get(it.id)!.length).map((it) => it.id)])].slice(0, mode === 'stats' ? 0 : Number(e.SCORES_LIVE_MAX ?? 120));
     const dom = domainFrom(env);
     const live = new Map<number, { m: Metrics; mm?: number; amz?: number; yah?: number; g?: NonNullable<Awaited<ReturnType<typeof dom.collect>>['guard']>; a: Awaited<ReturnType<typeof assess>>['guard'] }>();
     for (const id of liveIds) {
@@ -280,6 +281,24 @@ async function main() {
       const x = items.find((i) => i.id === id), y = fixed.find((i) => i.id === id);
       if (!x || !y) { console.log(`SCORES|  #${id} 読み込んだ行に無い`); continue; }
       console.log(`SCORES|  #${id} ${a.get(id)!.tier}（今の本番の採点）→ ${b0.get(id)!.tier}（この PR・守りの前）→ ${b.get(id)!.tier}（守りの後） 割引 ${(x.m.real * 100).toFixed(0)}%→${(y.m.real * 100).toFixed(0)}% 普段 ${x.m.usual}→${y.m.usual}円 基準 ${y.m.usualSrc} 傾向 ${x.m.trend}→${y.m.trend} | ${String(x.name).slice(0, 30)}`);
+    }
+    // S・A から外れた品（今の本番の採点 → この版）と、点検パターン E（普段 > その日の相場 × 1.5）の S・A
+    const pct = (r: number) => `${(r * 100).toFixed(0)}%`;
+    const outSA = fixed.filter((y) => 'SA'.includes(b0.get(y.id)!.tier) && !'SA'.includes(b.get(y.id)!.tier));
+    console.log(`SCORES|S・A から外れた ${outSA.length} 件（S から ${outSA.filter((y) => b0.get(y.id)!.tier === 'S').length}）`);
+    for (const y of outSA.slice(0, 15)) {
+      const x = items.find((i) => i.id === y.id)!;
+      console.log(`SCORES|  #${y.id} ${b0.get(y.id)!.tier}→${b.get(y.id)!.tier} 割引 ${pct(x.m.real)}→${pct(y.m.real)} 普段 ${x.m.usual}→${y.m.usual}円（${y.m.ub?.how ?? '-'}） | ${String(y.name).slice(0, 30)}`);
+    }
+    for (const [label, pat, fin, list] of [['今の本番', patBefore, b0, items], ['この版', patAfter, b, fixed]] as const) {
+      const es = list.filter((it) => pat.get(it.id)!.includes('E') && 'SA'.includes(fin.get(it.id)!.tier));
+      console.log(`SCORES|パターン E の S・A（${label}）：${es.length} 件（S ${es.filter((it) => fin.get(it.id)!.tier === 'S').length}・A ${es.filter((it) => fin.get(it.id)!.tier === 'A').length}）、E 全体 ${list.filter((it) => pat.get(it.id)!.includes('E')).length} 件`);
+      for (const it of es.slice(0, 10)) {
+        const mm = mmOf(latest.get(it.id) ?? []);
+        console.log(`SCORES|  #${it.id} ${fin.get(it.id)!.tier} 普段 ${it.m.usual}円 相場 ${mm ?? '-'}円 割引 ${pct(it.m.real)}（${it.m.ub?.how ?? '-'}） | ${String(it.name).slice(0, 30)}`);
+      }
+      const sr = list.filter((it) => fin.get(it.id)!.tier === 'S').map((it) => it.m.real).sort((p, q) => p - q);
+      if (sr.length) console.log(`SCORES|S の割引（${label}）：${sr.length} 件、最小 ${pct(sr[0])}、中央値 ${pct(sr[Math.floor(sr.length / 2)])}`);
     }
     console.log(`SCORES|後（守りの前） ${JSON.stringify((() => { const c: Record<string, number> = { S: 0, A: 0, B: 0, C: 0, T: 0 }; for (const v of b0.values()) c[v.tier]++; return c; })())}`);
     items.splice(0, items.length, ...fixed);
