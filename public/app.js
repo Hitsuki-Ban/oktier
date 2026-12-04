@@ -1,4 +1,4 @@
-// お買い得TIER フロント。/api/tiers を 1 回取って、全部手元で描く。
+// 買いアリRANKING フロント。/api/tiers を 1 回取って、全部手元で描く。
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const safeUrl = (u) => (/^https?:\/\//.test(String(u)) ? esc(u) : '#');
@@ -34,7 +34,9 @@ const st = {
   virt: store.get('oktier.virt', false),
   voted: new Set(store.get('oktier.voted', [])),   // アリを押した商品 = 巣に保存した商品
   cOpen: false,
-  open: null       // 詳細を開いている商品の id（1 件だけ）
+  open: null,      // 詳細を開いている商品の id（1 件だけ）
+  sv: new Set(),   // 割引の札を「¥x お得」にしている商品（タップで切り替え。保存しない）
+  calcOpen: false  // 詳細の「価格の計算」を開いているか（描き直しても保つ）
 };
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -47,7 +49,20 @@ function shopsOf(c) {
 const bestOf = (it) => shopsOf(it.c)[0];
 const qname = (it) => it.ai?.name || it.c.n;
 // 種類のバッジ：AI の判定。無ければショップの細かいジャンル名が短いときだけ
-const kindOf = (it) => it.ai?.kind || (it.c.leaf && it.c.leaf.length <= 8 && !/[、，,　]/.test(it.c.leaf) ? it.c.leaf : '');
+// 「その他」（AI が一覧から選べなかった）はバッジにしない
+const kindOf = (it) => (it.ai?.kind && it.ai.kind !== 'その他' ? it.ai.kind : '') || (it.c.leaf && it.c.leaf.length <= 8 && !/[、，,　]/.test(it.c.leaf) ? it.c.leaf : '');
+// 中身の量あたりの価格（src/domains/shopping/unit.ts の unitPrice と同じ決め方）。ml・g は 100 あたり、枚・錠などは 1 あたり
+function unitOf(c, price) {
+  const ct = c.ct;
+  if (!ct || !(ct.n > 0) || !(price > 0)) return '';
+  let base = ct.u === 'ml' || ct.u === 'g' ? 100 : 1;
+  while ((price / ct.n) * base < 1 && base < 1000) base *= 10;
+  if (ct.n < base / 10) return '';
+  const v = (price / ct.n) * base;
+  return `${base}${ct.u}あたり ¥${v < 10 ? (Math.round(v * 10) / 10).toLocaleString('ja-JP') : Math.round(v).toLocaleString('ja-JP')}`;
+}
+// カードの店名の横：中身の量が分かれば量あたり、まとめ売りなら 1 個あたり
+const perOf = (c, price) => unitOf(c, price) || (c.q ? `${c.q}個・1個 ¥${Math.round(price / c.q).toLocaleString('ja-JP')}` : '');
 const votes = (it) => it.v + (st.voted.has(it.c.id) ? 1 : 0);
 const off = (c) => Math.max(0, c.real);
 
@@ -92,8 +107,15 @@ function cdHtml(sale) {
   const d = Math.floor(s / 86400); s %= 86400;
   const h = Math.floor(s / 3600); s %= 3600;
   const m = Math.floor(s / 60); s %= 60;
-  const u = (v, l, pad = true) => `<span class="u"><b class="num">${pad ? String(v).padStart(2, '0') : v}</b><small>${l}</small></span>`;
-  return `<span class="cl">${tg.label}</span>${d ? u(d, '日', false) : ''}${u(h, '時間')}${u(m, '分')}${u(s, '秒')}`;
+  const u = (v, l, cls = '', pad = true) => `<span class="u${cls}"><b class="num">${pad ? String(v).padStart(2, '0') : v}</b><small>${l}</small></span>`;
+  // 1 時間を切ったら「時間」を消し、分・秒だけを大きく
+  return `<span class="cl">${urgency(sale) ? 'まもなく終了' : tg.label}</span>${d ? u(d, '日', '', false) : ''}${d || h ? u(h, '時間') : ''}${u(m, '分')}${u(s, '秒', ' us')}`;
+}
+// 終わりが近いか：開催中で 24 時間を切ったら soon、1 時間を切ったら last（開始までのカウントダウンは急がせない）
+function urgency(sale, now = Date.now() / 1000) {
+  if (siteMode(sale, now) !== 'active' || !sale.end) return '';
+  const left = sale.end - now;
+  return left < 3600 ? 'last' : left < 86400 ? 'soon' : '';
 }
 function rel(t) {
   const s = Date.now() / 1000 - t;
@@ -119,7 +141,7 @@ function shopRows(it, rows, mouseOnly = false) {
   const shops = rows.map((r, i) =>
     `<a class="row${i === 0 ? ' best' : ''}" href="${safeUrl(r.u)}" target="_blank" rel="noopener sponsored"${ti}>
       <span class="rn"><span class="rs">${esc(r.nm)}</span>${i === 0 ? '<em class="lo">表示中</em>' : ''}${r.sk ? '' : '<em>送料目安</em>'}</span>
-      <span class="rp"><span class="num">${yen(r.eff)}</span>${ARROW}</span></a>`).join('');
+      <span class="rp">${unitOf(it.c, r.eff) ? `<small class="ru">${unitOf(it.c, r.eff)}</small>` : ''}<span class="num">${yen(r.eff)}</span>${ARROW}</span></a>`).join('');
   const extra = (it.c.ex ?? []).map(({ nm, u }) =>
     `<a class="row sub" href="${safeUrl(u)}" target="_blank" rel="noopener"${ti}><span class="rn">${esc(nm)}</span><span class="rp">で検索${ARROW}</span></a>`).join('');
   return `${shops}${extra}<p class="cap">${st.pts ? 'ポイント・送料込みの実質価格' : '送料込み・ポイント除く'}</p>`;
@@ -127,10 +149,28 @@ function shopRows(it, rows, mouseOnly = false) {
 
 // TRAP の「盛り」：ショップが出している見せかけの値段（参考価格）を取り消し線で。無ければ見せかけの割引率
 const moriHtml = (c) => (c.list ? `<span class="mori was"><b>盛り</b><s>${yen(c.list)}</s></span>` : c.shown ? `<span class="mori was"><b>盛り</b><s>表示 -${c.shown}%</s></span>` : '');
+// 割引の札：割引の大きさで 3 段（20% 未満は線だけ、20〜39% は黒、40% 以上は赤）。TRAP は見せかけなので TRAP の色
+const offLv = (it) => (it.t === 'T' ? 'T' : off(it.c) >= 40 ? 'l3' : off(it.c) >= 20 ? 'l2' : 'l1');
+// 安くなった金額。普段の価格が当てになるとき（価格の履歴がある、または 2 店以上の相場）だけ
+function saveOf(it, best) {
+  const c = it.c;
+  if (it.t === 'T' || !(c.real > 0) || !(c.us === 'history' || c.sh.length >= 2)) return 0;
+  const s = Math.round(c.usual - best.eff);
+  return s > 0 ? s : 0;
+}
+// 札を押す（ホバー）と「¥x お得」に変わる。金額が出せないときは押せない札
+function offHtml(it, save) {
+  const cls = `off ${offLv(it)}`;
+  const pct = `<span class="num op">-${off(it.c)}%</span>`;
+  if (!save) return `<span class="${cls}" aria-hidden="true">${pct}</span>`;
+  const on = st.sv.has(it.c.id);
+  return `<button type="button" class="${cls}" data-act="sv" aria-pressed="${on}" aria-label="普段より${yen(save)}お得（${off(it.c)}%安い）">${pct}<span class="num os">${yen(save)} お得</span></button>`;
+}
 
 function cardHtml(it) {
   const c = it.c;
   const best = bestOf(it);
+  const save = saveOf(it, best);
   const kind = kindOf(it);
   const trap = it.t === 'T';
   const voted = st.voted.has(c.id);
@@ -146,11 +186,13 @@ function cardHtml(it) {
     </a>
     <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${ariLabel(n)}" data-tip="巣に保存"><span class="ab">${ANT}<span class="at">アリ</span><span class="an num">${n || ''}</span></span></button>
     <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p></div>
-    <div class="pw">
+    <div class="pw${st.sv.has(c.id) ? ' sv' : ''}${yen(best.eff).length >= 7 ? ' lp' : ''}">
       <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}、実質${off(c)}%安い。店舗別の価格と詳しい情報を${open ? '閉じる' : '開く'}">
-        <span class="pt"><small><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}${c.q ? `<span class="sx">${c.q}個・1個 ¥${Math.round(best.p / c.q).toLocaleString('ja-JP')}</span>` : ''}</small>${trap ? moriHtml(c) : ''}</span>
-        <span class="pb"><b class="num">${yen(best.eff)}</b><span class="off ${it.t}"><span class="num">-${off(c)}%</span></span>${CHEV}</span>
+        <span class="pt"><small class="sh"><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}</small>${trap ? moriHtml(c) : ''}${save ? `<small class="bl" aria-hidden="true"><span class="blw">普段 <s>${yen(c.usual)}</s></span><b class="bln">${yen(save)} お得</b></small>` : ''}</span>
+        ${perOf(c, best.eff) ? `<span class="pu">${perOf(c, best.eff)}</span>` : ''}
+        <span class="pb"><b class="num">${yen(best.eff)}</b><span class="osp" aria-hidden="true"></span>${CHEV}</span>
       </button>
+      ${offHtml(it, save)}
       <div class="hov" aria-hidden="true">${shopRows(it, shopsOf(c), true)}</div>
     </div>
   </article>`;
@@ -184,7 +226,8 @@ function render() {
   const foldC = upper >= 6;
   let html = '';
   for (const k of ['S', 'A', 'B', 'C', 'T']) {
-    const list = vis.filter((it) => it.t === k);
+    // Tier の中は割引の大きい順（同じなら元の並び）
+    const list = vis.filter((it) => it.t === k).map((it, i) => [it, i]).sort((a, b) => off(b[0].c) - off(a[0].c) || a[1] - b[1]).map(([it]) => it);
     if (!list.length) continue;
     const T = k === 'T' ? { name: 'TRAP — アリジゴク', desc: '見せかけの割引' } : TIERS[k];
     const fold = k === 'C' && foldC;
@@ -227,7 +270,8 @@ function dtlHtml(it) {
     </header>
     <p class="why${it.ax[1] < 35 || it.ser === 'old' || it.t === 'T' ? ' warn' : ''}">${esc(it.why)}</p>
     <div class="rows" role="group" aria-label="ショップ別の実質価格">${shopRows(it, shopsOf(c))}</div>
-    ${hasHist ? sparkHtml(c, T.line) : `<p class="nohist">価格履歴なし${c.us === 'market' ? `（他店の相場 ${yen(c.usual)} と比べています）` : ''}</p>`}
+    ${graphHtml(it, T.line, hasHist)}
+    ${calcHtml(it)}
     <div class="axes">${ax}</div>
     ${ai.tags?.length ? `<div class="tags">${ai.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
     ${c.desc || ai.desc ? `<p class="desc">${esc(ai.desc || c.desc)}</p>` : ''}
@@ -236,6 +280,129 @@ function dtlHtml(it) {
     ${c.on ? `<p class="orig"><small>ショップでの商品名</small>${esc(c.on)}</p>` : ''}
   </div></section>`;
 }
+
+// ───────── 計算の内訳（詳細） ─────────
+// 実質価格（商品価格＋送料−ポイント）と、普段の価格をどこから出したか。分からない値は 0 円や確定値として見せない
+function usualBasis(c) {
+  const ub = c.ub;
+  const span = ub && ub.from != null ? `${md(ub.from)}〜${md(ub.to)}` : '';
+  const kp = ub?.kp ? `。うち ${ub.kp} 日分は Amazon の価格履歴（Keepa）で補った値` : '';
+  if (!ub) return c.us === 'history' ? { t: 'このサイトの価格記録の中央値', est: false } : { t: '他店の出品価格・ショップの通常価格から（履歴が足りないため）', est: true };
+  switch (ub.how) {
+    case 'win': return { t: `${span} の価格記録 ${ub.n} 日分の中央値${kp}`, est: false };
+    case 'all': return { t: `${span} の価格記録 ${ub.n} 日分の中央値（直近 7 日を除く）${kp}`, est: false };
+    case 'reg': return { t: 'ショップの通常価格（価格記録が足りないため）', est: true };
+    case 'mkt': return { t: '他店の出品価格の中央値＝相場（価格記録が足りないため）', est: true };
+    default: return { t: '比べる価格が無い（今の価格のまま。割引は 0% 扱い）', est: true };
+  }
+}
+function calcHtml(it) {
+  const c = it.c;
+  const rows = shopsOf(c);
+  const best = rows[0];
+  const u = usualBasis(c);
+  const real = Math.round((1 - best.eff / c.usual) * 100);
+  const shop = (r) => `<tr><th scope="row">${esc(r.nm)}</th><td>${yen(r.p)}</td><td>${r.sk ? (r.s ? '＋' + yen(r.s) : '無料') : `<span class="unk">${r.s ? '＋' + yen(r.s) + '（推定）' : '不明'}</span>`}</td>${st.pts ? `<td>${r.pt ? '−' + yen(r.pt) : '0'}</td>` : ''}<td><b>${yen(r.eff)}</b>${r.sk ? '' : r.s ? '<small>推定</small>' : '<small>以上</small>'}</td></tr>`;
+  return `<details class="calc"${st.calcOpen ? ' open' : ''}><summary>価格の計算</summary>
+    <table><caption>実質価格（${st.pts ? '商品価格＋送料−ポイント' : '商品価格＋送料。ポイントは除く'}）</caption>
+      <thead><tr><th scope="col">ショップ</th><th scope="col">価格</th><th scope="col">送料</th>${st.pts ? '<th scope="col">還元</th>' : ''}<th scope="col">実質</th></tr></thead>
+      <tbody>${rows.map(shop).join('')}</tbody></table>
+    <p class="cn">${st.pts ? 'ポイントは通常会員の付与見込み（キャンペーン分は含めない）。' : ''}送料は東京都宛ての目安。${rows.some((r) => !r.sk && r.s) ? '送料が「推定」の店は、ショップの条件から見積もった送料を足しています。' : ''}${rows.some((r) => !r.sk && !r.s) ? '<b>送料が「不明」の店は送料を足していないので、実際はもっと高くなります。</b>' : ''}</p>
+    <dl>
+      <dt>普段の価格${u.est ? '<em>推定</em>' : ''}</dt><dd><b>${yen(c.usual)}</b>：${esc(u.t)}</dd>
+      <dt>割引</dt><dd>普段 ${yen(c.usual)} に対して、今いちばん安い ${esc(best.nm)} の ${yen(best.eff)} → <b>${real > 0 ? `-${real}%` : '値下げなし'}</b></dd>
+      ${c.shown ? `<dt>ショップ表示の割引</dt><dd>-${c.shown}%${c.list ? `（参考価格 ${yen(c.list)} に対して）` : ''}。このサイトの判定には使っていません</dd>` : ''}
+    </dl></details>`;
+}
+
+document.addEventListener('toggle', (e) => { if (e.target.classList?.contains('calc')) st.calcOpen = e.target.open; }, true);
+
+// ───────── 価格のグラフ（詳細） ─────────
+// なぞる（マウス・指・矢印キー）と、その日の価格を出す。セール期間は帯、点線は普段の価格、点は今の価格。
+// 履歴が無いときは、今の価格の平らな線と「記録はこれから」
+const DAY0 = Date.UTC(2020, 0, 1);  // 日インデックス 0（src/engine/time.ts の dayIndex と同じ）
+const dayOf = (t) => Math.floor((t + 9 * 3600 - DAY0 / 1000) / 86400);
+const md = (d) => { const x = new Date(DAY0 + d * 864e5); return `${x.getUTCMonth() + 1}/${x.getUTCDate()}`; };
+function graphPts(c) {
+  const h = c.h;
+  const days = c.hd && c.hd.length === h.length ? c.hd.map((x) => c.d0 + x) : h.map((_, i) => i);
+  return h.map((p, i) => ({ d: days[i], p, dated: !!c.hd }));
+}
+function graphHtml(it, color, hasHist) {
+  const c = it.c;
+  const now = bestOf(it).eff;
+  if (!hasHist) {
+    return `<div class="gr flat" style="color:${color}"><div class="gl"><b>記録はこれから</b><span>${c.us === 'market' ? `他店の相場 ${yen(c.usual)}` : ''}</span></div>
+      <div class="gp"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${c.us === 'market' ? '<path d="M0 12 H100" class="gu"/>' : ''}<path d="M0 26 H100" class="gline"/></svg>
+      <span class="gnow" style="left:100%;top:65%;background:${color}"></span></div>
+      <p class="gc">今 ${yen(now)}・価格の記録が 3 日分たまると、ここに推移が出ます</p></div>`;
+  }
+  const pts = graphPts(c);
+  const lo = Math.min(...pts.map((x) => x.p), c.usual);
+  const hi = Math.max(...pts.map((x) => x.p), c.usual);
+  const d0 = pts[0].d, d1 = pts[pts.length - 1].d;
+  const X = (d) => ((d - d0) / (d1 - d0 || 1)) * 100;
+  const Y = (v) => 36 - ((v - lo) / (hi - lo || 1)) * 32;
+  const line = pts.map((q, i) => `${i ? 'L' : 'M'}${X(q.d).toFixed(2)} ${Y(q.p).toFixed(2)}`).join(' ');
+  // セール期間の帯（グラフの範囲に入る分だけ）
+  let band = '';
+  const s = st.data?.sale;
+  if (s && pts[0].dated) {
+    const a = Math.max(d0, dayOf(s.start)), b = Math.min(d1, s.end ? dayOf(s.end) : d1);
+    if (b >= a && a <= d1) band = `<rect x="${X(a).toFixed(2)}" y="0" width="${Math.max(0.8, X(b) - X(a)).toFixed(2)}" height="40" class="gband"/>`;
+  }
+  const minP = Math.min(...pts.map((x) => x.p));
+  const minQ = pts.find((x) => x.p === minP);
+  const label = `価格の推移。今 ${yen(now)}、普段 ${yen(c.usual)}、記録の最安 ${yen(minP)}${minQ.dated ? `（${md(minQ.d)}）` : ''}。左右の矢印キーで日ごとの価格`;
+  return `<div class="gr" style="color:${color}" data-n="${pts.length}"><div class="gl"><b>${esc(c.rec || c.tr)}</b><span>普段 ${yen(c.usual)}</span></div>
+    <div class="gp" tabindex="0" role="slider" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="${pts.length - 1}" aria-valuenow="${pts.length - 1}" aria-valuetext="今 ${yen(now)}"
+      data-pts='${JSON.stringify(pts.map((q) => [q.dated ? md(q.d) : '', q.p, +X(q.d).toFixed(2), +((Y(q.p) / 40) * 100).toFixed(1)]))}'>
+      <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${band}<path d="M0 ${Y(c.usual).toFixed(2)} H100" class="gu"/><path d="${line}" class="gline"/></svg>
+      <span class="gnow" style="left:100%;top:${((Y(pts[pts.length - 1].p) / 40) * 100).toFixed(1)}%;background:${color}"></span>
+      <span class="gx" hidden><i></i><b></b></span>
+      ${band ? '<span class="gbl">セール</span>' : ''}
+    </div>
+    <div class="gax"><span>${pts[0].dated ? md(d0) : ''}</span><span>${pts[0].dated ? md(d1) : '今'}</span></div></div>`;
+}
+// なぞった位置の点を出す
+function scrub(gp, i) {
+  const pts = JSON.parse(gp.dataset.pts);
+  const k = Math.max(0, Math.min(pts.length - 1, i));
+  const [d, p, x, y] = pts[k];
+  const gx = gp.querySelector('.gx');
+  gx.hidden = false;
+  gx.style.left = x + '%';
+  gx.querySelector('i').style.top = y + '%';
+  gx.querySelector('b').textContent = `${d ? d + ' ' : ''}${yen(p)}`;
+  gx.classList.toggle('flip', x > 70);
+  gp.dataset.k = k;
+  gp.setAttribute('aria-valuenow', k);
+  gp.setAttribute('aria-valuetext', `${d ? d + ' ' : ''}${yen(p)}`);
+}
+function scrubAt(gp, clientX) {
+  const r = gp.getBoundingClientRect();
+  const pts = JSON.parse(gp.dataset.pts);
+  const fx = ((clientX - r.left) / r.width) * 100;
+  let best = 0;
+  pts.forEach((q, i) => { if (Math.abs(q[2] - fx) < Math.abs(pts[best][2] - fx)) best = i; });
+  scrub(gp, best);
+}
+document.addEventListener('pointermove', (e) => { const gp = e.target.closest?.('.gp[data-pts]'); if (gp) scrubAt(gp, e.clientX); });
+document.addEventListener('pointerdown', (e) => { const gp = e.target.closest?.('.gp[data-pts]'); if (gp) scrubAt(gp, e.clientX); });
+document.addEventListener('pointerout', (e) => {
+  // 指で触ったときは、指を離しても出したままにする（次に触るまで読めるように）
+  const gp = e.target.closest?.('.gp[data-pts]');
+  if (gp && e.pointerType !== 'touch' && !gp.contains(e.relatedTarget) && document.activeElement !== gp) gp.querySelector('.gx').hidden = true;
+});
+document.addEventListener('keydown', (e) => {
+  const gp = e.target.closest?.('.gp[data-pts]');
+  if (!gp || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+  e.preventDefault();
+  const n = Number(gp.closest('.gr').dataset.n);
+  const k = gp.dataset.k === undefined ? n - 1 : Number(gp.dataset.k);
+  scrub(gp, e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : k + (e.key === 'ArrowLeft' ? -1 : 1));
+});
+document.addEventListener('focusout', (e) => { const gp = e.target.closest?.('.gp[data-pts]'); if (gp) gp.querySelector('.gx').hidden = true; });
 
 /** 詳細を開く・閉じる。開いたら見える位置へ、閉じたら価格のボタンへフォーカスを戻す */
 function toggleDetail(id) {
@@ -282,6 +449,9 @@ function antlion(btn) {
   ph.appendChild(al);
   setTimeout(() => al.remove(), first ? 950 : 300);
 }
+// 巣のチップの数：render() のチップと同じ数え方（サービス類の表示に合わせた品目のうち、TRAP 以外で巣にある物）。
+// 今のデータに無い商品や TRAP の id は数えない
+const nestCount = () => st.data.items.filter((it) => (st.virt || !it.vr) && it.t !== 'T' && st.voted.has(it.c.id)).length;
 const ariLabel = (n) => `アリ（巣に保存）${n}件`;
 function vote(btn, id) {
   const on = !st.voted.has(id);
@@ -300,7 +470,7 @@ function vote(btn, id) {
   if (on && !reduced.matches) navigator.vibrate?.(8);
   // 巣のチップの数を合わせる（巣で絞り込み中に外した物は、次に描くときに消える）
   const chip = $(`#chips [data-flt="${NEST}"]`);
-  if (chip) chip.querySelector('.num').textContent = st.voted.size;
+  if (chip) chip.querySelector('.num').textContent = nestCount();
   else if (on) render();
   if (on) nestToast();
   if (!st.data.demo) fetch('/api/vote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, on }) }).catch(() => {});
@@ -332,8 +502,18 @@ function tick() {
   const cd = $('#cd');
   cd.innerHTML = html;
   cd.hidden = !html;
+  cd.dataset.u = urgency(d.sale);
   const tg = target(d.sale);
   $('#hero').setAttribute('aria-label', `${MODE_LABEL[siteMode(d.sale)]}。${d.sale?.name ?? ''}${tg ? `、${tg.label} ${new Date(tg.t * 1000).toLocaleString('ja-JP')}` : ''}`);
+}
+
+// 割引の札の切り替え。再描画せず、その札だけ（ほかのカードの動きを止めないため）
+function toggleSave(btn, id) {
+  const on = !st.sv.has(id);
+  if (on) st.sv.add(id);
+  else st.sv.delete(id);
+  btn.setAttribute('aria-pressed', String(on));
+  btn.closest('.pw').classList.toggle('sv', on);
 }
 
 // ───────── 操作 ─────────
@@ -341,13 +521,19 @@ document.addEventListener('click', (e) => {
   const chip = e.target.closest('[data-flt]');
   if (chip) { st.flt = chip.dataset.flt; render(); return; }
   const btn = e.target.closest('[data-act]');
-  if (!btn) return;
+  if (!btn) {
+    // カードの本文（商品へのリンク・ボタン以外）を押したら詳細を開く。文字を選んでいるときは開かない
+    const card = e.target.closest('.card');
+    if (card && !e.target.closest('a, button') && !String(getSelection()).length) toggleDetail(Number(card.dataset.id));
+    return;
+  }
   const card = btn.closest('[data-id]');
   const id = card ? Number(card.dataset.id) : null;
   switch (btn.dataset.act) {
     case 'det': toggleDetail(id); break;
     case 'fold': st.cOpen = !st.cOpen; render(); break;
     case 'ari': vote(btn, id); break;
+    case 'sv': toggleSave(btn, id); break;
   }
 });
 // 商品画像が読めなかったら、壊れた画像の印ではなく、タグの絵に替える

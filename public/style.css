@@ -12,7 +12,9 @@ button{font-family:inherit;color:inherit}
 .head{display:flex;flex-direction:column;gap:12px}
 .top{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap}
 h1{margin:0;font-size:26px;font-weight:900;line-height:1.1;letter-spacing:-.01em;font-feature-settings:"palt"}
-.tierword{display:inline-block;margin-left:4px;padding:0 8px;background:var(--S);color:#fff;border-radius:6px;font-family:'Anton',sans-serif;font-weight:400;letter-spacing:.04em}
+/* ロゴ（public/brand/header-light.svg）。絵には手を入れず、高さだけ決める */
+h1.logo{display:flex;line-height:0}
+h1.logo img{display:block;height:48px;width:auto;margin:-4px 0 -4px -6px}
 .tgs{display:flex;gap:6px}
 .tg{display:inline-flex;align-items:center;gap:5px;min-height:44px;padding:0 12px 0 9px;border:1.5px solid var(--line);border-radius:999px;background:#fff;color:var(--sub);font-size:12px;font-weight:900;cursor:pointer;transition:transform .1s,background .15s,color .15s,border-color .15s;-webkit-tap-highlight-color:transparent;font-feature-settings:"palt"}
 .ti{width:18px;height:18px;flex:0 0 auto;transition:transform .25s cubic-bezier(.3,1.6,.5,1)}
@@ -43,13 +45,24 @@ h1{margin:0;font-size:26px;font-weight:900;line-height:1.1;letter-spacing:-.01em
 .u{display:inline-flex;align-items:baseline;gap:2px}
 .u b{font-size:clamp(26px,9vw,40px);line-height:1;color:var(--A);font-variant-numeric:tabular-nums}
 .u small{font-size:12px;font-weight:900;color:#E8E3D6}
+/* 秒はふだん小さく・薄く（毎秒変わる数字で目を引かない）。終わりが近いほど大きく・赤く */
+.u.us b{font-size:clamp(20px,6.5vw,30px);color:#E8E3D6}
+.cd[data-u=soon] .cl{padding:2px 7px;border-radius:4px;background:var(--S);color:#fff}
+.cd[data-u=soon] .u b{color:#fff}
+.cd[data-u=soon] .u.us b{font-size:clamp(26px,9vw,40px);color:var(--A)}
+.cd[data-u=last] .cl{padding:2px 7px;border-radius:4px;background:var(--S);color:#fff}
+.cd[data-u=last] .u b,.cd[data-u=last] .u.us b{font-size:clamp(34px,12vw,52px);color:#FF6B4A}
+/* 最後の 1 時間：秒が 1 秒ごとに脈打つ（動きを減らす設定では止め、色だけで伝える） */
+.cd[data-u=last] .u.us b{animation:beat 1s linear infinite}
+@keyframes beat{0%{opacity:1}50%{opacity:.55}100%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.cd[data-u=last] .u.us b{animation:none}}
 .hs{position:relative;z-index:1;display:flex;gap:14px;margin-top:6px}
 .hn{display:inline-flex;align-items:center;gap:5px}
 .hn .tk,.hn .tk.S{flex:0 0 22px;height:22px;border-radius:6px;font-size:13px}
 .hn b{font-size:22px;line-height:1}
 .hn small{font-size:11px;font-weight:900;color:#C9C3B5}
 @media (min-width:720px){.hs{position:absolute;right:22px;bottom:18px;margin:0;gap:18px}.hn .tk,.hn .tk.S{flex-basis:30px;height:30px;font-size:17px}.hn b{font-size:34px}}
-@media (min-width:720px){.hero{padding:16px 22px 18px}.hname{font-size:24px}.u b{font-size:56px}h1{font-size:32px}}
+@media (min-width:720px){.hero{padding:16px 22px 18px}.hname{font-size:24px}.u b{font-size:56px}h1.logo img{height:60px}}
 
 .chips{display:flex;gap:8px;overflow-x:auto;margin:0 -16px;padding:0 16px 2px;scrollbar-width:none}
 .chips::-webkit-scrollbar{display:none}
@@ -135,7 +148,7 @@ section{display:flex;flex-direction:column;gap:10px}
 .fresh .card{animation:in .25s ease-out both}
 @keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .go{display:flex;flex-direction:column;gap:8px;padding:8px 8px 6px;color:var(--ink);text-decoration:none;border-radius:13px 13px 0 0;-webkit-tap-highlight-color:transparent}
-.ph{position:relative;display:flex;align-items:center;justify-content:center;aspect-ratio:1;border-radius:10px;background:#fff;overflow:hidden;box-shadow:0 0 0 1px var(--line);transition:transform .16s cubic-bezier(.2,.8,.3,1),box-shadow .16s}
+.ph{position:relative;display:flex;align-items:center;justify-content:center;aspect-ratio:4/3;border-radius:10px;background:#fff;overflow:hidden;box-shadow:0 0 0 1px var(--line);transition:transform .16s cubic-bezier(.2,.8,.3,1),box-shadow .16s}
 .ph img{width:100%;height:100%;object-fit:contain;transition:transform .25s ease-out}
 @media (hover:hover){
   .go:hover .ph{transform:translateY(-3px);box-shadow:0 0 0 1.5px var(--ink),0 6px 0 var(--ink)}
@@ -184,12 +197,25 @@ section{display:flex;flex-direction:column;gap:10px}
 @keyframes tick{from{transform:translateY(8px);opacity:0}to{transform:none;opacity:1}}
 
 /* 価格：前の形（下線つきの大きな数字）。押すとカードの下に詳細が開く。PC はホバーで店舗別の価格をすぐ出す */
-.pw{position:relative;margin:2px 10px 8px}
-.price{display:flex;flex-direction:column;align-items:stretch;gap:2px;width:100%;padding:4px 0 6px;border:0;background:none;color:var(--ink);text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
+/* 価格の行：価格のボタンの上に割引の札のボタンを重ねる（ボタンの中にボタンは置けないため）。
+   .pw の格子を .price が subgrid で使い、札の幅の分だけ .price の中を空ける */
+.pw{position:relative;margin:2px 10px 8px;display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-rows:auto auto auto;column-gap:6px}
+.price{grid-column:1/-1;grid-row:1/4;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;row-gap:0;width:100%;padding:4px 0 6px;border:0;background:none;color:var(--ink);text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.price .pt{grid-column:1/-1;grid-row:1}
+.price .pb{display:contents}
+/* 量あたりの価格（#21）は店名の下の 2 段目。無ければ 2 段目は空 */
+.price .pu{grid-column:1/-1;grid-row:2;margin-top:1px}
+.price .pt{margin-bottom:2px}
+.price .pb b{grid-column:1;grid-row:3;min-width:0}
+.price .osp{grid-column:2;grid-row:3}
+.price .chev{grid-column:3;grid-row:3;align-self:center}
+.pw>.off{grid-column:2;grid-row:3;align-self:center;z-index:1;margin-bottom:6px}
 .pt{display:flex;align-items:center;gap:6px;min-width:0}
 .pt small{display:flex;gap:3px;min-width:0;font-size:11px;font-weight:700;color:var(--sub);white-space:nowrap}
 .pt .sn{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .pt .sx{flex:none}
+/* 量あたり・1 個あたりの価格：店名の下に 1 行（狭いカードで店名を潰さないため） */
+.pu{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:700;color:var(--sub);font-variant-numeric:tabular-nums}
 /* TRAP：見せかけの割引率は店名の行の右に、取り消し線で */
 .pt .was{flex:none;margin-left:auto;font-size:11px;font-weight:700;color:var(--sub)}
 .pb{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
@@ -199,7 +225,41 @@ section{display:flex;flex-direction:column;gap:10px}
 @media (hover:hover){.price:hover .pb b{text-decoration-style:solid;text-decoration-color:var(--ink)}}
 .price[aria-expanded=true] .pb b{text-decoration-style:solid;text-decoration-color:var(--ink)}
 .price:active .pb b{opacity:.7}
-.off{flex:none;margin-left:auto;display:flex;align-items:baseline;gap:4px;padding:3px 6px;border-radius:5px;line-height:1}
+/* 割引の札：3 段。l1 = 20% 未満（線だけ）、l2 = 20〜39%（黒）、l3 = 40% 以上（赤。カードの中の赤はこれだけ） */
+.off{position:relative;flex:none;display:flex;align-items:baseline;gap:4px;padding:3px 6px;border:1.5px solid transparent;border-radius:5px;line-height:1;font:inherit;font-weight:900;cursor:default;-webkit-tap-highlight-color:transparent}
+.off.l1{background:#fff;border-color:var(--ink);color:var(--ink)}
+.off.l2{background:var(--ink);border-color:var(--ink);color:#fff}
+.off.l3{background:var(--S);border-color:var(--S);color:#fff}
+.off.T{background:var(--T);border-color:var(--T);color:#fff}
+button.off{cursor:pointer}
+button.off::before{content:"";position:absolute;left:50%;top:50%;width:max(100%,44px);height:44px;transform:translate(-50%,-50%)}
+button.off:active{transform:scale(.96);transition:transform 80ms var(--e-out)}
+/* 「¥x お得」：PC はホバー、スマホはタップで切り替え。札の幅は変わるので、中身だけを短く入れ替える（幅は動かさない） */
+.off .os{display:none}
+.pt{position:relative}
+.pt .bl{position:absolute;inset:0;display:flex;align-items:center;gap:4px;font-size:11px;font-weight:700;color:var(--sub);white-space:nowrap;opacity:0;pointer-events:none;transition:opacity 120ms var(--e-in)}
+.pt .bl s{text-decoration-thickness:1.5px}
+.pt .bl .bln{display:none;color:var(--ink);font-weight:900}
+.pt .sh{transition:opacity 120ms var(--e-in)}
+.pw.sv .pt .bl{opacity:1;transition-timing-function:var(--e-out)}
+.pw.sv .pt .sh,.pw.sv .pt .was{opacity:0}
+.pw.sv .off .op{display:none}
+.pw.sv .off .os{display:inline;animation:osin 150ms var(--e-snap)}
+@media (hover:hover){
+  .pw:has(button.off:hover) .pt .bl{opacity:1;transition-timing-function:var(--e-out)}
+  .pw:has(button.off:hover) .pt .sh{opacity:0}
+  .pw:has(button.off:hover) .off .op{display:none}
+  .pw:has(button.off:hover) .off .os{display:inline;animation:osin 150ms var(--e-snap)}
+}
+@keyframes osin{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+/* 狭いカード：札は % のまま、店名の行に「¥x お得」を出す（価格が潰れないように） */
+@container (max-width:200px){
+  .pw.sv .off .op{display:inline}
+  .pw.sv .off .os{display:none}
+  .pt .bl .blw{display:none}
+  .pt .bl .bln{display:inline}
+}
+@media (prefers-reduced-motion:reduce){.off .os{animation:none!important}}
 .off .num{font-size:16px}
 .gS .off .num{font-size:19px}
 .off s{font-size:11px;opacity:.8}
@@ -235,6 +295,12 @@ section{display:flex;flex-direction:column;gap:10px}
 .ms b{flex:0 0 auto;padding:1px 6px;border-radius:4px;border:1.5px solid currentColor;font-size:11px;font-weight:900;line-height:1.3;white-space:nowrap}
 .w{margin:0;font-size:12px;font-weight:700;line-height:1.45;color:var(--sub);font-feature-settings:"palt";line-break:strict;word-break:auto-phrase;text-wrap:pretty}
 .w.warn{color:#B42A12}
+/* 狭いカード（2 列のスマホ）：カードの高さを幅の 2 倍以内に。理由は 1 行（全文は詳細）、余白を詰める */
+@container (max-width:200px){
+  .go{gap:6px;padding:6px 6px 4px}
+  .mid{gap:2px;padding:0 6px 4px}
+  .w{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+}
 
 /* 店舗別の価格：1 行に 1 店。左に店名（長ければ省略）と印、右に価格。重ならない */
 .row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;min-height:44px;padding:4px 8px;border-radius:8px;text-decoration:none;font-size:13px;font-weight:700;color:var(--ink);transition:background .1s}
@@ -248,6 +314,8 @@ section{display:flex;flex-direction:column;gap:10px}
 .rn em:not(.lo){white-space:normal}
 .rn em.lo{padding:0 5px;border-radius:4px;background:#D8361C;color:#fff;line-height:1.6}
 .rp{display:flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap}
+.rp:has(.ru){flex-wrap:wrap;justify-content:flex-end;row-gap:0}
+.rp .ru{flex-basis:100%;text-align:right;font-size:10px;font-weight:700;line-height:1.2;color:var(--sub)}
 .row .num{font-size:17px}
 .row.best .num{color:#B42A12}
 .cap{margin:0;font-size:11px;color:var(--sub);padding:4px 8px 2px}
@@ -255,8 +323,13 @@ section{display:flex;flex-direction:column;gap:10px}
 /* 詳細：カードの段のすぐ下に、段の幅いっぱいで開く（grid-auto-flow:dense で、同じ段の残りのカードは上の段に詰まる） */
 .grid{grid-auto-flow:row dense}
 .card.open{border-color:var(--ink);box-shadow:0 4px 0 var(--ink)}
-.dtl{grid-column:1/-1;background:var(--bg);border:1.5px solid var(--ink);border-radius:14px;box-shadow:0 4px 0 var(--ink);animation:dtlin .18s ease-out both}
-@keyframes dtlin{from{opacity:0;transform:translateY(-6px)}}
+.dtl{grid-column:1/-1;display:grid;grid-template-rows:1fr;background:var(--bg);border:1.5px solid var(--ink);border-radius:14px;box-shadow:0 4px 0 var(--ink);animation:dtlin 300ms var(--e-snap) both;overflow:hidden}
+.dtl>.sh-in{min-height:0}
+@keyframes dtlin{from{grid-template-rows:0fr;opacity:0}to{grid-template-rows:1fr;opacity:1}}
+@media (prefers-reduced-motion:reduce){.dtl{animation:none}}
+/* カードの本文（リンク・ボタン以外）を押しても詳細が開く */
+.card{cursor:pointer}
+.card .mid{cursor:pointer}
 .dtl .sh-in{padding:14px}
 @media (min-width:720px){.dtl .sh-in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:20px;align-items:start}.dtl .sh-h,.dtl .why{grid-column:1/-1}}
 .sh-in{display:flex;flex-direction:column;gap:14px;padding:16px 16px calc(20px + env(safe-area-inset-bottom))}
@@ -272,9 +345,48 @@ section{display:flex;flex-direction:column;gap:10px}
 .x:active{transform:scale(.9)}
 .why{margin:0;font-size:15px;font-weight:900;line-height:1.5;font-feature-settings:"palt";line-break:strict;word-break:auto-phrase}
 .why.warn{color:#B42A12}
+/* 価格の計算（詳細）：実質価格の内訳と、普段の価格の出どころ */
+.calc{border-radius:12px;background:#fff;box-shadow:0 0 0 1.5px var(--line);font-size:12px}
+.calc summary{min-height:44px;display:flex;align-items:center;padding:0 12px;font-weight:900;font-size:13px;cursor:pointer;list-style:none}
+.calc summary::-webkit-details-marker{display:none}
+.calc summary::after{content:"";margin-left:auto;width:8px;height:8px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform 200ms var(--e-snap,ease)}
+.calc[open] summary::after{transform:rotate(-135deg)}
+.calc summary:focus-visible{outline:3px solid var(--focus);outline-offset:-3px;border-radius:12px}
+.calc table{width:calc(100% - 24px);margin:0 12px;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.calc caption{text-align:left;padding-bottom:4px;color:var(--sub);font-weight:700}
+.calc th,.calc td{padding:5px 4px;border-top:1px solid var(--line);text-align:right;white-space:nowrap}
+.calc th[scope=row],.calc thead th:first-child{text-align:left;max-width:7em;overflow:hidden;text-overflow:ellipsis}
+.calc thead th{font-weight:700;color:var(--sub);border-top:0}
+.calc td small{margin-left:2px;color:var(--sub)}
+.calc .unk{color:#B3261E;font-weight:700}
+.calc .cn{margin:6px 12px 0;color:var(--sub);line-height:1.6}
+.calc dl{margin:8px 12px 12px;display:grid;gap:4px 0}
+.calc dt{font-weight:900;margin-top:4px}
+.calc dt em{margin-left:6px;padding:0 5px;border-radius:4px;background:#FCE9C8;color:#7A4B00;font-style:normal;font-size:11px}
+.calc dd{margin:0;line-height:1.6}
 .rows{display:flex;flex-direction:column;padding:6px;background:#fff;border-radius:12px;box-shadow:0 0 0 1.5px var(--line)}
 .nohist{margin:0;padding:10px 12px;border-radius:10px;background:var(--soft);font-size:12px;color:var(--sub)}
 .spark{display:flex;flex-direction:column;gap:4px}
+/* 詳細の価格グラフ：なぞれる。帯 = セール期間、点線 = 普段の価格、点 = 今 */
+.gr{display:flex;flex-direction:column;gap:4px}
+.gl{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px}
+.gl b{padding:1px 8px;border-radius:4px;border:1.5px solid currentColor}
+.gl span{color:var(--sub)}
+.gp{position:relative;height:96px;margin:0 6px 0 0;touch-action:pan-y;cursor:crosshair;border-radius:6px}
+.gp:focus-visible{outline:3px solid var(--focus);outline-offset:4px}
+.gp svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.gline{fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.gu{fill:none;stroke:#B8B2A3;stroke-width:1;stroke-dasharray:3 4;vector-effect:non-scaling-stroke}
+.gband{fill:currentColor;opacity:.08}
+.gbl{position:absolute;right:2px;top:2px;font-size:10px;font-weight:900;color:var(--sub)}
+.gnow{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;box-shadow:0 0 0 2px #fff}
+.gx{position:absolute;top:0;bottom:0;width:0;border-left:1.5px solid var(--ink);pointer-events:none}
+.gx i{position:absolute;left:-5px;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px #fff}
+.gx b{position:absolute;left:6px;top:-2px;padding:2px 6px;border-radius:4px;background:var(--ink);color:#fff;font-size:12px;font-weight:900;white-space:nowrap;font-variant-numeric:tabular-nums}
+.gx.flip b{left:auto;right:6px}
+.gax{display:flex;justify-content:space-between;font-size:10px;font-weight:700;color:var(--sub);margin-right:6px}
+.gr.flat .gp{height:56px;cursor:default}
+.gc{margin:0;font-size:11px;color:var(--sub)}
 .sl{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px}
 .sl b{padding:1px 8px;border-radius:4px;border:1.5px solid currentColor}
 .sl span{color:var(--sub)}
@@ -307,3 +419,9 @@ section{display:flex;flex-direction:column;gap:10px}
 .foot{font-size:11px;color:var(--sub);line-height:1.7;border-top:1.5px solid var(--line);padding-top:12px}
 .foot p{margin:0 0 4px}
 .foot a{color:var(--sub)}
+
+/* 狭いカードで 5 桁以上の価格：割引の札を 1 段上（量あたりの価格の右）へ移し、価格と重ならないように */
+@container (max-width:200px){
+  .pw.lp>.off{grid-row:2;grid-column:2/4;justify-self:end;margin:0 0 2px}
+  .pw.lp .price .pu{grid-column:1}
+}
