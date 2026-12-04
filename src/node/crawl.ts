@@ -99,7 +99,11 @@ async function main() {
   })();
   log(`今日（UTC）の D1 書き込み: ${used} / ${budget} 行`);
   // 戻すときの印（D1 Time Travel の bookmark）。この回が書き始める前の時点
-  log(`D1 の復元点（書き始める前）: ${await d1Bookmark(cf).catch((err) => `読めなかった（${redact(String(err)).slice(0, 120)}）`)}`);
+  // bookmark は時点の印で秘密ではないが、長い英数字なので log の伏せ字に当たる。形を確かめてからそのまま出す
+  {
+    const bm = await d1Bookmark(cf).catch((err) => `読めなかった（${redact(String(err)).slice(0, 120)}）`);
+    console.log(`D1 の復元点（書き始める前）: ${/^[0-9a-f]+(-[0-9a-f]+)+$/.test(bm) ? bm : redact(bm)}`);
+  }
   // 値段が変わらなかった取り直しは商品の行を書き直さず、取り直した時刻だけを crawl_state の 1 行（refresh_marks）に覚えている。
   // 手元では、その時刻を last_refresh に戻してから始める（次に取り直す品の順番がずれないように）
   const marks = new Map<number, number>();
