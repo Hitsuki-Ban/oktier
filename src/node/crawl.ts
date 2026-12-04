@@ -362,6 +362,12 @@ async function main() {
       });
       console.log(`SCORES|AUDIT 普段 > 相場 × 1.5 ${m1.length} 件（S/A ${m1.filter((x) => 'SA'.includes(tierB(x.it.id))).length}） 理由 ${JSON.stringify(tally(m1.map((x) => x.why)))}、保存データで計算し直すと収まる ${m1.filter((x) => x.ok).length} 件`);
       for (const x of m1.slice().sort((p, q) => 'SABCT'.indexOf(tierB(p.it.id)) - 'SABCT'.indexOf(tierB(q.it.id))).slice(0, 10)) console.log(`SCORES|  #${x.it.id} ${tierB(x.it.id)} 普段 ${x.it.m.usual}円 相場 ${x.mm}円 出品 ${x.offersN} 件 ${x.it.m.usualSrc}/${x.it.m.ub?.how ?? '-'} ${x.why} 取り直し ${age(x.it.id)} | ${String(x.it.name).slice(0, 24)}`);
+      {
+        const bpn = finalize(items, scoringConfig({ ...cur, weak: { ...cur.weak, on: false } }));
+        const sa = items.filter((it) => 'SA'.includes(bpn.get(it.id)!.tier));
+        const ag = (it: (typeof items)[number]) => (now - (prows.get(it.id)?.last_refresh ?? 0)) / 3600;
+        console.log(`SCORES|AUDIT S/A ${sa.length} 件の取り直しからの時間：1 時間以内 ${sa.filter((it) => ag(it) <= 1).length}・1〜3 時間 ${sa.filter((it) => ag(it) > 1 && ag(it) <= 3).length}・3〜6 時間 ${sa.filter((it) => ag(it) > 3 && ag(it) <= 6).length}・6 時間超 ${sa.filter((it) => ag(it) > 6).length}（S ${sa.filter((it) => bpn.get(it.id)!.tier === 'S' && ag(it) > 1).length} 件が 1 時間超） 例 ${sa.filter((it) => ag(it) > 1).sort((p, q) => ag(q) - ag(p)).slice(0, 8).map((it) => `#${it.id}(${bpn.get(it.id)!.tier},${ag(it).toFixed(1)}h)`).join(' ')}`);
+      }
       console.log(`SCORES|AUDIT 取り直しの古さ：#32 より前 ${[...prows.values()].filter((p) => (p.last_refresh ?? 0) < T32).length} / ${prows.size} 件、6 時間超 ${[...prows.values()].filter((p) => now - (p.last_refresh ?? 0) > 6 * 3600).length} 件`);
     }
     // 根拠の弱い普段（weak）：入れる前（weak off）と比べる
