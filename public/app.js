@@ -225,7 +225,7 @@ function cardHtml(it) {
     ${kindBtn(it, ' kb')}
     <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${ariLabel(n)}" data-tip="巣に保存"><span class="ab">${ANT}<span class="at">アリ</span><span class="an num">${n || ''}</span></span></button>
     <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p></div>
-    <div class="pw${st.sv.has(c.id) ? ' sv' : ''}${yen(best.eff).length >= 7 ? ' lp' : ''}">
+    <div class="pw${st.sv.has(c.id) ? ' saved' : ''}" style="--pl:${[...yen(best.eff)].length}">
       <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}${off(c) >= 1 ? `、実質${off(c)}%安い` : ''}。店舗別の価格と詳しい情報を${open ? '閉じる' : '開く'}">
         <span class="pt"><small class="sh"><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 && !mori ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}</small>${mori}${save ? `<small class="bl" aria-hidden="true"><span class="blw">普段 <s>${yen(c.usual)}</s></span><b class="bln">${yen(save)} お得</b></small>` : ''}</span>
         ${perOf(c, best.eff) ? `<span class="pu">${perOf(c, best.eff)}</span>` : ''}
@@ -298,6 +298,7 @@ function render() {
     html = `<div class="empty"><p>この条件の商品はありません</p><div class="eacts">${off.join('')}<button type="button" class="chip" data-flt="すべて">すべてに戻す</button></div></div>`;
   }
   $('#main').innerHTML = html;
+  placeDetail();
 }
 
 // ───────── 詳細（カードの下に開く） ─────────
@@ -464,13 +465,59 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('focusout', (e) => { const gp = e.target.closest?.('.gp[data-pts]'); if (gp) gp.querySelector('.gx').hidden = true; });
 
 /** 詳細を開く・閉じる。開いたら見える位置へ、閉じたら価格のボタンへフォーカスを戻す */
+// 詳細は段の最後のカードの後ろへ移す。2 列で左のカードを開いても、右隣が同じ段に残る
+// （grid-auto-flow:dense だけに頼らない。Safari でも段の並びが崩れないように）
+function placeDetail() {
+  const dtl = st.open != null ? $(`#dtl-${st.open}`) : null;
+  const grid = dtl?.parentElement;
+  if (!grid) return;
+  const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length || 1;
+  const cards = [...grid.children].filter((e) => e.classList.contains('card'));
+  const i = cards.findIndex((c) => c.dataset.id === String(st.open));
+  if (i < 0) return;
+  const last = cards[Math.min(cards.length - 1, Math.floor(i / cols) * cols + cols - 1)];
+  if (last.nextElementSibling !== dtl) last.after(dtl);
+}
+// 押したカードの画面上の位置を、描き直しの前後で同じに保つ（上で開いていた詳細が閉じても、押したカードが跳ねない）
+function keepPlace(el, redraw) {
+  const before = el?.getBoundingClientRect().top;
+  redraw();
+  return (after) => { if (before != null && after) scrollBy(0, after.getBoundingClientRect().top - before); };
+}
 function toggleDetail(id) {
-  st.open = st.open === id ? null : id;
-  render();
+  const card = () => $(`.card[data-id="${id}"]`);
+  const fix = keepPlace(card(), () => { st.open = st.open === id ? null : id; render(); });
+  fix(card());
   const btn = $(`.card[data-id="${id}"] .price`);
   btn?.focus({ preventScroll: true });
-  if (st.open !== null) $(`#dtl-${id}`)?.scrollIntoView({ block: 'nearest', behavior: reduced.matches ? 'auto' : 'smooth' });
-  else btn?.scrollIntoView({ block: 'nearest' });
+  const dtl = st.open !== null ? $(`#dtl-${id}`) : null;
+  if (!dtl) {
+    // 閉じた：詳細の下のほう（×）で閉じてカードが画面の外なら、カードが見える所へ
+    const r = card()?.getBoundingClientRect();
+    if (r && (r.top < 0 || r.bottom > innerHeight)) card().scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  // 開いた：伸び終わってから、詳細が画面の外に出ているときだけ動かす（カードの上端は画面に残す）
+  const settle = () => {
+    const r = dtl.getBoundingClientRect(), c = card()?.getBoundingClientRect();
+    if (r.bottom <= innerHeight) return;
+    const by = Math.min(r.bottom - innerHeight + 8, c ? c.top - 8 : Infinity);
+    if (by > 0) scrollBy({ top: by, behavior: reduced.matches ? 'auto' : 'smooth' });
+  };
+  if (reduced.matches) settle();
+  else dtl.addEventListener('animationend', settle, { once: true });
+}
+// C の「件を見る」「閉じる」：見出しの位置を保つ。下のほうで閉じて見出しが画面の上に外れていたら、見出しへ戻る
+function toggleFold(btn) {
+  const head = () => $('button.fold')?.closest('.th');
+  const top = head()?.getBoundingClientRect().top;
+  st.cOpen = !st.cOpen;
+  render();
+  const h = head();
+  if (!h) return;
+  if (top != null && top < 0) h.scrollIntoView({ block: 'start' });
+  else if (top != null) scrollBy(0, h.getBoundingClientRect().top - top);
+  $('button.fold')?.focus({ preventScroll: true });
 }
 
 // ───────── アリ ─────────
@@ -608,7 +655,7 @@ function toggleSave(btn, id) {
   if (on) st.sv.add(id);
   else st.sv.delete(id);
   btn.setAttribute('aria-pressed', String(on));
-  btn.closest('.pw').classList.toggle('sv', on);
+  btn.closest('.pw').classList.toggle('saved', on);
 }
 
 // ───────── 操作 ─────────
@@ -655,7 +702,7 @@ document.addEventListener('click', (e) => {
   const id = card ? Number(card.dataset.id) : null;
   switch (btn.dataset.act) {
     case 'det': toggleDetail(id); break;
-    case 'fold': st.cOpen = !st.cOpen; render(); break;
+    case 'fold': toggleFold(btn); break;
     case 'ari': vote(btn, id); break;
     case 'sv': toggleSave(btn, id); break;
   }

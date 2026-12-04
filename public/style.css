@@ -101,7 +101,7 @@ a.hn.go-trap:focus-visible{outline:3px solid var(--focus)}
 #trap{scroll-margin-top:12px}
 #trap:focus{outline:none}
 section{display:flex;flex-direction:column;gap:10px}
-.th{display:flex;align-items:center;gap:12px;padding-bottom:8px;border-bottom:3px solid var(--ink)}
+.th{scroll-margin-top:8px;display:flex;align-items:center;gap:12px;padding-bottom:8px;border-bottom:3px solid var(--ink)}
 .tk{flex:0 0 40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-family:'Anton',sans-serif;font-size:22px}
 .tk.S{flex-basis:52px;height:52px;font-size:30px}
 .tn{display:flex;flex-direction:column;min-width:0}
@@ -255,8 +255,12 @@ section{display:flex;flex-direction:column;gap:10px}
 .pt .was{flex:none;margin-left:auto;font-size:11px;font-weight:700;color:var(--sub)}
 .pb{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
 /* 価格の数字の下に点線。押せることを示す（ホバー・開いているときは実線） */
-.pb b{font-size:24px;line-height:1.25;white-space:nowrap;text-decoration:underline dotted #8A8578;text-decoration-thickness:2px;text-underline-offset:5px;transition:text-decoration-color .12s}
-.gS .pb b{font-size:28px}
+.pb b{font-size:var(--pf);line-height:1.25;white-space:nowrap;text-decoration:underline dotted #8A8578;text-decoration-thickness:2px;text-underline-offset:5px;transition:text-decoration-color .12s}
+/* 価格の文字：札と矢印はどのカードも同じ場所・同じ大きさ。入らないときは札を動かさず、価格の文字を小さくする。
+   1 列目の幅 ≒ カードの幅 − 余白・札・矢印（--pr）。数字は 1 字 約 0.6em なので、文字数（--pl）で割る */
+.pw{--pr:88px;--pmin:13px;--pmax:24px}
+.gS .pw{--pmax:28px;--pr:112px}
+.pb b{--pf:clamp(var(--pmin),calc((100cqw - var(--pr)) / (var(--pl,6) * .55)),var(--pmax))}
 @media (hover:hover){.price:hover .pb b{text-decoration-style:solid;text-decoration-color:var(--ink)}}
 .price[aria-expanded=true] .pb b{text-decoration-style:solid;text-decoration-color:var(--ink)}
 .price:active .pb b{opacity:.7}
@@ -269,52 +273,48 @@ section{display:flex;flex-direction:column;gap:10px}
 button.off{cursor:pointer}
 button.off::before{content:"";position:absolute;left:50%;top:50%;width:max(100%,44px);height:44px;transform:translate(-50%,-50%)}
 button.off:active{transform:scale(.96);transition:transform 80ms var(--e-out)}
-/* 「¥x お得」：PC はホバー、スマホはタップで切り替え。札の幅は変わるので、中身だけを短く入れ替える（幅は動かさない） */
+/* 「¥x お得」：PC はホバー、スマホはタップで切り替え。札の中身は % のまま（札の幅・場所を変えない）。
+   金額は店名の行に「普段 ¥x ¥y お得」と出す。押した札は枠で示す */
 .off .os{display:none}
 .pt{position:relative}
 .pt .bl{position:absolute;inset:0;display:flex;align-items:center;gap:4px;font-size:11px;font-weight:700;color:var(--sub);white-space:nowrap;opacity:0;pointer-events:none;transition:opacity 120ms var(--e-in)}
 .pt .bl s{text-decoration-thickness:1.5px}
-.pt .bl .bln{display:none;color:var(--ink);font-weight:900}
+.pt .bl .bln{color:var(--ink);font-weight:900}
 .pt .sh{transition:opacity 120ms var(--e-in)}
-.pw.sv .pt .bl{opacity:1;transition-timing-function:var(--e-out)}
-.pw.sv .pt .sh,.pw.sv .pt .was{opacity:0}
-.pw.sv .off .op{display:none}
-.pw.sv .off .os{display:inline;animation:osin 150ms var(--e-snap)}
+.pw.saved .pt .bl{opacity:1;transition-timing-function:var(--e-out)}
+.pw.saved .pt .sh,.pw.saved .pt .was{opacity:0}
+.pw.saved button.off{outline:2px solid var(--ink);outline-offset:1px}
+.card.tT .pw.saved button.off{outline-color:#F5F2EA}
 @media (hover:hover){
   .pw:has(button.off:hover) .pt .bl{opacity:1;transition-timing-function:var(--e-out)}
   .pw:has(button.off:hover) .pt .sh{opacity:0}
-  .pw:has(button.off:hover) .off .op{display:none}
-  .pw:has(button.off:hover) .off .os{display:inline;animation:osin 150ms var(--e-snap)}
 }
 @keyframes osin{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 /* 狭いカード：札は % のまま、店名の行に「¥x お得」を出す（価格が潰れないように） */
 @container (max-width:200px){
-  .pw.sv .off .op{display:inline}
-  .pw.sv .off .os{display:none}
   .pt .bl .blw{display:none}
-  .pt .bl .bln{display:inline}
 }
 @media (prefers-reduced-motion:reduce){.off .os{animation:none!important}}
 .off .num{font-size:16px}
 .gS .off .num{font-size:19px}
 .off s{font-size:11px;opacity:.8}
-.chev{flex:none;color:var(--sub);transform:rotate(90deg);transition:transform .18s}
+.chev{flex:none;width:16px;height:16px;color:var(--sub);transform:rotate(90deg);transition:transform .18s}
 .price[aria-expanded=true] .chev{transform:rotate(-90deg);color:var(--ink)}
 /* 狭いカード（幅 320〜375px の 2 列）は数字を少し小さく */
 @container (max-width:200px){
-  .pb b,.gS .pb b{font-size:21px}
   .off .num,.gS .off .num{font-size:14px}
   .off{padding:2px 4px;gap:3px}
   .off s{font-size:10px}
+  .pw,.gS .pw{--pr:88px}
 }
 @container (max-width:160px){
   .pw{margin:2px 8px 8px}
   .pb{gap:4px}
-  .pb b,.gS .pb b{font-size:18px;text-underline-offset:4px}
+  .pb b{text-underline-offset:4px}
+  .pw{--pmin:11px}
   .off .num,.gS .off .num{font-size:13px}
   .off s{display:none}
   .pt small{font-size:10px}
-  .chev{width:13px;height:13px}
   .nm{-webkit-line-clamp:3}
 }
 .hov{display:none}
@@ -457,8 +457,3 @@ button.off:active{transform:scale(.96);transition:transform 80ms var(--e-out)}
 .foot a{color:var(--sub)}
 .chip.cat[aria-pressed=true] .num{opacity:1}
 
-/* 狭いカードで 5 桁以上の価格：割引の札を 1 段上（量あたりの価格の右）へ移し、価格と重ならないように */
-@container (max-width:200px){
-  .pw.lp>.off{grid-row:2;grid-column:2/4;justify-self:end;margin:0 0 2px}
-  .pw.lp .price .pu{grid-column:1}
-}
