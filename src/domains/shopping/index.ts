@@ -25,6 +25,8 @@ export interface ShoppingConfig {
   keepaMisses?: MissStore;
   /** Amazon に無かった JAN を何日呼ばないか */
   keepaMissDays?: number;
+  /** Keepa でレビュー数（rating=1）も取る */
+  keepaRating?: boolean;
   /** 1 回の巡回で Yahoo! を呼ぶ上限（無ければ上限なし） */
   yahooMaxCalls?: number;
   /** 楽天なしの探索で、1 ジャンル 1 回に使う検索語の数 */
@@ -49,6 +51,7 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
     : undefined;
   const yahoo = c.yahooClientId ? new YahooAdapter({ clientId: c.yahooClientId, searchUrl: c.yahooSearchUrl, shippingEstimate: c.shippingEstimate }) : undefined;
   const keepa = c.keepaApiKey ? new KeepaAdapter(c.keepaApiKey, c.keepaTokens, c.keepaReserve, c.keepaUrl || undefined, c.keepaMisses, c.keepaMissDays) : undefined;
+  if (keepa && c.keepaRating) keepa.withRating = true;
   if (c.yahooMaxCalls) usage.yahoo.max = c.yahooMaxCalls;
   const shops = [yahoo, rakuten, keepa].filter((a): a is NonNullable<typeof a> => !!a) as ShopAdapter[];
 
@@ -94,16 +97,25 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
       return jan ? { key: jan, title: cleanTitle(cand.title).slice(0, 120) } : undefined;
     },
 
-    // 目玉枠：Keepa Deals（Amazon で 1 日に 20% 以上下がった物）→ ASIN から JAN を引いて、普通の候補にする
-    deals: keepa && yahoo ? async (limit, known) => {
-      const list = await keepa.deals();
-      const codes = list.map((d) => 'asin:' + d.asin);
-      const skip = await known(codes);
-      const pick = list.filter((d) => !skip.has('asin:' + d.asin)).slice(0, limit);
-      const found = await keepa.byAsin(pick.map((d) => d.asin));
+    // 目玉枠：Keepa Deals（Amazon で 1 日に 20% 以上下がった物）→ ASIN から JAN を引いて、普通の候補にする。
+    // 1 ページ目はほとんど取り込み済みになるので、知らない ASIN が limit 件たまるまで pages ページまで進む。
+    // 使うトークンは tokens まで：ページ 5、ASIN→JAN 1、そのあとの価格取得 約 1（rating=1 なら最大 2）
+    deals: keepa && yahoo ? async (limit, known, opts = {}) => {
+      const pages = opts.pages ?? 1, tokens = opts.tokens ?? Infinity, perItem = opts.perItem ?? 2;
+      const t0 = usage.keepa.consumed;
+      const spent = () => usage.keepa.consumed - t0;
+      const pick: string[] = [];
+      for (let p = 0; p < pages && pick.length < limit && spent() + 5 + perItem <= tokens; p++) {
+        const list = await keepa.deals(p);
+        const skip = await known(list.map((d) => 'asin:' + d.asin));
+        for (const d of list) if (pick.length < limit && !skip.has('asin:' + d.asin) && !pick.includes(d.asin)) pick.push(d.asin);
+        if (list.length < 150) break;
+      }
+      pick.splice(Math.max(0, Math.floor((tokens - spent()) / perItem)));
+      const found = await keepa.byAsin(pick);
       return {
         cands: found.map((f) => ({ code: 'jan:' + f.jan, title: f.title, price: 0, genreId: 'deals' })),
-        checked: pick.map((d) => 'asin:' + d.asin)
+        checked: pick.map((a) => 'asin:' + a)
       };
     } : undefined,
 
@@ -115,10 +127,10 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
       return settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
     },
 
-    async collect(jan): Promise<Collected> {
+    async collect(jan, opts = {}): Promise<Collected> {
       // Yahoo! が止まっている回は、Amazon だけの値で上書きしないよう取得ごと飛ばす（Keepa のトークンも使わない）
       if (yahoo && (usage.yahoo.stopped || usage.yahoo.calls >= usage.yahoo.max)) throw new SkipError('Yahoo! が止まっているので価格の取得を飛ばす');
-      const settled = await Promise.allSettled(shops.map((a) => a.offersByJan(jan)));
+      const settled = await Promise.allSettled(shops.map((a) => a.offersByJan(jan, opts)));
       const offers: Offer[] = [];
       const failed: string[] = [];
       settled.forEach((r, i) => (r.status === 'fulfilled'

@@ -105,3 +105,34 @@ describe('Amazon に無い JAN は 7 日（設定で変更可）呼ばない', (
     expect(f).toHaveBeenCalledTimes(2);
   });
 });
+
+import { keepaEvidence } from '../src/domains/shopping/adapters/keepa';
+describe('Keepa の売れた形跡とレビュー数', () => {
+  it('stats の salesRankDrops と csv[17] の最後の値を取る。csv[17] が無ければレビュー数は無し', () => {
+    const csv: (number[] | null)[] = [];
+    csv[17] = [100, 3, 200, 7];
+    expect(keepaEvidence({ stats: { salesRankDrops30: 2, salesRankDrops90: 9, salesRankDrops180: -1 }, csv })).toEqual({ d30: 2, d90: 9, d180: undefined, rc: 7 });
+    expect(keepaEvidence({ stats: { salesRankDrops90: 0 } })).toEqual({ d30: undefined, d90: 0, d180: undefined });
+  });
+});
+
+describe('レビュー数を取るときだけ rating=1', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('offersByJan に rating を渡したときだけ URL に rating=1 が付き、csv[17] がレビュー数になる', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => {
+      urls.push(String(u));
+      const csv: (number[] | null)[] = [[8000000, 5000]];
+      if (String(u).includes('rating=1')) csv[17] = [8000000, 12];
+      return new Response(JSON.stringify({ tokensLeft: 100, tokensConsumed: 1, refillRate: 20,
+        products: [{ asin: 'B000000001', title: 'x', csv, stats: { current: [5000], salesRankDrops90: 6 } }] }));
+    }));
+    const k = new KeepaAdapter('k', undefined, 5, 'https://keepa.example/product');
+    const a = await k.offersByJan('4901234567894');
+    const b = await k.offersByJan('4901234567894', { rating: true });
+    expect(urls[0]).not.toContain('rating=');
+    expect(urls[1]).toContain('rating=1');
+    expect(a[0].amz).toEqual({ d30: undefined, d90: 6, d180: undefined, body: true });
+    expect(b[0].amz?.rc).toBe(12);
+  });
+});

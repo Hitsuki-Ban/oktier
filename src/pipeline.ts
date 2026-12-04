@@ -3,7 +3,7 @@
 import { enrich, PROMPT_VERSION, type Effort, type EnrichOptions, type Facts, type Route } from './ai';
 import { domainFrom, scoringOf } from './domain';
 import {
-  buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
+  buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, isFashion, isAmazonBrand, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
   mergeEvent, nowSec, windows, type BuildRow, type PriorityLists, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
@@ -161,7 +161,7 @@ async function deals(env: Env, d: Domain) {
         `SELECT code FROM source_codes WHERE code IN (${codes.map(() => '?').join(',')}) AND checked_at > ?`
       ).bind(...codes, nowSec() - 30 * 86400).all<{ code: string }>();
       return new Set(results.map((x) => x.code));
-    });
+    }, { pages: num(env.DEALS_PAGES, 1), tokens: num(env.DEALS_TOKENS, 120) });
   } catch (e) {
     console.warn(`目玉枠の取得に失敗: ${redact(String(e))}`);
     return;
@@ -292,6 +292,18 @@ export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected,
     rating: col.rating, reviews: col.reviews, rank, rankPrev,
     windows: windows(sale, today, sale ? dayIndex(sale.start) : undefined)
   }, scoringOf(d));
+  // Amazon（Keepa）の裏付け：比べる期間のうち Amazon 本体の価格があった日と、その日が普段の ±10% に入ったか（十分な履歴の判定に使う）
+  if (col.amz && m.ub?.from !== undefined && m.ub.to !== undefined) {
+    const own = new Set(col.amz.ownDays.map(dayIndex));
+    const win = hist.filter(([x]) => x >= m.ub!.from! && x <= m.ub!.to!);
+    const ownWin = win.filter(([x]) => own.has(x));
+    const { ownDays: _o, ...st } = col.amz;
+    const near = ([, v]: [number, number]) => Math.abs(v / m.usual - 1) <= 0.1;
+    // 直近 120 日で、Amazon 本体の価格が普段の ±10% だった日数（1 店で大きな割引の裏付け。thinAmz）
+    const in120 = hist.filter(([x]) => x > today - 120 && own.has(x)).filter(near).length;
+    m.ev = { n: win.length, own: ownWin.length, in: ownWin.filter(near).length, in120, ...st,
+      ...(isAmazonBrand(col.detail?.brand?.v, col.detail?.maker?.v) ? { ab: true } : {}) };
+  }
   const ai = p.ai ? (JSON.parse(p.ai) as { name?: string; desc?: string; kind?: string }) : null;
   const rootGenre = p.root_genre ?? col.rootGenre ?? 'その他';
   const card = makeCard({
@@ -307,14 +319,21 @@ export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected,
 }
 
 export async function refresh(env: Env, d: Domain, productId: number) {
-  const p = await env.DB.prepare('SELECT id, item_key, title, image, root_genre, leaf_genre, first_seen, hist, ai FROM products WHERE id = ?')
-    .bind(productId).first<ProductRow>();
+  const p = await env.DB.prepare(
+    `SELECT id, item_key, title, image, root_genre, leaf_genre, first_seen, hist, ai,
+            (json_extract(metrics, '$.usualSrc') = 'history' AND json_extract(metrics, '$.real') >= 0.1
+             AND json_array_length(card, '$.sh') = 1 AND json_extract(card, '$.sh[0].k') = 'a') AS cand
+       FROM products WHERE id = ?`)
+    .bind(productId).first<ProductRow & { cand: number | null }>();
   if (!p) return;
   const now = nowSec();
   const today = dayIndex(now);
   const day = jstDay(now);
 
-  const col = await d.collect(p.item_key);
+  // Amazon のレビュー数（Keepa の rating=1、1 品 1 トークン増える）：KEEPA_RATING = 'candidates' なら「十分な履歴」の候補
+  // （Amazon だけ・普段が履歴から・割引 10% 以上）だけ、'1' ならすべて
+  const rating = env.KEEPA_RATING === '1' || (env.KEEPA_RATING === 'candidates' && p.cand === 1 && !isBookGenre(p.root_genre, p.leaf_genre, p.title));
+  const col = await d.collect(p.item_key, { rating });
   if (!col.sellers.length) {
     await env.DB.prepare('UPDATE products SET last_refresh = ? WHERE id = ?').bind(now, p.id).run();
     return;
@@ -430,17 +449,19 @@ export async function buildRows(env: Env, now: number) {
   const d = domainFrom(env);
   const { results } = await env.DB.prepare(
     `SELECT p.id, COALESCE(p.root_genre, 'その他') AS genre, p.metrics, p.card, p.ai, p.ser, p.title, p.leaf_genre AS leaf,
-            COALESCE(json_extract(p.card, '$.rc'), 0) AS reviews, COALESCE(v.n, 0) AS votes, COALESCE(json_array_length(p.card, '$.sh'), 1) AS shops
+            COALESCE(json_extract(p.card, '$.rc'), 0) AS reviews, COALESCE(v.n, 0) AS votes, COALESCE(json_array_length(p.card, '$.sh'), 1) AS shops, json_extract(p.card, '$.sh[0].k') AS sh0
        FROM products p LEFT JOIN (SELECT product_id, COUNT(*) AS n FROM votes GROUP BY product_id) v ON v.product_id = p.id
       WHERE p.last_refresh > ? AND p.card IS NOT NULL AND p.metrics IS NOT NULL
       ORDER BY (json_extract(p.metrics, '$.trap') IS NOT NULL) DESC, json_extract(p.metrics, '$.D') DESC
       LIMIT ?`
-  ).bind(now - 3 * 86400, num(env.BUILD_LIMIT, 1500)).all<BuildRow & { title: string; leaf: string | null }>();
+  ).bind(now - 3 * 86400, num(env.BUILD_LIMIT, 1500)).all<BuildRow & { title: string; leaf: string | null; sh0: string | null }>();
   // 実体のない物・付属品の見当（AI の判定があれば優先）
   for (const r of results) {
     const k = d.classify?.({ title: r.title, leaf: r.leaf, ai: r.ai ? JSON.parse(r.ai) : null });
     if (k) { r.virtual = k.virtual; r.accessory = k.accessory; }
     if (isBookGenre(r.genre, r.leaf, r.title)) r.resale = true;
+    if (isFashion(r.genre, r.leaf, r.title, r.ai ? (JSON.parse(r.ai) as { kind?: string }).kind : null)) r.fashion = true;
+    if ((r.shops ?? 1) <= 1 && r.sh0 === 'a') r.amzOnly = true;
   }
   return results;
 }

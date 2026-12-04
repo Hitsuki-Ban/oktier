@@ -30,7 +30,24 @@ export interface ScoringConfig {
    * marketSoloMaxReal：普段が相場から・1 店だけで、相場よりこれ以上安い（容量・入数違いの相場の疑い）
    * 2 店以上でも、相場から marketOnlyMaxReal より安い物は同じく根拠が弱いとみなす
    */
-  weak: { on: boolean; spread: number; marketSoloMaxReal: number; marketSoloB?: boolean };
+  weak: { on: boolean; spread: number; marketSoloMaxReal: number; marketSoloB?: boolean;
+    /** 1 店で割引 thinReal 以上は、Keepa の Amazon 本体の価格で、直近 thinWindow 日のうち thinDays 日以上「普段の価格」の ±10% で売られていた品だけ割引を認める（足りなければ疑わしい割引） */
+    thinReal?: number; thinDays?: number; thinWindow?: number };
+  /**
+   * 十分な履歴（Amazon だけの品でも A の候補にする。S は今までどおり 2 店以上）。すべて満たす品だけ：
+   *  普段が履歴（win・stable）から、履歴 minDays 日以上、比べる期間のうち Amazon 本体（Keepa csv[0]）の日が minOwn 以上で、
+   *  その日の価格が普段の ±10% に minStab 以上入る、比べる期間に売れた形跡（Keepa の売れ筋順位の下がった回数・90 日）が minDrops 以上、
+   *  Keepa のレビュー数が minReviews 以上、本・音楽 CD ではない
+   */
+  strong: { on: boolean; minDays: number; minOwn: number; minStab: number; minDrops: number; minReviews: number; minWindow: number;
+    /** 1 店（Amazon だけ）のまま S に入れる追加の条件：Keepa のレビュー数・評価。服・バッグ・靴で割引 fashionReal 超は、売れた形跡 fashionDrops 回以上かつレビュー fashionReviews 件以上 */
+    sMinReviews: number; sMinRating: number; fashionReal: number; fashionDrops: number; fashionReviews: number;
+    /** 服・バッグ・靴で根拠が Amazon だけ（売り手が Amazon 1 店）の品は、割引がこれ以上なら、今の価格が Amazon 本体（販売・出荷とも Amazon）でない限り最高 B。strong.on に関わらず効く */
+    fashionAmzReal: number;
+    /** 服・バッグ・靴で 1 店・割引 fashionAmzReal 以上は、A にもレビュー fashionAReviews 件以上（Keepa のレビュー数も見る）。足りなければ B */
+    fashionAReviews: number;
+    /** 1 店が当たり前の品のレビュー件数の基準：Amazon 自社ブランド、Amazon でしか売られていない品 */
+    brandReviews: number; onlyReviews: number };
   /** この振れ幅（普段価格比）より値動きが小さい品目は「過去の中での位置」を軽く扱う */
   flatSpread: number;
   labels: { old: string; new: string };
@@ -45,7 +62,8 @@ export const DEFAULT_SCORING: ScoringConfig = {
   trap: { hikeRatio: 1.1, hikeMinDays: 3, hikeMaxShare: 0.6, revertRatio: 0.97, listShown: 0.3, listReal: 0.05 },
   marketOnlyMinReal: 0.15,
   marketOnlyMaxReal: 0.5,
-  weak: { on: true, spread: 2.5, marketSoloMaxReal: 0.3, marketSoloB: true },
+  weak: { on: true, spread: 2.5, marketSoloMaxReal: 0.3, marketSoloB: true, thinReal: 0.7, thinDays: 30, thinWindow: 120 },
+  strong: { on: true, minDays: 90, minOwn: 0.8, minStab: 0.7, minDrops: 5, minReviews: 1, minWindow: 21, sMinReviews: 20, sMinRating: 4.0, fashionReal: 0.6, fashionDrops: 10, fashionReviews: 100, brandReviews: 5, onlyReviews: 10, fashionAmzReal: 0.5, fashionAReviews: 10 },
   flatSpread: 0.15,
   labels: { old: '旧モデル（後継機あり）', new: '最新モデル' }
 };
@@ -61,6 +79,7 @@ export function scoringConfig(over: Partial<ScoringConfig> = {}): ScoringConfig 
     trap: { ...d.trap, ...over.trap },
     bonus: { ...d.bonus, ...over.bonus },
     weak: { ...d.weak, ...over.weak },
+    strong: { ...d.strong, ...over.strong },
     labels: { ...d.labels, ...over.labels }
   };
 }
@@ -110,6 +129,16 @@ export interface Metrics {
   trend: string;
   /** 最安の記録（今の価格より安い日が、どれだけ前まで無いか）。記録が短い・割引が小さいときは無し */
   rec?: Rec;
+  /** Amazon（Keepa）の裏付け。assess が Keepa の応答から付ける */
+  ev?: AmzEvidence;
+}
+/** 比べる期間の日数 n、うち Amazon 本体の日 own、その日が普段の ±10% に入った日 in、
+ *  売れ筋順位の下がった回数（30・90・180 日）、レビュー数（Keepa。取っていなければ無し） */
+export interface AmzEvidence {
+  n: number; own: number; in: number; d30?: number; d90?: number; d180?: number; rc?: number; /** 評価（5 点満点） */ r?: number;
+  /** 今の価格が Amazon 本体（販売・出荷とも Amazon） */ body?: boolean;
+  /** 直近 120 日のうち、Amazon 本体の価格が普段の ±10% だった日数 */ in120?: number;
+  /** Amazon 自社ブランド（ブランド名・メーカー名で判定） */ ab?: boolean;
 }
 
 /**
@@ -335,6 +364,67 @@ export interface Scored {
   shops?: number;
   /** 定価で売る品（本・音楽 CD）。相場基準の「割引」は値下げではないので 0 として扱う */
   resale?: boolean;
+  /** Keepa の履歴が十分（長さ・安定・Amazon 本体・売れた形跡）。Keepa のレビュー数で「レビュー 0 件は B まで」を判断し、spread を外す（finalize が strongOf で決める） */
+  strong?: boolean;
+  /** 十分な履歴に加えて、1 店のまま S に入れる条件も満たす（finalize が soloSOf で決める） */
+  soloS?: boolean;
+  /** 服・バッグ・靴（参考価格が膨らみやすい） */
+  fashion?: boolean;
+  /** 売り手が Amazon 1 店だけ（比べた根拠が Amazon だけ） */
+  amzOnly?: boolean;
+}
+
+/** 服・バッグ・靴か（AI の種類、大ジャンル、細かいジャンル・商品名の言葉で見る） */
+const FASHION_WORDS = /服|ウェア|ジャケット|コート|パーカー|フーディ|シャツ|ブラウス|ニット|セーター|カーディガン|パンツ|スカート|ワンピース|スーツ|ドレス|下着|ブラジャー|ショーツ|靴下|ソックス|バッグ|リュック|バックパック|財布|コインケース|ポーチ|靴|シューズ|スニーカー|パンプス|サンダル|ブーツ|ローファー|帽子|キャップ|サングラス|ベルト|マフラー|手袋/;
+export function isFashion(rootGenre: string | null | undefined, leaf?: string | null, title?: string | null, kind?: string | null): boolean {
+  if (kind && ['ファッション', 'バッグ', '靴'].includes(kind)) return true;
+  if (rootGenre && /ファッション|バッグ|靴|服|下着|腕時計・アクセサリー/.test(rootGenre)) return true;
+  return FASHION_WORDS.test(`${leaf ?? ''} ${title ?? ''}`);
+}
+
+/** Amazon 自社ブランド（ブランド名・メーカー名がこれらで始まる。「by Amazon」はどこに入っていてもよい） */
+export const AMAZON_BRANDS = ['Amazon', 'Amazonベーシック', 'Amazon Basics', 'AmazonBasics', 'Amazon Essentials', 'Amazon Commercial', 'by Amazon',
+  'Kindle', 'Echo', 'Fire TV', 'Ring', 'Blink', 'eero', 'Solimo', 'Happy Belly'] as const;
+export function isAmazonBrand(...names: (string | null | undefined)[]): boolean {
+  return names.some((raw) => {
+    const n = (raw ?? '').normalize('NFKC').trim().toLowerCase();
+    if (!n) return false;
+    if (/\bby amazon\b/.test(n)) return true;
+    return AMAZON_BRANDS.some((b) => { const k = b.toLowerCase(); return n === k || (n.startsWith(k) && !/[a-z0-9]/.test(n[k.length] ?? '')); });
+  });
+}
+
+/** 1 店が当たり前の品か（レビュー件数の基準を下げる）：Amazon 自社ブランド、または Amazon でしか売られていない品
+ *  （今の価格が Amazon 本体・比べる期間の大半が Amazon 本体の価格・Yahoo! に JAN の合う出品が無い = 売り手が Amazon だけ） */
+export function soloKind(it: Pick<Scored, 'm' | 'shops'>): 'brand' | 'only' | null {
+  const e = it.m.ev;
+  if (!e || (it.shops ?? 1) >= 2) return null;
+  if (e.ab) return 'brand';
+  if (e.body && e.n > 0 && e.own >= e.n * 0.8) return 'only';
+  return null;
+}
+
+/** 1 店（Amazon だけ）のまま S に入れるか。十分な履歴に加えて：
+ *  普段の価格を参考価格で抑えていない（実際に売れていた値段から取った）、Keepa のレビュー sMinReviews 件以上・評価 sMinRating 以上、
+ *  服・バッグ・靴で割引 fashionReal 超なら売れた形跡 fashionDrops 回以上かつレビュー fashionReviews 件以上 */
+export function soloSOf(it: Pick<Scored, 'm' | 'shops' | 'resale' | 'fashion'>, cfg: ScoringConfig = DEFAULT_SCORING): boolean {
+  const c = cfg.strong, m = it.m, e = m.ev;
+  if (!strongOf(it, cfg) || !e) return false;
+  if (m.usualCapped === 'list' || m.ub?.cap === 'list') return false;
+  const k = soloKind(it);
+  const minRc = k === 'brand' ? c.brandReviews : k === 'only' ? c.onlyReviews : c.sMinReviews;
+  if ((e.rc ?? 0) < minRc || (e.r ?? 0) < c.sMinRating) return false;
+  if (it.fashion && m.real > c.fashionReal && ((e.d90 ?? 0) < c.fashionDrops || (e.rc ?? 0) < c.fashionReviews)) return false;
+  return true;
+}
+
+/** 十分な履歴か（cfg.strong の条件をすべて満たすか）。本・音楽 CD（resale）は対象外 */
+export function strongOf(it: Pick<Scored, 'm' | 'shops' | 'resale'>, cfg: ScoringConfig = DEFAULT_SCORING): boolean {
+  const c = cfg.strong, m = it.m, e = m.ev;
+  if (!c.on || !e || it.resale || (it.shops ?? 1) >= 2 || m.trap || m.usualSrc !== 'history') return false;
+  if (m.ub?.how !== 'win' && m.ub?.how !== 'stable') return false;
+  return m.histDays >= c.minDays && e.n >= c.minWindow && e.own >= e.n * c.minOwn && e.in >= e.own * c.minStab
+    && (e.d90 ?? 0) >= c.minDrops && (e.rc ?? 0) >= c.minReviews;
 }
 
 /**
@@ -344,12 +434,17 @@ export interface Scored {
  *  - S は価格履歴があり、2 店以上で比べられた物だけ（それ以外は最高 A）
  *  - 普段の価格が相場基準で、1 店だけの物は最高 B（1 店の値段との差は値下げの裏付けにならない）
  */
-export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm'> & { reviews?: number }, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
+export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm' | 'strong' | 'soloS' | 'fashion' | 'amzOnly'> & { reviews?: number }, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
   if (t === 'T' || t === 'C') return t;
+  // 服・バッグ・靴で根拠が Amazon だけ・大きな割引：出品者の「参考価格」や一時的な高値で割引が膨らみやすいので、Amazon 本体が売る品でなければ B まで
+  if (it.fashion && it.amzOnly && it.m.real >= cfg.strong.fashionAmzReal && !it.m.ev?.body && (t === 'S' || t === 'A')) return 'B';
+  // 服・バッグ・靴で 1 店・大きな割引は、A にもレビュー fashionAReviews 件以上（カードと Keepa の多い方）
+  if (it.fashion && (it.shops ?? 1) < 2 && it.m.real >= cfg.strong.fashionAmzReal && Math.max(it.reviews ?? 0, it.m.ev?.rc ?? 0) < cfg.strong.fashionAReviews && (t === 'S' || t === 'A')) return 'B';
   if ((it.virtual || it.accessory) && (t === 'S' || t === 'A')) return 'B';
   if (it.reviews !== undefined && it.reviews < cfg.tier.minReviews && (t === 'S' || t === 'A')) return 'B';
   if (cfg.weak.marketSoloB !== false && it.m.usualSrc === 'market' && (it.shops ?? 1) <= 1 && (t === 'S' || t === 'A')) return 'B';
-  if (t === 'S' && (it.m.usualSrc !== 'history' || (it.shops ?? 1) < 2)) return 'A';
+  // 1 店の品は A まで。ただし soloS（十分な履歴・売れていた値段・レビューと評価・服などの大きな割引の追加条件）を満たせば S の候補
+  if (t === 'S' && (it.m.usualSrc !== 'history' || ((it.shops ?? 1) < 2 && !it.soloS))) return 'A';
   return t;
 }
 export interface Final {
@@ -358,9 +453,11 @@ export interface Final {
   /** 定価で売る品で、相場との差を割引として扱わなかった */
   resale?: boolean;
   weak?: WeakKind;
+  /** 十分な履歴（Amazon だけでも S・A の候補にした） */
+  strong?: boolean;
 }
 
-export type WeakKind = 'spread' | 'marketSolo' | 'marketFar';
+export type WeakKind = 'spread' | 'marketSolo' | 'marketFar' | 'amzThin';
 export const WEAK_REASON = '比べた元の価格が怪しい';
 export const RESALE_REASON = '定価で売る品（値下げではない）';
 /** 普段の価格の根拠が弱いか（TRAP は除く。TRAP は TRAP として出す） */
@@ -371,7 +468,15 @@ export function weakEvidence(it: Pick<Scored, 'm' | 'reviews' | 'shops'>, cfg: S
   if (m.usualSrc === 'history' && solo && it.reviews === 0 && m.low > 0 && m.high / m.low >= w.spread) return 'spread';
   if (m.usualSrc === 'market' && solo && m.real > w.marketSoloMaxReal) return 'marketSolo';
   if (m.usualSrc === 'market' && m.real > cfg.marketOnlyMaxReal) return 'marketFar';
-  return null;
+  return thinAmz(it, cfg);
+}
+
+/** 1 店で大きな割引（thinReal 以上）なのに、その「普段の価格」で Amazon 本体が実際に売っていた日が少ない（直近 thinWindow 日で thinDays 日未満）。
+ *  Keepa の裏付けが無い品も当たる。十分な履歴（strong）の品にも効く */
+export function thinAmz(it: Pick<Scored, 'm' | 'shops'>, cfg: ScoringConfig = DEFAULT_SCORING): WeakKind | null {
+  const m = it.m, w = cfg.weak;
+  if (!w.on || m.trap || w.thinReal === undefined || (it.shops ?? 1) > 1 || m.real < w.thinReal) return null;
+  return (m.ev?.in120 ?? 0) >= (w.thinDays ?? 30) ? null : 'amzThin';
 }
 
 /** カードに出す短い理由の上限（全角）。幅 320px の 2 列でも 2 行に収まる長さ */
@@ -401,13 +506,15 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
   // 普段の価格の根拠が弱い品は、割引 0（お得 D 0・最安の記録なし）として採点する
   const weakOf = new Map<number, WeakKind>();
   const resaleOf = new Set<number>();
-  const plain = items.map((it) => {
+  const plain = items.map((it0) => {
+    const strong = strongOf(it0, cfg);
+    const it = strong ? { ...it0, strong, soloS: soloSOf(it0, cfg), reviews: Math.max(it0.reviews, it0.m.ev?.rc ?? 0) } : { ...it0, strong: false, soloS: false };
     if (it.resale && it.m.usualSrc === 'market' && it.m.real > 0) {
       resaleOf.add(it.id);
       const { rec: _rec, ...rest } = it.m;
       return { ...it, m: { ...rest, real: 0, D: 0 } };
     }
-    const k = weakEvidence(it, cfg);
+    const k = it.strong ? thinAmz(it, cfg) : weakEvidence(it, cfg);
     if (!k) return it;
     weakOf.set(it.id, k);
     const { rec: _rec, ...rest } = it.m;
@@ -453,7 +560,7 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
       : tier !== 'T' && it.virtual ? 'サービス・チャージ類（物の値下げではない）'
       : tier !== 'T' && it.accessory ? '特定の製品向けの付属品'
       : reasonOf(it.raw, it.ser, tier, it.reviews, cfg);
-    out.set(it.id, { V, S, D: it.m.D, tier, reason, short: shortReason(reason), ...(weak ? { weak } : {}), ...(resale ? { resale } : {}) });
+    out.set(it.id, { V, S, D: it.m.D, tier, reason, short: shortReason(reason), ...(weak ? { weak } : {}), ...(resale ? { resale } : {}), ...(it.strong ? { strong: true } : {}) });
   }
   return out;
 }

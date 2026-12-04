@@ -469,3 +469,157 @@ describe('案 A：相場基準・1 店は B まで、定価で売る品の相場
     expect(f.get(2)!.resale).toBeUndefined();
   });
 });
+
+import { capTier } from '../src/engine/scoring';
+describe('Keepa の履歴が十分な 1 店の品', () => {
+  const m = { usual: 1000, usualSrc: 'history', low: 0, high: 0, histDays: 120, real: 0.3, D: 95, Q: 80, P: 60, trap: null, trend: '' } as Metrics;
+  it('strong でも 1 店なら A まで（S は 2 店以上）', () => {
+    expect(capTier('S', { m, shops: 1, strong: true })).toBe('A');
+    expect(capTier('S', { m, shops: 2, strong: true })).toBe('S');
+    expect(capTier('S', { m, shops: 1 })).toBe('A');
+    expect(capTier('S', { m: { ...m, usualSrc: 'market' }, shops: 1, strong: true })).toBe('B');
+  });
+});
+
+import { strongOf } from '../src/engine/scoring';
+describe('十分な履歴（strongOf）', () => {
+  const ev = { n: 40, own: 38, in: 34, d30: 3, d90: 8, d180: 15, rc: 12 };
+  const m = { usual: 10000, usualSrc: 'history', ub: { how: 'win', n: 40, from: 1, to: 40 }, low: 5000, high: 20000, histDays: 120, real: 0.3, D: 95, Q: 80, P: 60, trap: null, trend: '', ev } as Metrics;
+  it('Amazon 本体の日が多く、安定し、売れていて、レビューがあれば十分', () => {
+    expect(strongOf({ m, shops: 1 })).toBe(true);
+  });
+  it('どれか 1 つでも欠ければ十分ではない', () => {
+    expect(strongOf({ m: { ...m, ev: { ...ev, d90: 2 } }, shops: 1 })).toBe(false);          // 売れた形跡が少ない
+    expect(strongOf({ m: { ...m, ev: { ...ev, d90: undefined } }, shops: 1 })).toBe(false);   // 売れた形跡が分からない
+    expect(strongOf({ m: { ...m, ev: { ...ev, rc: 0 } }, shops: 1 })).toBe(false);            // Keepa でもレビュー 0
+    expect(strongOf({ m: { ...m, ev: { ...ev, rc: undefined } }, shops: 1 })).toBe(false);    // レビュー数を取っていない
+    expect(strongOf({ m: { ...m, ev: { ...ev, own: 20 } }, shops: 1 })).toBe(false);          // Amazon 本体の日が少ない（出品者価格が多い）
+    expect(strongOf({ m: { ...m, ev: { ...ev, in: 20 } }, shops: 1 })).toBe(false);           // 本体の価格が普段から外れている
+    expect(strongOf({ m: { ...m, ev: { ...ev, n: 14 } }, shops: 1 })).toBe(false);            // 比べる期間が短い
+    expect(strongOf({ m: { ...m, histDays: 80 }, shops: 1 })).toBe(false);
+    expect(strongOf({ m, shops: 1, resale: true })).toBe(false);                             // 本・音楽 CD
+    expect(strongOf({ m, shops: 2 })).toBe(false);                                           // 2 店以上は今までどおり
+    expect(strongOf({ m: { ...m, ub: { how: 'all', n: 40 } }, shops: 1 })).toBe(false);
+    expect(strongOf({ m: { ...m, ev: undefined }, shops: 1 })).toBe(false);
+  });
+  it('十分な品は Keepa のレビュー数で「レビュー 0 件は B まで」を判断し、spread も外す。売れた形跡が無ければ spread のまま', () => {
+    const base = { genre: 'g', ser: null, reviews: 0, shops: 1 };
+    const others = Array.from({ length: 60 }, (_, i) => ({ ...base, id: 100 + i, shops: 2, reviews: 10, m: { ...m, ev: undefined, real: 0.1, D: 40 + (i % 5) } }));
+    const f = finalize([{ ...base, id: 1, m }, { ...base, id: 2, m: { ...m, ev: { ...ev, d90: 1 } } }, ...others] as never);
+    expect(f.get(1)!.strong).toBe(true);
+    expect(f.get(1)!.weak).toBeUndefined();
+    expect(f.get(1)!.tier).not.toBe('S');
+    expect(f.get(2)!.strong).toBeUndefined();
+    expect(f.get(2)!.weak).toBe('spread');
+    expect(weakEvidence({ m: { ...m, ev: { ...ev, d90: 1 } }, reviews: 0, shops: 1 })).toBe('spread');
+  });
+});
+
+import { isFashion, soloSOf } from '../src/engine/scoring';
+describe('1 店（Amazon だけ）のまま S に入れる条件（soloSOf）', () => {
+  const ev = { n: 62, own: 62, in: 50, d30: 4, d90: 8, d180: 12, rc: 40, r: 4.3 };
+  const m = { usual: 10000, usualSrc: 'history', ub: { how: 'win', n: 62, from: 1, to: 62 }, low: 5000, high: 12000, histDays: 120, real: 0.35, D: 95, Q: 80, P: 60, trap: null, trend: '', ev } as Metrics;
+  it('十分な履歴・レビュー 20 件以上・評価 4.0 以上・参考価格で抑えていなければ S の候補', () => {
+    expect(soloSOf({ m, shops: 1 })).toBe(true);
+    expect(capTier('S', { m, shops: 1, soloS: true })).toBe('S');
+    expect(capTier('S', { m, shops: 1, strong: true })).toBe('A');
+  });
+  it('どれか欠ければ A まで', () => {
+    expect(soloSOf({ m: { ...m, ev: { ...ev, rc: 19 } }, shops: 1 })).toBe(false);
+    expect(soloSOf({ m: { ...m, ev: { ...ev, r: 3.9 } }, shops: 1 })).toBe(false);
+    expect(soloSOf({ m: { ...m, ev: { ...ev, r: undefined } }, shops: 1 })).toBe(false);
+    expect(soloSOf({ m: { ...m, usualCapped: 'list' }, shops: 1 })).toBe(false);
+    expect(soloSOf({ m: { ...m, ev: { ...ev, d90: 4 } }, shops: 1 })).toBe(false);   // 十分な履歴に届かない
+  });
+  it('服・バッグ・靴で 60% 超は、売れた形跡 10 回以上かつレビュー 100 件以上のときだけ', () => {
+    const big = { ...m, real: 0.7 };
+    expect(soloSOf({ m: big, shops: 1, fashion: true })).toBe(false);
+    expect(soloSOf({ m: { ...big, ev: { ...ev, d90: 10, rc: 100 } }, shops: 1, fashion: true })).toBe(true);
+    expect(soloSOf({ m: { ...big, ev: { ...ev, d90: 10, rc: 99 } }, shops: 1, fashion: true })).toBe(false);
+    expect(soloSOf({ m: big, shops: 1 })).toBe(true);                                   // 服など以外は 60% 超でもよい
+    expect(soloSOf({ m: { ...m, real: 0.6 }, shops: 1, fashion: true })).toBe(true);    // ちょうど 60% は超えていない
+  });
+  it('服・バッグ・靴の見分け', () => {
+    expect(isFashion('その他', null, 'PAMPA HI SEEKER LITE+ WP+', '靴')).toBe(true);
+    expect(isFashion('その他', null, '65973803_teamADDITIONS フーディー パーカー')).toBe(true);
+    expect(isFashion('バッグ', null, 'A5 口金')).toBe(true);
+    expect(isFashion('家電', 'イヤホン', 'ノイズキャンセリング イヤホン', 'イヤホン')).toBe(false);
+  });
+});
+
+import { isAmazonBrand, soloKind } from '../src/engine/scoring';
+describe('1 店が当たり前の品（自社ブランド・Amazon 限定）はレビュー基準を下げる', () => {
+  const ev = { n: 62, own: 62, in: 50, d30: 4, d90: 8, d180: 12, rc: 6, r: 4.2 };
+  const m = { usual: 10000, usualSrc: 'history', ub: { how: 'win', n: 62, from: 1, to: 62 }, low: 5000, high: 12000, histDays: 120, real: 0.35, D: 95, Q: 80, P: 60, trap: null, trend: '', ev } as Metrics;
+  it('自社ブランドの見分け', () => {
+    for (const b of ['Amazon', 'Amazonベーシック', 'Amazon Basics', 'Kindle', 'Echo', 'Fire TV', 'Ring', 'Blink', 'eero', 'Solimo', 'Happy Belly', 'ＡＭＡＺＯＮ']) expect(isAmazonBrand(b)).toBe(true);
+    expect(isAmazonBrand(null, 'Basics by Amazon Japan')).toBe(true);
+    for (const b of ['Ringke', 'Echoes', 'Amazonite Jewelry', 'Kindler', 'Anker', '']) expect(isAmazonBrand(b)).toBe(false);
+  });
+  it('自社ブランドはレビュー 5 件、Amazon 限定（今の価格が Amazon 本体で、期間の 80% 以上が本体）は 10 件、ほかは 20 件', () => {
+    expect(soloKind({ m: { ...m, ev: { ...ev, ab: true } }, shops: 1 })).toBe('brand');
+    expect(soloSOf({ m: { ...m, ev: { ...ev, ab: true } }, shops: 1 })).toBe(true);
+    expect(soloSOf({ m: { ...m, ev: { ...ev, ab: true, rc: 4 } }, shops: 1 })).toBe(false);
+    expect(soloKind({ m: { ...m, ev: { ...ev, body: true } }, shops: 1 })).toBe('only');
+    expect(soloSOf({ m: { ...m, ev: { ...ev, body: true } }, shops: 1 })).toBe(false);              // 6 件 < 10 件
+    expect(soloSOf({ m: { ...m, ev: { ...ev, body: true, rc: 10 } }, shops: 1 })).toBe(true);
+    expect(soloKind({ m: { ...m, ev: { ...ev, body: true, own: 40 } }, shops: 1 })).toBeNull();      // 本体の日が少ない
+    expect(soloSOf({ m: { ...m, ev: { ...ev, rc: 19 } }, shops: 1 })).toBe(false);
+    expect(soloSOf({ m: { ...m, ev: { ...ev, ab: true, r: 3.9 } }, shops: 1 })).toBe(false);      // 評価 4.0 はそのまま
+    expect(soloSOf({ m: { ...m, real: 0.7, ev: { ...ev, ab: true } }, shops: 1, fashion: true })).toBe(false); // 服などの 60% 超もそのまま
+  });
+});
+
+describe('服・バッグ・靴で根拠が Amazon だけ・割引 50% 以上は、Amazon 本体でなければ B まで', () => {
+  const ev = { n: 62, own: 62, in: 50, d30: 4, d90: 12, d180: 20, rc: 300, r: 4.5 };
+  const m = { usual: 10000, usualSrc: 'history', ub: { how: 'win', n: 62, from: 1, to: 62 }, low: 5000, high: 12000, histDays: 120, real: 0.5, D: 95, Q: 80, P: 60, trap: null, trend: '', ev } as Metrics;
+  it('本体でない（出品者の価格）なら S・A とも B', () => {
+    for (const t of ['S', 'A'] as const) expect(capTier(t, { m, shops: 1, fashion: true, amzOnly: true, soloS: true })).toBe('B');
+    expect(capTier('S', { m: { ...m, ev: undefined }, shops: 1, fashion: true, amzOnly: true })).toBe('B'); // 本体か分からない＝本体でない扱い
+  });
+  it('Amazon 本体なら今までどおり（S は soloS の条件しだい）', () => {
+    const body = { ...m, ev: { ...ev, body: true } };
+    expect(capTier('S', { m: body, shops: 1, fashion: true, amzOnly: true, soloS: true })).toBe('S');
+    expect(capTier('A', { m: body, shops: 1, fashion: true, amzOnly: true })).toBe('A');
+  });
+  it('割引 50% 未満・服など以外・Amazon 以外の 1 店・2 店以上は当たらない', () => {
+    expect(capTier('A', { m: { ...m, real: 0.49 }, shops: 1, fashion: true, amzOnly: true })).toBe('A');
+    expect(capTier('A', { m, shops: 1, amzOnly: true })).toBe('A');
+    expect(capTier('A', { m, shops: 1, fashion: true })).toBe('A');
+    expect(capTier('A', { m, shops: 2, fashion: true })).toBe('A');
+  });
+  it('TRAP・C はそのまま', () => {
+    expect(capTier('T', { m, shops: 1, fashion: true, amzOnly: true })).toBe('T');
+    expect(capTier('C', { m, shops: 1, fashion: true, amzOnly: true })).toBe('C');
+  });
+});
+
+import { thinAmz, weakEvidence as weakEv2, finalize as fin2 } from '../src/engine/scoring';
+describe('PR #47 の最終：服などの A のレビュー 10 件、1 店で 70% 以上の裏付け', () => {
+  const ev = { n: 62, own: 62, in: 50, d30: 4, d90: 12, d180: 20, rc: 300, r: 4.5, body: true, in120: 40 };
+  const m = { usual: 10000, usualSrc: 'history', ub: { how: 'win', n: 62, from: 1, to: 62 }, low: 5000, high: 12000, histDays: 120, real: 0.6, D: 95, Q: 80, P: 60, trap: null, trend: '', ev } as Metrics;
+  it('服・バッグ・靴で 1 店・割引 50% 以上は、A にもレビュー 10 件以上（カードと Keepa の多い方）', () => {
+    const few = { ...m, ev: { ...ev, rc: 3 } };
+    expect(capTier('A', { m: few, shops: 1, fashion: true, reviews: 3 })).toBe('B');
+    expect(capTier('A', { m: few, shops: 1, fashion: true, reviews: 10 })).toBe('A');     // カードの件数で足りる
+    expect(capTier('A', { m: { ...m, ev: { ...ev, rc: 10 } }, shops: 1, fashion: true, reviews: 1 })).toBe('A'); // Keepa の件数で足りる
+    expect(capTier('A', { m: { ...few, real: 0.49 }, shops: 1, fashion: true, reviews: 3 })).toBe('A');
+    expect(capTier('A', { m: few, shops: 2, fashion: true, reviews: 3 })).toBe('A');
+    expect(capTier('A', { m: few, shops: 1, reviews: 3 })).toBe('A');                    // 服など以外は当たらない
+  });
+  it('1 店で 70% 以上は、直近 120 日に Amazon 本体が普段の ±10% で 30 日以上売っていなければ疑わしい割引', () => {
+    const big = { ...m, real: 0.7 };
+    expect(thinAmz({ m: big, shops: 1 })).toBeNull();
+    expect(thinAmz({ m: { ...big, ev: { ...ev, in120: 29 } }, shops: 1 })).toBe('amzThin');
+    expect(thinAmz({ m: { ...big, ev: undefined }, shops: 1 })).toBe('amzThin');          // Keepa の裏付けが無い
+    expect(thinAmz({ m: { ...big, real: 0.69, ev: undefined }, shops: 1 })).toBeNull();
+    expect(thinAmz({ m: { ...big, ev: undefined }, shops: 2 })).toBeNull();
+    expect(weakEv2({ m: { ...big, ev: undefined }, shops: 1, reviews: 50 })).toBe('amzThin');
+  });
+  it('十分な履歴の品にも効き、順位では割引 0 として扱う', () => {
+    const big = { ...m, real: 0.84, ev: { ...ev, in120: 10 } };
+    const r = fin2([{ id: 1, genre: 'g', m: big, ser: null, reviews: 300, shops: 1 }]);
+    expect(r.get(1)!.weak).toBe('amzThin');
+    expect(r.get(1)!.reason).toBe('比べた元の価格が怪しい');
+  });
+});

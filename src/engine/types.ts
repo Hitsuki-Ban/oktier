@@ -55,6 +55,8 @@ export interface Collected {
   past?: [number, number][];
   /** 履歴を持つデータ源（Keepa）が返した期間の始まり（UNIX 秒）。この日から後の、自前で観測していない日は毎回作り直す */
   pastFrom?: number;
+  /** Amazon（Keepa）の裏付け：売れた形跡・レビュー数と、Amazon 本体の価格があった日（日の始まりの UNIX 秒） */
+  amz?: { d30?: number; d90?: number; d180?: number; rc?: number; r?: number; body?: boolean; ownDays: number[] };
   /** Amazon の ASIN（Keepa で見つかったとき） */
   asin?: string;
   /** 価格の守りの内訳（確かめる用）：過去の日の出どころの日数、今の Amazon の出品者価格を外したか */
@@ -88,7 +90,7 @@ export interface Domain {
    * 目玉枠：最近大きく値下がりした物を、ジャンルを問わず集める（Keepa Deals など）。
    * known で、もう調べた探索元の ID を除く。checked = 今回調べた探索元の ID（次から除くために覚える）
    */
-  deals?(limit: number, known: (codes: string[]) => Promise<Set<string>>): Promise<{ cands: Candidate[]; checked: string[] }>;
+  deals?(limit: number, known: (codes: string[]) => Promise<Set<string>>, opts?: { pages?: number; tokens?: number; perItem?: number }): Promise<{ cands: Candidate[]; checked: string[] }>;
   /** この回に外部 API をどれだけ使ったか（ログ用） */
   usage?(): Record<string, unknown>;
   /** 確かめる用：JAN の出品をまとめずに返す */
@@ -96,7 +98,8 @@ export interface Domain {
   /** 候補を、売り手をまたいで同じ物と分かる ID（JAN、ゲームの ID など）に解決する */
   resolve(c: Candidate): Promise<{ key: string; title: string } | undefined>;
   /** ID から売り手ごとの価格などを集める */
-  collect(key: string): Promise<Collected>;
+  /** rating：Amazon のレビュー数も取る（Keepa の rating=1。1 品 1 トークン増える） */
+  collect(key: string, opts?: { rating?: boolean }): Promise<Collected>;
   /** セールの名前（手がかりの出どころと開始時刻から） */
   saleName(source: string | null, start: number): string;
   /** スコアの調整（評価の尺度が違うドメインなど） */

@@ -14,7 +14,7 @@ import { domainFrom } from '../domain';
 import { aiRoutes, assess, buildAndStore, buildRows, factsOf, runJob, scheduleCrawl, type ProductRow } from '../pipeline';
 import { budgetReport } from '../aiBudget';
 import { contentShown } from '../engine/content';
-import { listBaseOf, isBookGenre, LIST_CAP_BOOK, LIST_CAP_RATIO } from '../engine/scoring';
+import { listBaseOf, isBookGenre, soloKind, LIST_CAP_BOOK, LIST_CAP_RATIO } from '../engine/scoring';
 import { computeMetrics, dayInfoOf, dropSolo, dropUntrusted, listCapOf, usualCapOf, finalize, recLabel, recordOf, recBonus, trustCap, yenBonus, scoringConfig, type Metrics, type ScoringConfig } from '../engine/scoring';
 import { windows } from '../engine/sale';
 import { dayIndex } from '../engine/time';
@@ -75,7 +75,7 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   const started = Date.now();
@@ -134,6 +134,9 @@ async function main() {
     DISCOVER_GENRES_PER_RUN: over('DISCOVER_GENRES_PER_RUN'),
     DISCOVER_WORDS_PER_GENRE: over('DISCOVER_WORDS_PER_GENRE'),
     DEALS_PER_RUN: over('DEALS_PER_RUN'),
+    DEALS_PAGES: over('DEALS_PAGES'),
+    DEALS_TOKENS: over('DEALS_TOKENS'),
+    KEEPA_RATING: over('KEEPA_RATING'),
     YAHOO_CALLS_PER_RUN: over('YAHOO_CALLS_PER_RUN'),
     ENRICH_PER_RUN: over('ENRICH_PER_RUN'),
     BUILD_LIMIT: over('BUILD_LIMIT'),
@@ -153,6 +156,179 @@ async function main() {
     AI_BUDGET_DB: { query: async (sql: string, params: unknown[]) => (await d1Query(cf, sql, params))[0]?.results ?? [] },
     KEEPA_API_KEY: e.KEEPA_API_KEY || undefined
   } as unknown as Env;
+
+  if (mode === 'dealprobe') {
+    // 確かめる用（書かない）：Keepa Deals を何ページか取り、知らない ASIN を数え、10 件を今の採点に乗せてみる
+    const { KeepaAdapter } = await import('../domains/shopping/adapters/keepa');
+    const { usage } = await import('../domains/shopping/usage');
+    if (!env.KEEPA_API_KEY) { log('Keepa のキーがありません'); return; }
+    const ka = new KeepaAdapter(env.KEEPA_API_KEY);
+    const pages = Number(e.DEALPROBE_PAGES ?? 4), tryN = Number(e.DEALPROBE_ITEMS ?? 10);
+    const known = new Set((db.db.prepare("SELECT code FROM source_codes WHERE code LIKE 'asin:%'").all() as { code: string }[]).map((r) => r.code.slice(5)));
+    const all: { asin: string; title?: string; current?: number[]; deltaPercent?: number[][] }[] = [];
+    for (let p = 0; p < pages; p++) {
+      const before = usage.keepa.consumed;
+      let raw: Record<string, unknown> = {};
+      const dr = await ka.deals(p, (d) => { raw = d as Record<string, unknown>; });
+      const fresh = dr.filter((d) => !known.has(d.asin));
+      console.log(`DEALS|page ${p}: ${dr.length} 件、知らない ASIN ${fresh.length} 件、トークン ${usage.keepa.consumed - before}（残り ${usage.keepa.left}、補充 ${String(raw.refillRate)}/分）`);
+      if (p === 0 && dr[0]) {
+        console.log(`DEALS|項目：${Object.keys(dr[0]).join(', ')}`);
+        const x = dr[0] as unknown as Record<string, unknown>;
+        console.log(`DEALS|例：${JSON.stringify(Object.fromEntries(Object.entries(x).map(([k, v]) => [k, Array.isArray(v) ? JSON.stringify(v).slice(0, 160) : v])))}`.slice(0, 1500));
+      }
+      all.push(...dr);
+      if (dr.length < 150) break;
+    }
+    const uniq = [...new Map(all.map((d) => [d.asin, d])).values()];
+    const fresh = uniq.filter((d) => !known.has(d.asin));
+    console.log(`DEALS|合計 ${uniq.length} 件（重なりを除く）、知らない ASIN ${fresh.length} 件`);
+    const pick = fresh.slice(0, tryN);
+    const before = usage.keepa.consumed;
+    const found = await ka.byAsin(pick.map((d) => d.asin));
+    console.log(`DEALS|ASIN→JAN：${pick.length} 件中 ${found.length} 件で JAN が分かった（トークン ${usage.keepa.consumed - before}）`);
+    const tracked = new Set((db.db.prepare('SELECT item_key FROM products').all() as { item_key: string }[]).map((r) => r.item_key));
+    const dom = domainFrom(env);
+    const cur = scoringOf(dom);
+    const rows = await buildRows(env, now);
+    const base = rows.map((r) => ({ id: r.id, genre: r.genre, m: JSON.parse(r.metrics) as Metrics, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale }));
+    const extra: (typeof base[number] & { name: string; jan: string })[] = [];
+    const k0 = usage.keepa.consumed, y0 = usage.yahoo.calls;
+    let i = 0;
+    for (const f of found) {
+      i++;
+      if (tracked.has(f.jan)) { console.log(`DEALS|  ${f.jan} もう追跡している`); continue; }
+      try {
+        const col = await dom.collect(f.jan);
+        if (!col.sellers.length) { console.log(`DEALS|  ${f.jan} 出品が取れない | ${f.title.slice(0, 30)}`); continue; }
+        const p: ProductRow = { id: 900000 + i, item_key: f.jan, title: f.title, image: null, root_genre: null, leaf_genre: null, first_seen: now, hist: '[]', ai: null };
+        const r = await assess(env, dom, p, col, now);
+        const card = r.card as unknown as { sh: { k: string }[]; rc?: number; g?: string };
+        extra.push({ id: p.id, genre: r.rootGenre, m: r.m, ser: null, reviews: card.rc ?? 0, virtual: false, accessory: false, shops: card.sh.length, resale: isBookGenre(r.rootGenre, col.leafGenre, f.title), name: f.title, jan: f.jan });
+      } catch (err) { console.log(`DEALS|  ${f.jan} 失敗 ${redact(String(err)).slice(0, 120)}`); }
+    }
+    console.log(`DEALS|10 件の価格取得：Keepa ${usage.keepa.consumed - k0} トークン、Yahoo! ${usage.yahoo.calls - y0} 回`);
+    const fin = finalize([...base, ...extra], cur);
+    const pct = (x: number) => `${Math.round(x * 100)}%`;
+    for (const x of extra) {
+      const v = fin.get(x.id)!;
+      console.log(`DEALS|  ${x.jan} ${v.tier} 割引 ${pct(x.m.real)} 普段 ${x.m.usual}円（${x.m.usualSrc}/${x.m.ub?.how ?? '-'}、履歴 ${x.m.histDays} 日） 店 ${x.shops} レビュー ${x.reviews}${v.weak ? ` weak:${v.weak}` : ''}${v.resale ? ' 定価' : ''} | ${x.genre} | ${x.name.slice(0, 30)}`);
+    }
+    const t: Record<string, number> = {};
+    for (const x of extra) { const k = fin.get(x.id)!.tier; t[k] = (t[k] ?? 0) + 1; }
+    console.log(`DEALS|10 件の Tier ${JSON.stringify(t)}、2 店以上 ${extra.filter((x) => (x.shops ?? 1) >= 2).length} 件`);
+    console.log(`DEALS|外部 API：${JSON.stringify(dom.usage?.() ?? {})}`);
+    return;
+  }
+
+  if (mode === 'strongprobe') {
+    // 確かめる用（書かない）：「十分な履歴」の候補（1 店・履歴基準・Amazon あり・割引 10% 以上・本と CD 以外）を Keepa（rating=1）と Yahoo! で
+    // 取り直し、売れた形跡・Amazon 本体の日・レビュー数を付けて、境界ごとに S/A がどう動くかを数える
+    const { usage } = await import('../domains/shopping/usage');
+    if (!env.KEEPA_API_KEY) { log('Keepa のキーがありません'); return; }
+    const dom0 = domainFrom(env);
+    const dom1 = domainFrom({ ...env, KEEPA_RATING: '1' } as Env);
+    const cur = scoringOf(dom0);
+    const rows = await buildRows(env, now);
+    type It = { id: number; genre: string; m: Metrics; ser: (typeof rows)[number]['ser']; reviews: number; virtual?: boolean; accessory?: boolean; shops?: number; resale?: boolean; fashion?: boolean; amzOnly?: boolean; name: string };
+    const base: It[] = rows.map((r) => ({ id: r.id, genre: r.genre, m: JSON.parse(r.metrics) as Metrics, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly, name: (r as unknown as { title: string }).title }));
+    const amzOf = new Set(rows.filter((r) => (JSON.parse(r.card) as { sh: { k: string }[] }).sh.some((x) => x.k === 'a')).map((r) => r.id));
+    const cand = base.filter((it) => (it.shops ?? 1) < 2 && it.m.usualSrc === 'history' && !it.m.trap && ['win', 'stable'].includes(it.m.ub?.how ?? '')
+      && it.m.histDays >= 60 && !it.resale && amzOf.has(it.id) && it.m.real >= 0.1);
+    const max = Number(e.STRONG_MAX ?? 160), ctl = Number(e.STRONG_CONTROL ?? 5);
+    console.log(`STRONG|候補 ${cand.length} 件（取り直すのは ${Math.min(max, cand.length)} 件、うち rating なしの比べ ${ctl} 件）`);
+    const get = db.db.prepare('SELECT id, item_key, title, image, root_genre, leaf_genre, first_seen, hist, ai FROM products WHERE id = ?');
+    const cost: Record<string, number[]> = { plain: [], rating: [] };
+    const y0 = usage.yahoo.calls, k0 = usage.keepa.consumed;
+    const fresh = new Map<number, It>();
+    let i = 0;
+    // 名指しで確かめる品（候補に入っていなくても取り直す）
+    const show: number[] = String(e.STRONG_SHOW ?? '955,1517,319,1831,2265').split(',').map(Number).filter(Boolean);
+    const picked = cand.slice(0, max);
+    const extra = base.filter((it) => show.includes(it.id) && !picked.some((x) => x.id === it.id));
+    console.log(`STRONG|名指し ${show.map((id) => `#${id}`).join(' ')}（うち候補の外 ${extra.length} 件、一覧に無い ${show.filter((id) => !base.some((x) => x.id === id)).length} 件）`);
+    for (const it of [...picked, ...extra]) {
+      const withR = i++ >= ctl;
+      const dom = withR ? dom1 : dom0;
+      const p = get.get(it.id) as unknown as ProductRow;
+      const before = usage.keepa.consumed, calls = usage.keepa.calls;
+      try {
+        const col = await dom.collect(p.item_key);
+        if (usage.keepa.calls > calls) cost[withR ? 'rating' : 'plain'].push(usage.keepa.consumed - before);
+        if (!col.sellers.length) continue;
+        const r = await assess(env, dom, p, col, now);
+        const card = r.card as unknown as { sh: { k: string }[]; rc?: number };
+        fresh.set(it.id, { ...it, m: r.m, reviews: card.rc ?? 0, shops: card.sh.length, amzOnly: card.sh.length === 1 && card.sh[0].k === 'a' });
+      } catch (err) { console.log(`STRONG|  #${it.id} 失敗 ${redact(String(err)).slice(0, 100)}`); }
+    }
+    const tally = (xs: number[]) => JSON.stringify(xs.reduce((o: Record<string, number>, x) => { o[x] = (o[x] ?? 0) + 1; return o; }, {}));
+    console.log(`STRONG|Keepa 1 回あたりのトークン：rating なし ${tally(cost.plain)}・rating=1 ${tally(cost.rating)}（全体 ${usage.keepa.consumed - k0} トークン、Yahoo! ${usage.yahoo.calls - y0} 回、残り ${usage.keepa.left}）`);
+    const its = base.map((it) => fresh.get(it.id) ?? it);
+    const ev = [...fresh.values()];
+    const f0 = (k: string, xs: It[]) => `${k} ${xs.length}`;
+    const s1 = ev.filter((it) => it.m.usualSrc === 'history' && (it.shops ?? 1) < 2 && ['win', 'stable'].includes(it.m.ub?.how ?? '') && !it.m.trap);
+    const s2 = s1.filter((it) => it.m.histDays >= 90);
+    const s3 = s2.filter((it) => it.m.ev && it.m.ev.n >= 21);
+    const s4 = s3.filter((it) => it.m.ev!.own >= it.m.ev!.n * 0.8);
+    const s5 = s4.filter((it) => it.m.ev!.in >= it.m.ev!.own * 0.7);
+    const s6 = s5.filter((it) => (it.m.ev!.rc ?? 0) >= 1);
+    const s7 = s6.filter((it) => (it.m.ev!.d90 ?? 0) >= 5);
+    console.log(`STRONG|段階 ${[f0('取り直し後も 1 店・履歴基準', s1), f0('履歴 90 日', s2), f0('比べる期間 21 日', s3), f0('Amazon 本体 80%', s4), f0('安定 70%', s5), f0('レビュー 1 件', s6), f0('売れた形跡 5 回', s7)].join(' → ')}`);
+    const q = (xs: number[]) => { const a = [...xs].sort((x, y) => x - y); return a.length ? `中央値 ${a[Math.floor(a.length / 2)]}・上位 1/4 ${a[Math.floor(a.length * 0.75)]}` : '-'; };
+    console.log(`STRONG|売れた形跡（90 日）：安定 70% まで通った ${s5.length} 件で ${q(s5.map((it) => it.m.ev!.d90 ?? 0))}、0 回 ${s5.filter((it) => !(it.m.ev!.d90 ?? 0)).length} 件。レビュー数 ${q(s5.map((it) => it.m.ev!.rc ?? 0))}（取れなかった ${s5.filter((it) => it.m.ev!.rc === undefined).length} 件）`);
+    const dist = (f: Map<number, { tier: string }>) => { const c: Record<string, number> = { S: 0, A: 0, B: 0, C: 0, T: 0 }; for (const v of f.values()) c[v.tier]++; return c; };
+    const off = finalize(its, scoringConfig({ ...cur, strong: { ...cur.strong, on: false } }));
+    console.log(`STRONG|取り直し後・案なし 分布 ${JSON.stringify(dist(off))}`);
+    const pct = (x: number) => `${Math.round(x * 100)}%`;
+    const evs = (it: It) => { const x = it.m.ev!; return `比べる期間 ${x.n} 日・本体 ${x.own} 日・±10% ${x.in} 日、売れた形跡 30/90/180 日 ${x.d30 ?? '-'}/${x.d90 ?? '-'}/${x.d180 ?? '-'} 回、レビュー ${x.rc ?? '-'}`; };
+    const kindOf = new Map(rows.map((r) => [r.id, r.ai ? (JSON.parse(r.ai) as { kind?: string }).kind ?? '' : '']));
+    const basis = (it: It) => { const m = it.m, x = m.ev!; return `普段 ${m.usual}円（${m.ub?.how}・${m.ub?.n} 日の中央値、うち Amazon 本体 ${x.own} 日・±10% ${x.in} 日${m.usualCapped ? `・${m.usualCapped} で抑えた` : ''}、履歴 ${m.histDays} 日）`; };
+    const facts = (it: It) => { const x = it.m.ev!; return `売れた形跡 30/90/180 日 ${x.d30 ?? '-'}/${x.d90 ?? '-'}/${x.d180 ?? '-'} 回、レビュー ${x.rc ?? '-'} 件・評価 ${x.r ?? '-'}`; };
+    const relief = (it: It) => { const k = soloKind(it); return k === 'brand' ? '【自社ブランド】' : k === 'only' ? '【Amazon 限定】' : ''; };
+    const label = (it: It) => `${relief(it)}${it.genre}${kindOf.get(it.id) ? `/${kindOf.get(it.id)}` : ''}${it.fashion ? '・服など' : ''}`;
+    const run = (over: Partial<typeof cur.strong>) => finalize(its, scoringConfig({ ...cur, strong: { ...cur.strong, on: true, ...over } }));
+    const f = run({});
+    const newS = its.filter((it) => f.get(it.id)!.tier === 'S' && off.get(it.id)!.tier !== 'S');
+    const newA = its.filter((it) => f.get(it.id)!.tier === 'A' && !'SA'.includes(off.get(it.id)!.tier));
+    const outS = its.filter((it) => off.get(it.id)!.tier === 'S' && f.get(it.id)!.tier !== 'S');
+    const sr = its.filter((it) => f.get(it.id)!.tier === 'S').map((it) => it.m.real).sort((p, q2) => p - q2);
+    console.log(`STRONG|案（十分な履歴・1 店でも条件つきで S）：十分な履歴 ${its.filter((it) => f.get(it.id)!.strong).length} 件、分布 ${JSON.stringify(dist(f))}、S に新しく ${newS.length}・A に新しく ${newA.length}・S から外れる ${outS.length}、S の割引 最小 ${sr.length ? pct(sr[0]) : '-'} 中央値 ${sr.length ? pct(sr[Math.floor(sr.length / 2)]) : '-'}`);
+    for (const it of newS) console.log(`STRONG|  S に #${it.id} ${off.get(it.id)!.tier}→S ${label(it)} 割引 ${pct(it.m.real)} ${basis(it)} ${facts(it)} | ${it.name.slice(0, 30)}`);
+    for (const it of newA) console.log(`STRONG|  A に #${it.id} ${off.get(it.id)!.tier}→A ${label(it)} 割引 ${pct(it.m.real)} ${basis(it)} ${facts(it)} | ${it.name.slice(0, 30)}`);
+    // 緩和（自社ブランド 5 件・Amazon 限定 10 件）が無ければ S に届かなかった品
+    const strict = run({ brandReviews: cur.strong.sMinReviews, onlyReviews: cur.strong.sMinReviews });
+    const byRelief = (t: string) => { const xs = its.filter((it) => f.get(it.id)!.tier === t && strict.get(it.id)!.tier !== t && off.get(it.id)!.tier !== t); return `${xs.length} 件（自社ブランド ${xs.filter((it) => soloKind(it) === 'brand').length}・Amazon 限定 ${xs.filter((it) => soloKind(it) === 'only').length}）`; };
+    console.log(`STRONG|緩和で入った品：S ${byRelief('S')}、A ${byRelief('A')}。十分な履歴の品のうち 自社ブランド ${its.filter((it) => f.get(it.id)!.strong && soloKind(it) === 'brand').length}・Amazon 限定 ${its.filter((it) => f.get(it.id)!.strong && soloKind(it) === 'only').length}`);
+    for (const it of outS) console.log(`STRONG|  S から #${it.id} S→${f.get(it.id)!.tier} 割引 ${pct(it.m.real)} 店 ${it.shops} | ${it.name.slice(0, 30)}`);
+    // 十分な履歴の品で、S の条件のどれに引っかかったか
+    for (const it of its.filter((x) => f.get(x.id)!.strong && f.get(x.id)!.tier !== 'S')) {
+      const x = it.m.ev!, c = cur.strong;
+      const why = [it.m.usualCapped === 'list' || it.m.ub?.cap === 'list' ? '参考価格で抑えた' : '', (x.rc ?? 0) < (soloKind(it) === 'brand' ? c.brandReviews : soloKind(it) === 'only' ? c.onlyReviews : c.sMinReviews) ? `レビュー ${x.rc ?? 0} 件` : '', (x.r ?? 0) < c.sMinRating ? `評価 ${x.r ?? '-'}` : '',
+        it.fashion && it.m.real > c.fashionReal && ((x.d90 ?? 0) < c.fashionDrops || (x.rc ?? 0) < c.fashionReviews) ? '服などの 60% 超' : ''].filter(Boolean).join('・') || '総合点・枠';
+      console.log(`STRONG|  S に届かない #${it.id} ${f.get(it.id)!.tier} ${label(it)} 割引 ${pct(it.m.real)}：${why}`);
+    }
+    // 服・バッグ・靴で根拠が Amazon だけ・割引 50% 以上・Amazon 本体でない品は B まで（この規則が無ければどうだったか）
+    const noAmz = run({ fashionAmzReal: 9 });
+    const thin = its.filter((it) => f.get(it.id)!.weak === 'amzThin');
+    console.log(`STRONG|1 店・割引 70% 以上で Amazon 本体の裏付けが足りない（疑わしい割引）：${thin.length} 件（Keepa の裏付けなし ${thin.filter((it) => !it.m.ev).length}・あり ${thin.filter((it) => it.m.ev).length}）。案なしで S/A だった ${thin.filter((it) => 'SA'.includes(off.get(it.id)!.tier)).length} 件`);
+    const hit = its.filter((it) => 'SA'.includes(noAmz.get(it.id)!.tier) && f.get(it.id)!.tier === 'B');
+    console.log(`STRONG|服など・Amazon だけ・50% 以上・本体でない → B：${hit.length} 件（S から ${hit.filter((it) => noAmz.get(it.id)!.tier === 'S').length}・A から ${hit.filter((it) => noAmz.get(it.id)!.tier === 'A').length}）`);
+    for (const it of hit) console.log(`STRONG|  B に #${it.id} ${noAmz.get(it.id)!.tier}→B ${label(it)} 割引 ${pct(it.m.real)} 本体 ${it.m.ev?.body ? 'はい' : it.m.ev ? 'いいえ' : '不明'} | ${it.name.slice(0, 30)}`);
+    for (const id of show) {
+      const it = its.find((x) => x.id === id);
+      if (!it) { console.log(`STRONG|  名指し #${id}：組み立ての対象に無い（3 日以上取り直していない・カードが無いなど）`); continue; }
+      const x = it.m.ev;
+      console.log(`STRONG|  名指し #${id} ${label(it)} 判定 ${f.get(id)!.tier}（規則なしなら ${noAmz.get(id)!.tier}・案なし ${off.get(id)!.tier}）割引 ${pct(it.m.real)} 店 ${it.shops} 売り手 ${it.amzOnly ? 'Amazon だけ' : 'Amazon だけではない'} 本体 ${x?.body ? 'はい' : x ? 'いいえ' : '不明'} 120 日の裏付け ${x?.in120 ?? '-'} 日 ${f.get(id)!.weak ? `疑わしい割引（${f.get(id)!.weak}）` : ''} 服など ${it.fashion ? 'はい' : 'いいえ'} 十分な履歴 ${f.get(id)!.strong ? 'はい' : 'いいえ'}${x ? `、${facts(it)}` : ''} 取り直し ${fresh.has(id) ? 'した' : 'せず'} | ${it.name.slice(0, 30)}`);
+    }
+    for (const n of [10, 20, 50]) {
+      const g = run({ sMinReviews: n });
+      const s2 = its.filter((it) => g.get(it.id)!.tier === 'S' && off.get(it.id)!.tier !== 'S');
+      const o2 = its.filter((it) => off.get(it.id)!.tier === 'S' && g.get(it.id)!.tier !== 'S');
+      console.log(`STRONG|レビュー ${n} 件以上なら：S に新しく ${s2.length}（${s2.map((it) => `#${it.id}`).join(' ') || '-'}）・S から外れる ${o2.length}、分布 ${JSON.stringify(dist(g))}`);
+    }
+    console.log(`STRONG|外部 API：${JSON.stringify(dom0.usage?.() ?? {})}`);
+    return;
+  }
 
   if (mode === 'offers') {
     // 確かめる用（書かない）：「相場と差が大きすぎる」の品目について、JAN の出品をまとめずに出す

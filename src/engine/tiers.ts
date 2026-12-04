@@ -94,6 +94,8 @@ export interface BuildRow {
   accessory?: boolean;
   shops?: number;
   resale?: boolean;
+  fashion?: boolean;
+  amzOnly?: boolean;
 }
 
 const ORDER: Tier[] = ['S', 'A', 'B', 'C', 'T'];
@@ -142,7 +144,7 @@ export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: 
 } = {}): string {
   const parsed = rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics }));
   const fin = finalize(parsed.map((r) => ({
-    id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale
+    id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly
   })), opts.scoring ?? DEFAULT_SCORING);
   const items = parsed.map((r) => ({ ...r, ...fin.get(r.id)! }));
   opts.onPriority?.(priorityLists(items, updatedAt));

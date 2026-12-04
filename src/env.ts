@@ -43,9 +43,15 @@ export interface Env {
   KEEPA_API_KEY?: string;
   KEEPA_RESERVE?: string;
   KEEPA_MISS_DAYS?: string;
+  /** Keepa でレビュー数（rating=1、1 品 1 トークン増える）も取るか：'1' = すべて、'candidates' = 「十分な履歴」の候補だけ、空 = 取らない */
+  KEEPA_RATING?: string;
   DISCOVER_WORDS_PER_GENRE?: string;
   /** 目玉枠（Keepa Deals）で 1 回に取り込む数。0 で止める */
   DEALS_PER_RUN?: string;
+  /** 目玉枠で Deals を何ページまで見るか（1 ページ 150 件・5 トークン） */
+  DEALS_PAGES?: string;
+  /** 目玉枠で 1 回に使う Keepa トークンの上限（ページ・ASIN→JAN・そのあとの価格取得の見込みを含む） */
+  DEALS_TOKENS?: string;
   /** 1 回の巡回で Yahoo! を呼ぶ上限 */
   YAHOO_CALLS_PER_RUN?: string;
   JOB_BATCH?: string;

@@ -21,6 +21,7 @@ export function domainFrom(env: Env): Domain {
       add: async (jan, at) => { await env.DB.prepare('INSERT OR REPLACE INTO keepa_miss (jan, checked_at) VALUES (?, ?)').bind(jan, at).run(); }
     },
     keepaMissDays: num(env.KEEPA_MISS_DAYS, 7),
+    keepaRating: env.KEEPA_RATING === '1',
     wordsPerGenre: num(env.DISCOVER_WORDS_PER_GENRE, 2),
     yahooMaxCalls: Number(env.YAHOO_CALLS_PER_RUN) || undefined,
     keepaReserve: num(env.KEEPA_RESERVE, 5),
