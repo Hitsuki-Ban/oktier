@@ -535,6 +535,8 @@ async function main() {
   // AI 補足：この回のモデルごとのトークン・作り直しの回数と、今日（UTC）の合計と上限
   if (aiUsage.calls || aiUsage.skipped) {
     log(`OpenAI（この回）: ${JSON.stringify(aiUsage)}`);
+    // fallbacks = 検査に通らず、元の商品名に戻した件数
+    log(`AI 補足の内訳: 作り直し ${aiUsage.escalations} 件 / ${aiUsage.items} 件、理由 ${JSON.stringify(aiUsage.reasons)}、1 回目の検査の問題 ${JSON.stringify(aiUsage.issues)}、元の名前に戻した ${aiUsage.fallbacks} 件`);
     const today = db.db.prepare('SELECT model, calls, input, output FROM ai_usage WHERE day = ?').all(new Date().toISOString().slice(0, 10));
     log(`OpenAI（今日の合計 / 上限）: ${JSON.stringify(today)} / ${JSON.stringify(aiRoutes(env).limits)}`);
   }
