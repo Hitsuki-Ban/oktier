@@ -246,9 +246,9 @@ import { dayInfoOf, dropSolo, usualCapOf } from '../src/engine/scoring';
 import { dayIndexOfDay } from '../src/engine/time';
 
 describe('価格の守り（吊り上げ）', () => {
-  it('普段の価格は出品 3 件以上のとき相場の 1.5 倍まで', () => {
+  it('普段の価格は出品 2 件以上のとき相場の 1.5 倍まで', () => {
     expect(usualCapOf(1000, 3)).toBe(1500);
-    expect(usualCapOf(1000, 2)).toBeUndefined();
+    expect(usualCapOf(1000, 1)).toBeUndefined();
     expect(usualCapOf(undefined, 5)).toBeUndefined();
     // 1 店だけの高い履歴（3000 円）でも、普段は 1500 円に抑えられ、大きな割引にならない
     const hist: [number, number][] = Array.from({ length: 30 }, (_, i) => [70 + i, 3000] as [number, number]);
@@ -404,10 +404,41 @@ describe('普段の価格の根拠が弱い品（割引を出さず、ランク�
     const off = finalize([{ id: 1, genre: 'g', m: m0, ser: null, reviews: 0, shops: 1 }], { ...sc2(), weak: { on: false, spread: 2.5, marketSoloMaxReal: 0.3 } });
     expect(off.get(1)!.weak).toBeUndefined();
   });
-  it('カードは real 0・wk 1 にし、最安の記録を外す', () => {
+  it('カードは割引を残して wk 1 にし、最安の記録と値動きの見出しを外す', () => {
     const card = { n: 'x', real: 40, rec: '過去最安', tr: '直近で急落', sh: [{ nm: 'A' }] };
     const out = JSON.parse(bt([{ id: 1, genre: 'g', metrics: JSON.stringify(m0), card: JSON.stringify(card), ai: null, ser: null, reviews: 0, votes: 0 }], null, 1));
     const c = out.items[0].c;
-    expect([c.real, c.wk, c.rec, c.tr]).toEqual([0, 1, undefined, undefined]);
+    expect([c.real, c.wk, c.rec, c.tr]).toEqual([40, 1, undefined, undefined]);
+    expect(out.items[0].t).toBe('C');
+  });
+});
+
+import { contentShown } from '../src/engine/content';
+import { listBaseOf } from '../src/engine/scoring';
+describe('大点検の 3 点', () => {
+  it('量あたり：種類が無いとき、入れ物（水筒・ケトル・米びつ・水筒カバー）は出さず、中身（炭酸水・洗剤・ティーバッグ）は出す', () => {
+    const ml = { n: 500, u: 'ml' };
+    for (const leaf of ['水筒', '水筒カバー、ケース', '電気ケトル', '電気ポット', '米びつ']) expect(contentShown(ml, { leaf })).toBe(false);
+    for (const leaf of ['発泡水、炭酸水', '台所用洗剤', '緑茶、煎茶', 'カップ用ドリップバッグコーヒー', 'スポットクリーム']) expect(contentShown(ml, { leaf })).toBe(true);
+    expect(contentShown(ml, { kind: 'スーツケース', leaf: 'x' })).toBe(false);
+    expect(contentShown({ n: 30, u: '枚' }, { kind: '水筒' })).toBe(true);
+  });
+  it('作った時のカードでも、今の決まりで量あたりを外す', () => {
+    const card = { n: 'スーツケース', real: 10, leaf: 'カジュアルスーツケース', ct: { n: 83000, u: 'ml' }, sh: [{ nm: 'A' }] };
+    const m = { usual: 1000, usualSrc: 'history', low: 900, high: 1100, histDays: 120, real: 0.1, D: 30, Q: 70, P: 50, trap: null, trend: '' };
+    const ai = JSON.stringify({ kind: 'スーツケース' });
+    const out = JSON.parse(bt([{ id: 1, genre: 'g', metrics: JSON.stringify(m), card: JSON.stringify(card), ai, ser: null, reviews: 10, votes: 0, shops: 2 }], null, 1));
+    expect(out.items[0].c.ct).toBeUndefined();
+  });
+  it('参考価格：Amazon が無ければ他店の中央値。本は定価まで', () => {
+    expect(listBaseOf(undefined, [3080, undefined, 3300], 99999)).toBe(3080);
+    expect(listBaseOf(2500, [9000], 99999)).toBe(2500);
+    expect(listBaseOf(undefined, [9000], 5000)).toBeUndefined();
+    expect(listCapOf(2500, 1.0)).toBe(2500);
+    expect(listCapOf(2500)).toBe(3000);
+  });
+  it('相場の上限は出品 2 件から', () => {
+    expect(usualCapOf(700, 2)).toBe(1050);
+    expect(usualCapOf(700, 1)).toBeUndefined();
   });
 });

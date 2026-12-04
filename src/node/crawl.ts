@@ -13,6 +13,7 @@ import { aiUsage, buildInput, enrich, PROMPT_VERSION, type AiInfo, type Effort, 
 import { domainFrom } from '../domain';
 import { aiRoutes, assess, buildAndStore, buildRows, factsOf, runJob, scheduleCrawl, type ProductRow } from '../pipeline';
 import { contentShown } from '../engine/content';
+import { listBaseOf, isBookGenre, LIST_CAP_BOOK, LIST_CAP_RATIO } from '../engine/scoring';
 import { computeMetrics, dayInfoOf, dropSolo, dropUntrusted, listCapOf, usualCapOf, finalize, recLabel, recordOf, recBonus, trustCap, yenBonus, scoringConfig, type Metrics, type ScoringConfig } from '../engine/scoring';
 import { windows } from '../engine/sale';
 import { dayIndex } from '../engine/time';
@@ -187,6 +188,7 @@ async function main() {
     for (const it of items) { const rows = latest.get(it.id) ?? []; patBefore.set(it.id, patterns(it, hist.get(it.id) ?? [], rows, mmOf(rows), amzOf(rows), ymin(rows))); }
 
     // ① 保存データで全件
+    const rootOf = new Map((db.db.prepare('SELECT id, root_genre FROM products').all() as { id: number; root_genre: string | null }[]).map((r) => [r.id, r.root_genre]));
     const cnt = { trustItems: 0, trustDays: 0, soloItems: 0, soloDays: 0 };
     const stored = items.map((it) => {
       const rows = latest.get(it.id);
@@ -207,7 +209,7 @@ async function main() {
       const lists = rows.map((o) => o.list_price).filter((x): x is number => !!x && x <= cap);
       const m2 = computeMetrics({
         hist: [...t2.hist, last], today: last[0], now: last[1], nowBody: last[1], marketMedian: mm,
-        usualCap: usualCapOf(mm, offersN), listCap: listCapOf(amzList && amzList <= cap ? amzList : undefined),
+        usualCap: usualCapOf(mm, offersN), listCap: listCapOf(listBaseOf(amzList, rows.filter((o) => o.seller !== 'a').map((o) => o.list_price), cap), isBookGenre(rootOf.get(it.id)) ? LIST_CAP_BOOK : LIST_CAP_RATIO),
         regular: regs.length ? regs[Math.floor(regs.length / 2)] : undefined, listPrice: lists.length ? Math.max(...lists) : undefined,
         reviews: it.reviews, windows: windows(sale, last[0], sale ? dayIndex(sale.start) : undefined)
       }, cur);
@@ -359,6 +361,16 @@ async function main() {
     // 根拠の弱い普段（weak）：入れる前（weak off）と比べる
     {
       const bw = finalize(fixed, scoringConfig({ ...cur, weak: { ...cur.weak, on: false } }));
+      // この PR 全体：今の本番（保存してある採点・weak なし）→ この PR（保存データで計算し直し・weak あり）
+      const bp = finalize(items, scoringConfig({ ...cur, weak: { ...cur.weak, on: false } }));
+      const mv = fixed.filter((it) => bp.get(it.id)!.tier !== b.get(it.id)!.tier);
+      console.log(`SCORES|PR 全体 本番 ${JSON.stringify(dist(bp))} → この PR ${JSON.stringify(dist(b))}、Tier が動いた ${mv.length} 件 ${JSON.stringify(tally(mv.map((it) => `${bp.get(it.id)!.tier}→${b.get(it.id)!.tier}`)))}`);
+      const why = (it: (typeof fixed)[number]) => b.get(it.id)!.weak ? `weak:${b.get(it.id)!.weak}` : it.m.usualCapped ? `cap:${it.m.usualCapped}` : '枠の繰り上がり・その他';
+      console.log(`SCORES|PR 全体 動いた理由 ${JSON.stringify(tally(mv.map(why)))}`);
+      for (const it of mv.filter((x) => 'SA'.includes(bp.get(x.id)!.tier) && !b.get(x.id)!.weak).slice(0, 12)) {
+        const x = items.find((i) => i.id === it.id)!;
+        console.log(`SCORES|  #${it.id} ${bp.get(it.id)!.tier}→${b.get(it.id)!.tier} ${why(it)} 割引 ${pct(x.m.real)}→${pct(it.m.real)} 普段 ${x.m.usual}→${it.m.usual}円 | ${String(it.name).slice(0, 28)}`);
+      }
       const ws = fixed.filter((it) => b.get(it.id)!.weak);
       const kinds = tally(ws.map((it) => b.get(it.id)!.weak!));
       console.log(`SCORES|WEAK 当たる品 ${ws.length} 件 ${JSON.stringify(kinds)}（spread ${cur.weak.spread} 倍・相場 1 店 ${pct(cur.weak.marketSoloMaxReal)} 超・相場 ${pct(cur.marketOnlyMaxReal)} 超）`);

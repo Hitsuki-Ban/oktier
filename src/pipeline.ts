@@ -3,7 +3,7 @@
 import { enrich, PROMPT_VERSION, type Effort, type EnrichOptions, type Facts, type Route } from './ai';
 import { domainFrom, scoringOf } from './domain';
 import {
-  buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
+  buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
   mergeEvent, nowSec, windows, type BuildRow, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
@@ -218,9 +218,10 @@ export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected,
     soloDropped = r.dropped;
   }
   const regular = col.regular && col.regular <= cap ? col.regular : undefined;
-  // 普段の価格は Amazon の参考価格（Keepa）の 1.2 倍まで
+  // 普段の価格は参考価格（Amazon、無ければ他店）の 1.2 倍まで。本は定価まで
   const amzList = col.sellers.find((s) => s.seller === 'a')?.listPrice;
-  const listCap = listCapOf(amzList && amzList <= cap ? amzList : undefined);
+  const listBase = listBaseOf(amzList, col.sellers.filter((s) => s.seller !== 'a').map((s) => s.listPrice), cap);
+  const listCap = listCapOf(listBase, isBookGenre(p.root_genre ?? col.rootGenre) ? LIST_CAP_BOOK : LIST_CAP_RATIO);
   const listPrice = col.listPrice && col.listPrice <= cap ? col.listPrice : undefined;
 
   const ranks = await env.DB.prepare('SELECT day, MIN(rank) AS rank FROM rank_daily WHERE product_id = ? AND day >= ? GROUP BY day ORDER BY day DESC LIMIT 2')

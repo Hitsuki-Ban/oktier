@@ -355,7 +355,7 @@ export interface Final {
 }
 
 export type WeakKind = 'spread' | 'marketSolo' | 'marketFar';
-export const WEAK_REASON = '比べられる価格がまだありません';
+export const WEAK_REASON = '比べた元の価格が怪しい';
 /** 普段の価格の根拠が弱いか（TRAP は除く。TRAP は TRAP として出す） */
 export function weakEvidence(it: Pick<Scored, 'm' | 'reviews' | 'shops'>, cfg: ScoringConfig = DEFAULT_SCORING): WeakKind | null {
   const m = it.m, w = cfg.weak;
@@ -462,24 +462,35 @@ export const STABLE_WINDOW = 28;
 export const STABLE_HI = 1.06;
 export const STABLE_BAND = 0.03;
 export const LIST_CAP_RATIO = 1.2;
-export const listCapOf = (amazonList: number | undefined) => (amazonList && amazonList > 0 ? amazonList * LIST_CAP_RATIO : undefined);
+/** 本は定価で売るもの（再販制度）なので、普段の価格は定価まで */
+export const LIST_CAP_BOOK = 1.0;
+export const isBookGenre = (rootGenre: string | null | undefined) => rootGenre === '本';
+export const listCapOf = (list: number | undefined, ratio = LIST_CAP_RATIO) => (list && list > 0 ? list * ratio : undefined);
+/** 上限に使う参考価格：Amazon（Keepa）の参考価格。無ければ他店の参考価格の中央値（相場の 3 倍を超える物は除く） */
+export function listBaseOf(amazonList: number | undefined, others: (number | undefined | null)[], cap: number): number | undefined {
+  if (amazonList && amazonList <= cap) return amazonList;
+  const xs = others.filter((x): x is number => !!x && x > 0 && x <= cap).sort((a, b) => a - b);
+  return xs.length ? xs[Math.floor((xs.length - 1) / 2)] : undefined;
+}
 
 // 普段の価格の上限：今日の複数店の相場（出品 USUAL_CAP_MIN_OFFERS 件以上のときの中央値）の USUAL_CAP_RATIO 倍
 export const USUAL_CAP_RATIO = 1.5;
-export const USUAL_CAP_MIN_OFFERS = 3;
+export const USUAL_CAP_MIN_OFFERS = 2; // 出品 1 件の「相場」は 1 店の値段なので、上限には使わない
 export const usualCapOf = (marketMedian: number | undefined, offersN: number, k = USUAL_CAP_RATIO) =>
   marketMedian && marketMedian > 0 && offersN >= USUAL_CAP_MIN_OFFERS ? marketMedian * k : undefined;
 
 // 出品者 1 人・レビューが少ない日の、相場より大きく高い価格は信用しない（Amazon 3 倍ルールの一般化）。
 // 吊り上げが効くのは出品者が 1 人だけの日なので、そこだけを外す。物差しは usualCapOf と同じく今日の複数店の相場
 export const SOLO_MAX_RATIO = 2;
+/** 履歴の日を外すのは、今日の出品が 3 件以上で相場が当てになるときだけ（上限より慎重に） */
+export const SOLO_MIN_OFFERS = 3;
 export const SOLO_MAX_REVIEWS = 5;
 export interface DayInfo { offers: number; reviews: number }
 export function dropSolo(
   hist: [number, number][], days: Map<number, DayInfo>, marketMedian: number | undefined, offersN: number,
   fallback: DayInfo, k = SOLO_MAX_RATIO
 ): { hist: [number, number][]; dropped: number } {
-  if (!marketMedian || marketMedian <= 0 || offersN < USUAL_CAP_MIN_OFFERS) return { hist, dropped: 0 };
+  if (!marketMedian || marketMedian <= 0 || offersN < SOLO_MIN_OFFERS) return { hist, dropped: 0 };
   const cap = marketMedian * k;
   const kept = hist.filter(([d, p]) => {
     if (p <= cap) return true;
