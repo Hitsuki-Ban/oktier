@@ -686,7 +686,7 @@ async function main() {
   log(`更新した品 ${touched} 件、1 件あたり D1 書き込み ${touched ? (written / touched).toFixed(2) : '-'} 行（送らなかった行：同じ中身 ${skipped.same}、取り直しの時刻だけ ${skipped.marked}）`);
   if (prioAtStart && env.REFRESH_MODE === 'priority') {
     // 優先枠に入るはずの S/A（S 全部と、枠に入る A）のうち、55 分より前のままの物
-    const slot = Number(env.PRIORITY_SLOT ?? 200);
+    const slot = Number(env.PRIORITY_SLOT ?? 225);
     const want = [...prioAtStart.S, ...prioAtStart.A].slice(0, slot);
     // 漏れ = 回の初めに 55 分たっていた（取り直す番だった）のに、この回で取り直せなかった物。
     // 前の回の直後に走らせると、終わりの時点で 55 分を超えるだけの物が多く出るので、それは「まだ番でない」として別に数える

@@ -57,7 +57,7 @@ const PRIORITY_KEY = 'priority';
 
 /**
  * この回に取り直す品。
- * 1. 優先枠（PRIORITY_SLOT 件、既定 200）：S 全部 → アリが付いた品 → A のすぐ下の B 上位 → 残りは A の上位。55 分たっていれば毎回
+ * 1. 優先枠（PRIORITY_SLOT 件、既定 225）：S 全部 → アリが付いた品 → A のすぐ下の B 上位 → 残りは A の上位。55 分たっていれば毎回
  * 2. 優先枠に入らなかった A：3 時間たっていれば
  * 3. そのほか：6 時間より前に更新した物を古い順に。割引 60% 以上を履歴から出している物は、1 時間たてば先に
  *    （当てにならない Amazon の価格が普段の価格に入っていれば、取り直しで外れる）
@@ -80,7 +80,7 @@ export async function refreshPlan(env: Env, now = nowSec()) {
   }
   const p = raw ? (JSON.parse(raw) as { S: number[]; A: number[]; border: number[] }) : { S: [], A: [], border: [] };
   const { results: voted } = legacy ? { results: [] as { id: number }[] } : await env.DB.prepare('SELECT DISTINCT product_id AS id FROM votes').all<{ id: number }>();
-  const slot = num(env.PRIORITY_SLOT, 200);
+  const slot = num(env.PRIORITY_SLOT, 225);
   const vset = new Set(voted.map((v) => v.id));
   const hotPool = [...new Set([...p.S, ...voted.map((v) => v.id), ...p.border, ...p.A])].slice(0, slot);
   const hotSet = new Set(hotPool);

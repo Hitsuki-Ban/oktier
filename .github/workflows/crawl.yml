@@ -18,11 +18,11 @@ on:
         required: false
         default: ''
       yahoo_calls:
-        description: crawl・dry だけ：1 回の Yahoo! の呼び出しの上限。空ならリポジトリ変数 CRAWL_YAHOO_CALLS_PER_RUN、それも無ければ 600
+        description: crawl・dry だけ：1 回の Yahoo! の呼び出しの上限。空ならリポジトリ変数 CRAWL_YAHOO_CALLS_PER_RUN、それも無ければ 800
         required: false
         default: ''
       refresh_per_run:
-        description: crawl・dry だけ：1 回に取り直す上限。空ならリポジトリ変数 CRAWL_REFRESH_PER_RUN、それも無ければ 450
+        description: crawl・dry だけ：1 回に取り直す上限。空ならリポジトリ変数 CRAWL_REFRESH_PER_RUN、それも無ければ 650
         required: false
         default: ''
       eval_ids:
@@ -64,11 +64,13 @@ jobs:
           # 1 回の上限。D1 の書き込み（無料枠 10 万行/日）と Keepa（20 トークン/分）に合わせる
           CRAWL_MINUTES: '45'
           CRAWL_REFRESH: ${{ inputs.refresh || vars.CRAWL_REFRESH || 'priority' }}
-          CRAWL_REFRESH_PER_RUN: ${{ inputs.refresh_per_run || vars.CRAWL_REFRESH_PER_RUN || '450' }}
+          CRAWL_REFRESH_PER_RUN: ${{ inputs.refresh_per_run || vars.CRAWL_REFRESH_PER_RUN || '650' }}
           CRAWL_DISCOVER_GENRES_PER_RUN: '6'
           CRAWL_DISCOVER_WORDS_PER_GENRE: '2'
           CRAWL_DEALS_PER_RUN: '20'
-          CRAWL_YAHOO_CALLS_PER_RUN: ${{ inputs.yahoo_calls || vars.CRAWL_YAHOO_CALLS_PER_RUN || '600' }}
+          CRAWL_YAHOO_CALLS_PER_RUN: ${{ inputs.yahoo_calls || vars.CRAWL_YAHOO_CALLS_PER_RUN || '800' }}
+          # 毎時取り直す優先枠（S 全部・アリ・A のすぐ下の B・A の上位）
+          CRAWL_PRIORITY_SLOT: '225'
           CRAWL_ENRICH_PER_RUN: '60'
           CRAWL_BUILD_LIMIT: '20000'
           D1_WRITES_PER_DAY: '85000'
