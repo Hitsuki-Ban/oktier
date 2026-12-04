@@ -3,7 +3,7 @@
 import { enrich, PROMPT_VERSION, type Effort, type EnrichOptions, type Facts, type Route } from './ai';
 import { domainFrom, scoringOf } from './domain';
 import {
-  buildTiers, computeMetrics, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
+  buildTiers, computeMetrics, dropUntrusted, trustCap, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
   mergeEvent, nowSec, windows, type BuildRow, type Candidate, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
@@ -205,15 +205,6 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   // 通常価格・参考価格にも使わない。外して履歴が足りなくなれば、computeMetrics が相場基準に戻す
   const cap = trustCap(col.otherMedian);
   hist = [...dropUntrusted(hist.slice(0, -1), cap).hist, hist[hist.length - 1]]; // 今日の価格（いちばん安い出品）は残す
-  // 出品者 1 人・レビューが少ない日の、今日の相場より大きく高い価格も外す（吊り上げで普段や最安の記録を作らせない）
-  const offersN = col.sellers.reduce((n, s) => n + s.offersN, 0);
-  const usualCap = usualCapOf(col.marketMedian, offersN);
-  if (usualCap) {
-    const od = await env.DB.prepare('SELECT day, offers_n, reviews FROM offers_daily WHERE product_id = ? AND day >= ?')
-      .bind(p.id, jstDay(now - HIST_DAYS * 86400)).all<{ day: string; offers_n: number | null; reviews: number | null }>();
-    const days = dayInfoOf(od.results, dayIndexOfDay);
-    hist = [...dropSolo(hist.slice(0, -1), days, col.marketMedian, offersN, { offers: 1, reviews: col.reviews ?? 0 }).hist, hist[hist.length - 1]];
-  }
   const regular = col.regular && col.regular <= cap ? col.regular : undefined;
   const listPrice = col.listPrice && col.listPrice <= cap ? col.listPrice : undefined;
 
@@ -225,7 +216,7 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   const sale = await saleState(env);
   const m = computeMetrics({
     hist, today, now: bestEff, nowBody: best.price,
-    marketMedian: col.marketMedian, usualCap, regular, listPrice,
+    marketMedian: col.marketMedian, regular, listPrice,
     rating: col.rating, reviews: col.reviews, rank, rankPrev,
     windows: windows(sale, today, sale ? dayIndex(sale.start) : undefined)
   }, scoringOf(d));

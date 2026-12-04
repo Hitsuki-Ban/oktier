@@ -61,7 +61,6 @@ export interface MetricsInput {
   now: number;               // 今日の実質最安
   nowBody: number;           // 今日の最安の売り手の本体価格（表示割引の計算用）
   marketMedian?: number;
-  usualCap?: number;         // 普段の価格の上限（usualCapOf）。1 店だけの高い履歴から大きな割引を作らせない
   regular?: number;
   listPrice?: number;
   rating?: number;
@@ -76,7 +75,6 @@ export interface Trap { kind: 'hike' | 'list'; weeks: number }
 export interface Metrics {
   usual: number;
   usualSrc: 'history' | 'market';
-  usualCapped?: true;        // 普段の価格を相場の上限で抑えた
   low: number;
   high: number;
   histDays: number;
@@ -179,8 +177,6 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
     usualSrc = 'market';
     usual = x.regular ?? x.marketMedian ?? x.now;
   }
-  const usualCapped = !!x.usualCap && usual > x.usualCap;
-  if (usualCapped) usual = x.usualCap!;
 
   const recent = past.filter(([d]) => d >= x.today - 180).map(([, p]) => p);
   const all = [...recent, x.now];
@@ -217,7 +213,6 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
   return {
     usual: Math.round(usual),
     usualSrc,
-    ...(usualCapped ? { usualCapped: true as const } : {}),
     low,
     high,
     histDays: past.length,
@@ -360,40 +355,4 @@ export function dropUntrusted(hist: [number, number][], cap: number): { hist: [n
   if (!Number.isFinite(cap)) return { hist, dropped: 0 };
   const kept = hist.filter(([, p]) => p <= cap);
   return { hist: kept, dropped: hist.length - kept.length };
-}
-
-// 普段の価格の上限：今日の複数店の相場（出品 USUAL_CAP_MIN_OFFERS 件以上のときの中央値）の USUAL_CAP_RATIO 倍
-export const USUAL_CAP_RATIO = 1.5;
-export const USUAL_CAP_MIN_OFFERS = 3;
-export const usualCapOf = (marketMedian: number | undefined, offersN: number, k = USUAL_CAP_RATIO) =>
-  marketMedian && marketMedian > 0 && offersN >= USUAL_CAP_MIN_OFFERS ? marketMedian * k : undefined;
-
-// 出品者 1 人・レビューが少ない日の、相場より大きく高い価格は信用しない（Amazon 3 倍ルールの一般化）。
-// 吊り上げが効くのは出品者が 1 人だけの日なので、そこだけを外す。物差しは usualCapOf と同じく今日の複数店の相場
-export const SOLO_MAX_RATIO = 2;
-export const SOLO_MAX_REVIEWS = 5;
-export interface DayInfo { offers: number; reviews: number }
-export function dropSolo(
-  hist: [number, number][], days: Map<number, DayInfo>, marketMedian: number | undefined, offersN: number,
-  fallback: DayInfo, k = SOLO_MAX_RATIO
-): { hist: [number, number][]; dropped: number } {
-  if (!marketMedian || marketMedian <= 0 || offersN < USUAL_CAP_MIN_OFFERS) return { hist, dropped: 0 };
-  const cap = marketMedian * k;
-  const kept = hist.filter(([d, p]) => {
-    if (p <= cap) return true;
-    const info = days.get(d) ?? fallback; // 自前の記録が無い日（Keepa で埋めた日など）は 1 店だけの記録
-    return !(info.offers <= 1 && info.reviews <= SOLO_MAX_REVIEWS);
-  });
-  return { hist: kept, dropped: hist.length - kept.length };
-}
-
-// offers_daily の 1 日分（売り手ごとの行）から、その日の出品数とレビュー数をまとめる
-export function dayInfoOf(rows: { day: string; offers_n: number | null; reviews: number | null }[], toIndex: (day: string) => number): Map<number, DayInfo> {
-  const m = new Map<number, DayInfo>();
-  for (const r of rows) {
-    const d = toIndex(r.day);
-    const cur = m.get(d) ?? { offers: 0, reviews: 0 };
-    m.set(d, { offers: cur.offers + (r.offers_n ?? 1), reviews: Math.max(cur.reviews, r.reviews ?? 0) });
-  }
-  return m;
 }

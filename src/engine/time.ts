@@ -18,8 +18,3 @@ export function dayIndex(t: number): number {
 export function dayStart(i: number): number {
   return EPOCH_DAY0 + i * 86400 - JST;
 }
-
-// 'YYYY-MM-DD'（JST の日付）→ 日インデックス
-export function dayIndexOfDay(day: string): number {
-  return Math.floor((Date.parse(day + 'T00:00:00Z') / 1000 - EPOCH_DAY0) / 86400);
-}

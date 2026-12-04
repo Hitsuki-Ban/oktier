@@ -7,12 +7,12 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Env } from '../env';
 import type { Job } from '../jobs';
-import { dayIndexOfDay, jstDay, nowSec } from '../engine';
+import { jstDay, nowSec } from '../engine';
 import { redact } from '../lib/http';
 import { aiUsage, buildInput, enrich, PROMPT_VERSION, type AiInfo, type Effort, type Route } from '../ai';
 import { domainFrom } from '../domain';
 import { aiRoutes, buildAndStore, buildRows, factsOf, runJob, scheduleCrawl } from '../pipeline';
-import { computeMetrics, dayInfoOf, dropSolo, dropUntrusted, usualCapOf, finalize, recLabel, recordOf, recBonus, trustCap, yenBonus, scoringConfig, type Metrics, type ScoringConfig } from '../engine/scoring';
+import { computeMetrics, dropUntrusted, finalize, recLabel, recordOf, recBonus, trustCap, yenBonus, scoringConfig, type Metrics, type ScoringConfig } from '../engine/scoring';
 import { windows } from '../engine/sale';
 import { dayIndex } from '../engine/time';
 import { scoringOf } from '../domain';
@@ -149,64 +149,49 @@ async function main() {
       if (last && m.usualSrc === 'history' && m.real >= cur.bonus.recMinReal) m.rec = recordOf(h.slice(0, -1), last[0], last[1], cur.bonus.recMinDays);
       return { id: r.id, genre: r.genre, m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, name: (r.ai && (JSON.parse(r.ai) as { name?: string }).name) || r.title };
     });
-    // 価格の守り（refresh と同じ）：① 普段の価格に相場の 1.5 倍の上限、② 出品者 1 人・レビュー少の日の高い価格を外す、
-    // Amazon 3 倍ルール。そのうえで採点し直す。offers_daily は履歴の期間ぶん読む
-    const od = (await d1ReadAll(cf, 'offers_daily', `day >= '${jstDay(now - 200 * 86400)}'`)) as { product_id: number; day: string; seller: string; price: number; ship: number; regular_price: number | null; list_price: number | null; market_median: number | null; offers_n: number | null; reviews: number | null }[];
-    const byId = new Map<number, typeof od>();
-    for (const o of od) byId.set(o.product_id, [...(byId.get(o.product_id) ?? []), o]);
+    // 相場の 3 倍を超える Amazon の価格：直近の offers_daily の相場で判定し、履歴から外して採点し直した場合（refresh と同じ）
+    const od = (await d1ReadAll(cf, 'offers_daily', `day >= '${jstDay(now - 2 * 86400)}'`)) as { product_id: number; day: string; seller: string; price: number; ship: number; regular_price: number | null; list_price: number | null; market_median: number | null }[];
     const lastDay = new Map<number, string>();
     for (const o of od) if ((lastDay.get(o.product_id) ?? '') < o.day) lastDay.set(o.product_id, o.day);
     const latest = new Map<number, typeof od>();
     for (const o of od) if (lastDay.get(o.product_id) === o.day) latest.set(o.product_id, [...(latest.get(o.product_id) ?? []), o]);
     const saleKv = await kvGet(cf, 'sale');
     const sale = saleKv ? JSON.parse(saleKv) : null;
-    let flagToday = 0, flagItems = 0, flagDays = 0, soloItems = 0, soloDays = 0, capItems = 0;
-    const trapBefore = items.filter((it) => it.m.trap?.kind === 'hike').length;
+    let flagToday = 0, flagItems = 0, flagDays = 0;
     const fixed = items.map((it) => {
       const rows = latest.get(it.id);
-      if (!rows?.length) return it;
       // Amazon の行の market_median は Amazon だけの値のことがあるので、Amazon 以外の行の相場を物差しにする
-      const other = rows.find((o) => o.seller !== 'a' && o.market_median)?.market_median ?? undefined;
-      const cap = trustCap(other);
-      if (rows.some((o) => o.seller === 'a' && o.price > cap)) flagToday++;
+      const mm = rows?.find((o) => o.seller !== 'a' && o.market_median)?.market_median ?? undefined;
+      const cap = trustCap(mm);
+      if (rows?.some((o) => o.seller === 'a' && o.price > cap)) flagToday++;
       const h = hist.get(it.id) ?? [];
-      if (!h.length) return it;
+      if (!h.length || !Number.isFinite(cap)) return it;
+      const { hist: kept, dropped } = dropUntrusted(h.slice(0, -1), cap);
+      if (!dropped) return it;
+      flagItems++; flagDays += dropped;
       const last = h[h.length - 1];
-      const t1 = dropUntrusted(h.slice(0, -1), cap);
-      if (t1.dropped) { flagItems++; flagDays += t1.dropped; }
-      const mm = other ?? rows.find((o) => o.market_median)?.market_median ?? undefined;
-      const offersN = rows.reduce((n, o) => n + (o.offers_n ?? 1), 0);
-      const reviewsNow = rows.reduce((n, o) => Math.max(n, o.reviews ?? 0), 0);
-      const t2 = dropSolo(t1.hist, dayInfoOf(byId.get(it.id) ?? [], dayIndexOfDay), mm, offersN, { offers: 1, reviews: reviewsNow });
-      if (t2.dropped) { soloItems++; soloDays += t2.dropped; }
-      const usualCap = usualCapOf(mm, offersN);
-      const kept = t2.hist;
-      const regs = rows.map((o) => o.regular_price).filter((x): x is number => !!x && x <= cap).sort((p, q) => p - q);
-      const lists = rows.map((o) => o.list_price).filter((x): x is number => !!x && x <= cap);
+      const regs = rows!.map((o) => o.regular_price).filter((x): x is number => !!x && x <= cap).sort((p, q) => p - q);
+      const lists = rows!.map((o) => o.list_price).filter((x): x is number => !!x && x <= cap);
       const m2 = computeMetrics({
-        hist: [...kept, last], today: last[0], now: last[1], nowBody: last[1], marketMedian: mm, usualCap,
+        hist: [...kept, last], today: last[0], now: last[1], nowBody: last[1], marketMedian: mm,
         regular: regs.length ? regs[Math.floor(regs.length / 2)] : undefined, listPrice: lists.length ? Math.max(...lists) : undefined,
         reviews: it.reviews, windows: windows(sale, last[0], sale ? dayIndex(sale.start) : undefined)
       }, cur);
-      if (m2.usualCapped) capItems++;
-      if (!t1.dropped && !t2.dropped && !m2.usualCapped) return it;
-      // 品質 Q・人気 P は価格と関係ないので今のまま。最安の記録は守りを通した後の履歴で判定（computeMetrics と同じ）
+      // 品質 Q・人気 P は価格と関係ないので今のまま
       const m = { ...m2, Q: it.m.Q, P: it.m.P };
+      if (m.usualSrc === 'history' && m.real >= cur.bonus.recMinReal) m.rec = recordOf(kept, last[0], last[1], cur.bonus.recMinDays);
       return { ...it, m };
     });
     const a = finalize(items, old), b0 = finalize(items, cur), b = finalize(fixed, cur);
-    console.log(`SCORES|Amazon 3 倍ルール：今日 ${flagToday} 件、履歴から外す品 ${flagItems} 件（${flagDays} 日分）`);
-    console.log(`SCORES|ルール1 普段の価格を相場の 1.5 倍で抑えた ${capItems} 件`);
-    console.log(`SCORES|ルール2 出品者 1 人・レビュー少・相場の 2 倍超の日を外した ${soloItems} 件（${soloDays} 日分）`);
-    console.log(`SCORES|ルール3 盛り（TRAP hike）：守りの前 ${trapBefore} 件 → 後 ${fixed.filter((it) => it.m.trap?.kind === 'hike').length} 件（TRAP 全体 ${items.filter((it) => it.m.trap).length} → ${fixed.filter((it) => it.m.trap).length}）`);
+    console.log(`SCORES|相場の 3 倍を超える Amazon の価格：今日 ${flagToday} 件、履歴から外す品 ${flagItems} 件（${flagDays} 日分）`);
     for (const id of (e.SCORES_TRUST ?? '64,105,58').split(',').map(Number)) {
       const x = items.find((i) => i.id === id), y = fixed.find((i) => i.id === id);
       if (!x || !y) { console.log(`SCORES|  #${id} 読み込んだ行に無い`); continue; }
       const hh = hist.get(id) ?? [];
-      console.log(`SCORES|    offers ${lastDay.get(id)} ${JSON.stringify((latest.get(id) ?? []).map((o) => [o.seller, o.price, o.market_median, o.offers_n]))} hist ${hh.length} 日 最大 ${Math.max(...hh.map((p) => p[1]))} 最後 ${JSON.stringify(hh.slice(-3))}`);
-      console.log(`SCORES|  #${id} ${a.get(id)!.tier}（今の本番の採点）→ ${b0.get(id)!.tier}（この PR・守りの前）→ ${b.get(id)!.tier}（守りの後） 割引 ${(x.m.real * 100).toFixed(0)}%→${(y.m.real * 100).toFixed(0)}% 普段 ${x.m.usual}→${y.m.usual}円 基準 ${y.m.usualSrc} 傾向 ${x.m.trend}→${y.m.trend} | ${String(x.name).slice(0, 30)}`);
+      console.log(`SCORES|    offers ${lastDay.get(id)} ${JSON.stringify((latest.get(id) ?? []).map((o) => [o.seller, o.price, o.market_median]))} hist ${hh.length} 日 最大 ${Math.max(...hh.map((p) => p[1]))} 最後 ${JSON.stringify(hh.slice(-3))}`);
+      console.log(`SCORES|  #${id} ${a.get(id)!.tier}（今の本番の採点）→ ${b0.get(id)!.tier}（この PR・外す前）→ ${b.get(id)!.tier}（外した後） 割引 ${(x.m.real * 100).toFixed(0)}%→${(y.m.real * 100).toFixed(0)}% 普段 ${x.m.usual}→${y.m.usual}円 基準 ${y.m.usualSrc} 傾向 ${x.m.trend}→${y.m.trend} | ${String(x.name).slice(0, 30)}`);
     }
-    console.log(`SCORES|後（守りの前） ${JSON.stringify((() => { const c: Record<string, number> = { S: 0, A: 0, B: 0, C: 0, T: 0 }; for (const v of b0.values()) c[v.tier]++; return c; })())}`);
+    console.log(`SCORES|後（外す前） ${JSON.stringify((() => { const c: Record<string, number> = { S: 0, A: 0, B: 0, C: 0, T: 0 }; for (const v of b0.values()) c[v.tier]++; return c; })())}`);
     items.splice(0, items.length, ...fixed);
     const dist = (f: typeof a) => { const c: Record<string, number> = { S: 0, A: 0, B: 0, C: 0, T: 0 }; for (const v of f.values()) c[v.tier]++; return c; };
     console.log(`SCORES|件数 ${items.length}（今日 ${dayIndex(now)}）`);
