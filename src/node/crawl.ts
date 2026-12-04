@@ -12,6 +12,7 @@ import { redact } from '../lib/http';
 import { aiUsage, buildInput, enrich, PROMPT_VERSION, type AiInfo, type Effort, type Route } from '../ai';
 import { domainFrom } from '../domain';
 import { aiRoutes, assess, buildAndStore, buildRows, factsOf, runJob, scheduleCrawl, type ProductRow } from '../pipeline';
+import { contentShown } from '../engine/content';
 import { computeMetrics, dayInfoOf, dropSolo, dropUntrusted, listCapOf, usualCapOf, finalize, recLabel, recordOf, recBonus, trustCap, yenBonus, scoringConfig, type Metrics, type ScoringConfig } from '../engine/scoring';
 import { windows } from '../engine/sale';
 import { dayIndex } from '../engine/time';
@@ -300,6 +301,60 @@ async function main() {
       }
       const sr = list.filter((it) => fin.get(it.id)!.tier === 'S').map((it) => it.m.real).sort((p, q) => p - q);
       if (sr.length) console.log(`SCORES|S の割引（${label}）：${sr.length} 件、最小 ${pct(sr[0])}、中央値 ${pct(sr[Math.floor(sr.length / 2)])}`);
+    }
+    // 大点検の 3 点（読むだけ）：量あたりの価格・参考価格 1.2 倍・相場 1.5 倍が、なぜ残っているか
+    {
+      const T33 = Date.parse('2026-12-04T02:21:35Z') / 1000, T32 = Date.parse('2026-12-04T02:38:53Z') / 1000;
+      const prows = new Map((db.db.prepare('SELECT id, last_refresh, card, ai, leaf_genre, title, root_genre FROM products').all() as { id: number; last_refresh: number | null; card: string | null; ai: string | null; leaf_genre: string | null; title: string; root_genre: string | null }[]).map((r) => [r.id, r]));
+      const age = (id: number) => { const lr = prows.get(id)?.last_refresh ?? 0; return lr ? `${((now - lr) / 3600).toFixed(1)}h前` : '未'; };
+      const tierB = (id: number) => b.get(id)?.tier ?? '-';
+      // ① 量あたり
+      const u1 = fixed.flatMap((it) => {
+        const p = prows.get(it.id); if (!p?.card) return [];
+        const ct = (JSON.parse(p.card) as { ct?: { n: number; u: string } }).ct;
+        if (!ct || (ct.u !== 'ml' && ct.u !== 'g')) return [];
+        const kind = p.ai ? (JSON.parse(p.ai) as { kind?: string }).kind : undefined;
+        if (contentShown(ct, { kind, leaf: p.leaf_genre, title: p.title })) return [];
+        return [{ it, p, ct, kind, stale: (p.last_refresh ?? 0) < T33 }];
+      });
+      console.log(`SCORES|AUDIT 量あたり（ml・g）を出しているが今の決まりでは出さない品 ${u1.length} 件（S/A ${u1.filter((x) => 'SA'.includes(tierB(x.it.id))).length}）、#33 より前の取り直しのまま ${u1.filter((x) => x.stale).length} 件`);
+      for (const x of u1.slice(0, 8)) console.log(`SCORES|  #${x.it.id} ${tierB(x.it.id)} ${x.ct.n}${x.ct.u} 種類 ${x.kind ?? '-'} ジャンル ${x.p.leaf_genre ?? '-'} 取り直し ${age(x.it.id)} | ${String(x.it.name).slice(0, 24)}`);
+      // 決まりの方で漏れる品（今の決まりでも出す ml・g の品のうち、種類が消耗品でない）
+      const u2 = fixed.flatMap((it) => {
+        const p = prows.get(it.id); if (!p?.card) return [];
+        const ct = (JSON.parse(p.card) as { ct?: { n: number; u: string } }).ct;
+        if (!ct) return [];
+        const kind = p.ai ? (JSON.parse(p.ai) as { kind?: string }).kind : undefined;
+        return contentShown(ct, { kind, leaf: p.leaf_genre, title: p.title }) ? [{ it, p, ct, kind }] : [];
+      });
+      console.log(`SCORES|AUDIT 今の決まりでも量あたりを出す品 ${u2.length} 件 単位 ${JSON.stringify(tally(u2.map((x) => x.ct.u)))} 種類 ${JSON.stringify(tally(u2.map((x) => x.kind ?? '(なし)')))}`);
+      for (const x of u2.filter((x) => (x.ct.u === 'ml' || x.ct.u === 'g') && !x.kind).slice(0, 15)) console.log(`SCORES|  種類なし #${x.it.id} ${tierB(x.it.id)} ${x.ct.n}${x.ct.u} ジャンル ${x.p.leaf_genre ?? '-'} | ${String(x.it.name).slice(0, 24)}`);
+      // ② 参考価格の 1.2 倍
+      const fx = new Map(fixed.map((it) => [it.id, it]));
+      const l1 = items.flatMap((it) => {
+        const rows = latest.get(it.id) ?? [];
+        const lists = rows.map((o) => o.list_price).filter((x): x is number => !!x);
+        if (!lists.length || it.m.trap) return [];
+        const lmax = Math.max(...lists), lmin = Math.min(...lists);
+        if (it.m.usual <= lmin * 1.2) return [];
+        const amz = rows.find((o) => o.seller === 'a')?.list_price ?? undefined;
+        const why = !amz ? 'Amazon の参考価格なし（他店のだけ）' : it.m.usualCapped === 'list' ? '抑えた後も上（今の価格が上限より高い）' : (prows.get(it.id)?.last_refresh ?? 0) < T32 ? '#32 より前の取り直しのまま' : amz * 1.2 / 1.2 < (hist.get(it.id)?.slice(-1)[0]?.[1] ?? 0) / 2 ? '参考価格が今の半分未満で使わない' : it.m.usual <= amz * 1.2 ? 'Amazon 以外の参考価格の方が安い' : 'その他';
+        return [{ it, lmin, lmax, amz, why, ok: fx.get(it.id)!.m.usual <= lmin * 1.2 }];
+      });
+      console.log(`SCORES|AUDIT 普段 > 参考価格 × 1.2 ${l1.length} 件（S/A ${l1.filter((x) => 'SA'.includes(tierB(x.it.id))).length}） 理由 ${JSON.stringify(tally(l1.map((x) => x.why)))}、保存データで計算し直すと収まる ${l1.filter((x) => x.ok).length} 件`);
+      for (const x of l1.slice().sort((p, q) => 'SABCT'.indexOf(tierB(p.it.id)) - 'SABCT'.indexOf(tierB(q.it.id))).slice(0, 10)) console.log(`SCORES|  #${x.it.id} ${tierB(x.it.id)} 普段 ${x.it.m.usual}円 参考 ${x.lmin}〜${x.lmax}円（Amazon ${x.amz ?? '-'}） ${x.it.m.ub?.how ?? '-'} ${x.why} ジャンル ${prows.get(x.it.id)?.root_genre ?? '-'} 取り直し ${age(x.it.id)} | ${String(x.it.name).slice(0, 24)}`);
+      // ③ 相場の 1.5 倍
+      const m1 = items.flatMap((it) => {
+        const rows = latest.get(it.id) ?? [];
+        const mm = mmOf(rows);
+        if (!mm || it.m.trap || it.m.usual <= mm * 1.5) return [];
+        const offersN = rows.reduce((n, o) => n + (o.offers_n ?? 1), 0);
+        const why = it.m.usualSrc === 'market' ? '普段が相場基準（参考価格・通常価格）' : offersN < 3 ? `出品 ${offersN} 件（3 件未満で上限なし）` : it.m.usualCapped ? '抑えた後も上（今の価格が上限より高い）' : (prows.get(it.id)?.last_refresh ?? 0) < T32 ? '#32 より前の取り直しのまま' : 'その他';
+        return [{ it, mm, offersN, why, ok: fx.get(it.id)!.m.usual <= mm * 1.5 }];
+      });
+      console.log(`SCORES|AUDIT 普段 > 相場 × 1.5 ${m1.length} 件（S/A ${m1.filter((x) => 'SA'.includes(tierB(x.it.id))).length}） 理由 ${JSON.stringify(tally(m1.map((x) => x.why)))}、保存データで計算し直すと収まる ${m1.filter((x) => x.ok).length} 件`);
+      for (const x of m1.slice().sort((p, q) => 'SABCT'.indexOf(tierB(p.it.id)) - 'SABCT'.indexOf(tierB(q.it.id))).slice(0, 10)) console.log(`SCORES|  #${x.it.id} ${tierB(x.it.id)} 普段 ${x.it.m.usual}円 相場 ${x.mm}円 出品 ${x.offersN} 件 ${x.it.m.usualSrc}/${x.it.m.ub?.how ?? '-'} ${x.why} 取り直し ${age(x.it.id)} | ${String(x.it.name).slice(0, 24)}`);
+      console.log(`SCORES|AUDIT 取り直しの古さ：#32 より前 ${[...prows.values()].filter((p) => (p.last_refresh ?? 0) < T32).length} / ${prows.size} 件、6 時間超 ${[...prows.values()].filter((p) => now - (p.last_refresh ?? 0) > 6 * 3600).length} 件`);
     }
     // 根拠の弱い普段（weak）：入れる前（weak off）と比べる
     {
