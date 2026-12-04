@@ -10,7 +10,7 @@ function strField(json: string, key: string): string | undefined {
 }
 /** 多言語の土台：日本語の欄（why・w・tr・rec・rk・g・ai.kind）と並べて、言語に依らないコードを足す。
  *  画面はまだ日本語の欄を使う。コードにできない言葉は欄ごと出さない */
-export const addCodes: TierCodes = function addCodes(x: { reason: string; short: string; ai: string | null }, card: string): { top: string; card: string } {
+function codesOf(x: { reason: string; short: string; ai: string | null }, card: string): { top: string; card: string } {
   // カードは parse しない（CPU の節約。BuildRow.card の説明どおり）
   const c = { tr: strField(card, 'tr'), rec: strField(card, 'rec'), rk: strField(card, 'rk'), g: strField(card, 'g') };
   const kind = x.ai ? (JSON.parse(x.ai) as { kind?: string }).kind : undefined; // ai は小さく、中の specs に同じ名前があり得るので parse
@@ -18,4 +18,15 @@ export const addCodes: TierCodes = function addCodes(x: { reason: string; short:
   const top = add({ wc: reasonCode(x.reason), wsc: shortCode(x.short) });
   const extra = add({ tc: trendCode(c.tr), rcd: recCode(c.rec), kc: kindCode(kind), gid: genreId(c.g), rk2: rankCode(c.rk) });
   return { top, card: extra ? card.slice(0, -1) + extra + '}' : card };
+}
+
+let failed = 0;
+/** buildTiers の opts.codes に渡す。失敗してもコードなしで出す（セール中に組み立てを止めない）。ログは最初の 1 回だけ */
+export const addCodes: TierCodes = (x, card) => {
+  try {
+    return codesOf(x, card);
+  } catch (err) {
+    if (failed++ === 0) console.log(`多言語コード：付けられない品があったので、コードなしで出します（${String(err).slice(0, 120)}）`);
+    return { top: '', card };
+  }
 };

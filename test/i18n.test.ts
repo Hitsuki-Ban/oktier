@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { KINDS } from '../src/ai';
 import {
   DEFAULT_SCORING, RESALE_REASON, REC_ALL_DAYS, WEAK_REASON, computeMetrics, reasonOf, recLabel, shortReason, trendOf,
@@ -228,6 +228,14 @@ describe('buildTiers がコードを足す（日本語の欄はそのまま）',
     expect(it0.c.gid).toBeUndefined();
     expect(it0.c.kc).toBeUndefined();
     expect('rk2' in it0.c).toBe(false);
+  });
+  it('コードを付けるのに失敗しても、コードなしで出す（組み立てを止めない）', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const card = '{"n":"x","g":"家電"}';
+    expect(addCodes({ reason: '本物の値下げ', short: '本物の値下げ', ai: '{壊れた JSON' }, card)).toEqual({ top: '', card });
+    expect(addCodes({ reason: '本物の値下げ', short: '本物の値下げ', ai: '{壊れた' }, card)).toEqual({ top: '', card });
+    expect(log).toHaveBeenCalledTimes(1);
+    log.mockRestore();
   });
   it('codes を渡さなければ今までどおり（ゲームなど他のドメイン・テスト）', () => {
     const today = 3000;
