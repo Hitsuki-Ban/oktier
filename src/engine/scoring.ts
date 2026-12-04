@@ -74,9 +74,17 @@ export interface MetricsInput {
 
 export interface Trap { kind: 'hike' | 'list'; weeks: number }
 
+/**
+ * 普段の価格をどう出したか（詳細の「計算の内訳」に出す）
+ *  win = 比べる期間の記録の中央値、all = 記録全体（直近 7 日を除く）の中央値、
+ *  reg = ショップの通常価格、mkt = 他店の出品価格の中央値（相場）、now = 比べる物が無く今の価格
+ */
+export interface UsualBasis { how: 'win' | 'all' | 'reg' | 'mkt' | 'now' | 'stable'; n: number; from?: number; to?: number; /** 上限で抑えた（相場の 1.5 倍・参考価格の 1.2 倍） */ cap?: 'market' | 'list' }
+
 export interface Metrics {
   usual: number;
   usualSrc: 'history' | 'market';
+  ub?: UsualBasis;
   usualCapped?: 'market' | 'list'; // 普段の価格を上限で抑えた（相場の 1.5 倍・参考価格の 1.2 倍）
   usualStable?: true;        // 今の価格が 21 日以上続いているので、それを普段の価格にした
   low: number;
@@ -175,22 +183,35 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
 
   let usual: number;
   let usualSrc: Metrics['usualSrc'] = 'history';
-  if (base.length >= 7) usual = med(base);
-  else if (past.length >= 14) usual = med(past.slice(0, -7).map(([, p]) => p));
-  else {
+  let ub: UsualBasis;
+  if (base.length >= 7) {
+    usual = med(base);
+    const days = past.filter(([d]) => d >= x.windows.baseline[0] && d < x.windows.baseline[1]).map(([d]) => d);
+    ub = { how: 'win', n: base.length, from: days[0], to: days[days.length - 1] };
+  } else if (past.length >= 14) {
+    const older = past.slice(0, -7);
+    usual = med(older.map(([, p]) => p));
+    ub = { how: 'all', n: older.length, from: older[0][0], to: older[older.length - 1][0] };
+  } else {
     usualSrc = 'market';
     usual = x.regular ?? x.marketMedian ?? x.now;
+    ub = { how: x.regular != null ? 'reg' : x.marketMedian != null ? 'mkt' : 'now', n: 0 };
   }
   // 今の価格が ±3% で 21 日以上続いていれば、それが普段の価格（割引ではない）。21 日はプレセールの値下げを消さない長さ
   const lastDays = past.filter(([d]) => d >= x.today - STABLE_DAYS);
-  const usualStable = lastDays.length >= STABLE_DAYS && lastDays.every(([, p]) => Math.abs(p / x.now - 1) <= STABLE_BAND);
-  if (usualStable) { usual = med([...lastDays.map(([, p]) => p), x.now]); usualSrc = 'history'; }
+  // （普段の価格が今と ±3% 以内なら、もともと割引ではないので出し方は変えない）
+  const usualStable = lastDays.length >= STABLE_DAYS && lastDays.every(([, p]) => Math.abs(p / x.now - 1) <= STABLE_BAND) && Math.abs(usual / x.now - 1) > STABLE_BAND;
+  if (usualStable) {
+    usual = med([...lastDays.map(([, p]) => p), x.now]); usualSrc = 'history';
+    ub = { how: 'stable', n: lastDays.length + 1, from: lastDays[0][0], to: x.today };
+  }
   // 普段の価格の上限：今日の相場の 1.5 倍、参考価格の 1.2 倍（低い方）
   let usualCapped: Metrics['usualCapped'];
   // 上限は今の価格より下げない（上限が今より安いなら、割引ではないというだけ）。参考価格が今の半分未満なら、参考価格の方を疑って使わない
   const listCap = x.listCap && x.listCap / LIST_CAP_RATIO >= x.now / 2 ? x.listCap : undefined;
   if (x.usualCap && usual > x.usualCap) { usual = Math.max(x.usualCap, x.now); usualCapped = 'market'; }
   if (listCap && usual > listCap) { usual = Math.max(listCap, x.now); usualCapped = 'list'; }
+  if (usualCapped) ub = { ...ub, cap: usualCapped };
 
   const recent = past.filter(([d]) => d >= x.today - 180).map(([, p]) => p);
   const all = [...recent, x.now];
@@ -228,6 +249,7 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
   return {
     usual: Math.round(usual),
     usualSrc,
+    ub,
     ...(usualCapped ? { usualCapped } : {}),
     ...(usualStable ? { usualStable: true as const } : {}),
     low,

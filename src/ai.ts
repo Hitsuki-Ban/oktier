@@ -5,7 +5,7 @@ import { getJson, redact } from './lib/http';
 import type { Detail } from './engine/types';
 
 /** プロンプト・スキーマ・検査を変えたら上げる。保存済みの ai.pv と違う物は作り直す */
-export const PROMPT_VERSION = 'v2.3';
+export const PROMPT_VERSION = 'v2.4';
 
 /** カードのバッジに使う種類。表記をそろえるため、この中から選ばせる（どれにも当たらなければ「その他」） */
 export const KINDS = [
@@ -87,7 +87,7 @@ export const SYSTEM = `あなたは日本の通販サイトの商品情報を、
 
 # 規則
 1. 入力にある事実だけを使う。入力に無い数値・仕様・評判は書かない。
-2. brand: 「ブランド」欄の値をそのまま書く（括弧で英語表記が併記されていれば、どちらか一方）。ブランド欄が無ければ「メーカー」欄、それも無ければ空文字。ただし出典が Yahoo のブランドで、商品名から別の製品向けの互換品・対応品・交換部品と読めるとき（「対応」「互換」「用」など）は、その値は対象の製品名なので brand にせず空文字にする。
+2. brand: 商品名(元)に書かれているブランド名・シリーズ名を、その表記のまま書く。訳さない。ローマ字やカタカナに書き直さない。親会社・メーカーの名前に置き換えない（「マミーポコ」を「unicharm」にしない）。「ブランド」欄・「メーカー」欄は手がかりで、そこに会社名が入っていることがある。商品名(元)にブランド名が無いときだけ、Amazon の「ブランド」欄、無ければ「メーカー」欄の値を使う（括弧で英語表記が併記されていれば、どちらか一方）。Yahoo の「ブランド」欄はショップが付けるので、商品名(元)か「説明」に同じ語があるときだけ使う。どれも無ければ空文字。ただし商品名から別の製品向けの互換品・対応品・交換部品と読めるとき（「対応」「互換」「用」など）は、対象の製品名（「ダイソン」「GARMIN」など）は brand にしない。
 3. name: 全角20字以内（英数字は半角で0.5字）。「ブランド＋商品の種類＋特徴1つ」の形。brand が空でなければ必ず含める。互換品・対応品は「◯◯用」と対象を書く。ゲーム・本・映像・音楽など作品名がある物は、作品名を訳さずそのまま入れる。型番は「型番」欄にあり、かつ8文字以下のときだけ入れてよい。KN95・N95・USB-C・Wi-Fi 6・IPX7 のような規格名は型番ではなく、買う人が比べる性能なので、商品名にあれば name か tags に必ず残す。宣伝文句・送料・ポイント・セール・検索用の語の羅列は入れない。
 4. kind: 一覧から最も近い種類を1つ選ぶ。どれにも当たらなければ「その他」。
 5. virtual: 形のある物でなければ true（レンタル、回線、データチャージ、ギフト券、ダウンロード版、保証・工事などのサービス）。
@@ -110,6 +110,14 @@ export const SYSTEM = `あなたは日本の通販サイトの商品情報を、
 {"name":"アイリスオーヤマ 単機能電子レンジ 17L","brand":"アイリスオーヤマ","kind":"電子レンジ","virtual":false,"accessory":false,"tags":["単機能","17L","フラット庫内"],"desc":"温めが中心の一人暮らしや、手入れを楽にしたい家庭に","specs":[{"k":"容量","v":"17L"},{"k":"周波数","v":"50/60Hz"}],"ser":"unknown","confidence":"high"}
 
 入力:
+商品名(元): メリット シャンプー 本体 480ml 花王 〔Amazon〕
+ブランド: 花王 〔Amazon〕
+カテゴリ: ビューティー > ヘアケア > シャンプー 〔Amazon〕
+価格: 698円
+出力:
+{"name":"メリット シャンプー 480mL","brand":"メリット","kind":"ヘアケア","virtual":false,"accessory":false,"tags":["本体","480mL"],"desc":"家族みんなで毎日使うシャンプーを探している人に","specs":[{"k":"容量","v":"480mL"}],"ser":"unknown","confidence":"high"}
+
+入力:
 商品名(元): ポケットWiFi レンタル 30日 無制限 5G WiFi レンタル 往復送料無料 即日発送 〔Yahoo〕
 カテゴリ: スマホ、タブレット、パソコン > モバイルWi-Fi > レンタルWi-Fi 〔Yahoo〕
 説明: 5G対応のモバイルルーターを30日間レンタル。データ容量無制限。 〔Yahoo〕
@@ -118,7 +126,7 @@ export const SYSTEM = `あなたは日本の通販サイトの商品情報を、
 {"name":"5G ポケットWiFi 30日レンタル","brand":"","kind":"WiFiレンタル","virtual":true,"accessory":false,"tags":["5G","30日","容量無制限"],"desc":"出張や旅行、引っ越し直後など短期間だけネットが必要な人に","specs":[{"k":"期間","v":"30日"},{"k":"データ容量","v":"無制限"}],"ser":"unknown","confidence":"high"}
 
 入力:
-商品名(元): ダイソン 掃除機 交換用 フィルター V8 V7 対応 互換品 2個セット 〔Yahoo〕
+商品名(元): GREENTECH ダイソン 掃除機 交換用 フィルター V8 V7 対応 互換品 2個セット 〔Yahoo〕
 ブランド: GREENTECH 〔Yahoo〕
 カテゴリ: 家電 > 掃除機 > 掃除機用アクセサリー > フィルター 〔Yahoo〕
 価格: 1280円
@@ -202,12 +210,18 @@ export function validate(info: AiInfo, f: Facts): string[] {
   if (!info.name) issues.push('名前が空');
   else if (width(info.name) > 20) issues.push(`名前が長い（${width(info.name)}字）`);
   if (!(KINDS as readonly string[]).includes(info.kind)) issues.push(`種類が一覧に無い（${info.kind}）`);
-  // Yahoo! のブランド欄はショップが付けるので、互換品の対象（「GARMIN」「Nintendo Switch」など）が入ることがある。検査は Amazon のブランドだけ
-  const b = f.detail?.brand;
-  const known = b && /amazon/i.test(b.src) ? brandForms(b.v) : [];
-  if (known.length && info.name) {
-    const n = norm(info.name);
-    if (!known.some((b) => n.includes(b))) issues.push('名前にブランドが無い');
+  // ブランド：Amazon のブランド欄には会社名（unicharm・コイズミ）が入ることがあり、Yahoo! のブランド欄はショップの付け間違いがある。
+  // なので欄の値と同じかは見ない。AI の brand が名前に入っていること、入力のどこかに書いてあること（作った名前でないこと）を見る
+  const d = f.detail ?? {};
+  const forms = brandForms(info.brand);
+  if (forms.length) {
+    if (info.name && !forms.some((b) => norm(info.name).includes(b))) issues.push('名前にブランドが無い');
+    const src = norm([f.title, d.brand?.v, d.maker?.v, d.desc?.v].filter(Boolean).join(' '));
+    if (!forms.some((b) => src.includes(b))) issues.push('ブランドが入力に無い');
+  } else if (info.name && d.brand && /amazon/i.test(d.brand.src)) {
+    // brand が空なのに、Amazon のブランド欄の語が商品名(元)にある：ブランドを落としている
+    const t = norm(f.title), n = norm(info.name);
+    if (brandForms(d.brand.v).some((b) => t.includes(b) && !n.includes(b))) issues.push('名前にブランドが無い');
   }
   return issues;
 }

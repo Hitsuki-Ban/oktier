@@ -226,6 +226,19 @@ describe('相場の 3 倍を超える Amazon の価格は信用しない', () =>
   });
 });
 
+describe('普段の価格の出し方（詳細の「価格の計算」）', () => {
+  it('比べる期間に 7 日以上あれば、その期間の中央値（日付つき）', () => {
+    const m = computeMetrics(base({ hist: flat(10000) }));
+    expect(m.ub).toMatchObject({ how: 'win', from: today - 90, to: today - 29 });
+    expect(m.ub!.n).toBe(62);
+  });
+  it('記録が足りなければ、通常価格・相場・今の価格の順で、どれを使ったかを残す', () => {
+    expect(computeMetrics(base({ hist: flat(10000, 5), regular: 12000 })).ub).toEqual({ how: 'reg', n: 0 });
+    expect(computeMetrics(base({ hist: [], marketMedian: 11000 })).ub).toEqual({ how: 'mkt', n: 0 });
+    expect(computeMetrics(base({ hist: [] })).ub).toEqual({ how: 'now', n: 0 });
+  });
+});
+
 import { dayInfoOf, dropSolo, usualCapOf } from '../src/engine/scoring';
 import { dayIndexOfDay } from '../src/engine/time';
 
