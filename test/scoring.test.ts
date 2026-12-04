@@ -281,3 +281,14 @@ describe('普段の価格（続いている値段・参考価格）', () => {
     expect(m.usual).toBe(838);
   });
 });
+
+describe('普段の価格の上限の安全弁', () => {
+  it('参考価格が今の半分未満なら使わない。上限は今の価格より下げない', () => {
+    const hist: [number, number][] = Array.from({ length: 30 }, (_, i) => [70 + i, 13088] as [number, number]);
+    hist.push([100, 12000]);
+    expect(computeMetrics(base({ hist, today: 100, now: 12000, nowBody: 12000, listCap: listCapOf(100) })).usualCapped).toBeUndefined();
+    const m = computeMetrics(base({ hist, today: 100, now: 12000, nowBody: 12000, usualCap: 9000 }));
+    expect(m.usual).toBe(12000);
+    expect(m.real).toBe(0);
+  });
+});

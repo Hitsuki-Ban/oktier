@@ -230,6 +230,7 @@ async function main() {
       } catch (err) { log(`取り直し #${id}: ${redact(String(err))}`); }
     }
     const fixed = stored.map((it) => { const l = live.get(it.id); return l ? { ...it, m: l.m } : it; });
+    console.log(`SCORES|取り直しの外部 API: ${JSON.stringify(dom.usage?.() ?? {})}`);
     const patAfter = new Map<number, string[]>();
     for (const it of fixed) {
       const l = live.get(it.id);

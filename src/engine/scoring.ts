@@ -187,8 +187,10 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
   if (usualStable) { usual = med([...lastDays.map(([, p]) => p), x.now]); usualSrc = 'history'; }
   // 普段の価格の上限：今日の相場の 1.5 倍、参考価格の 1.2 倍（低い方）
   let usualCapped: Metrics['usualCapped'];
-  if (x.usualCap && usual > x.usualCap) { usual = x.usualCap; usualCapped = 'market'; }
-  if (x.listCap && usual > x.listCap) { usual = x.listCap; usualCapped = 'list'; }
+  // 上限は今の価格より下げない（上限が今より安いなら、割引ではないというだけ）。参考価格が今の半分未満なら、参考価格の方を疑って使わない
+  const listCap = x.listCap && x.listCap / LIST_CAP_RATIO >= x.now / 2 ? x.listCap : undefined;
+  if (x.usualCap && usual > x.usualCap) { usual = Math.max(x.usualCap, x.now); usualCapped = 'market'; }
+  if (listCap && usual > listCap) { usual = Math.max(listCap, x.now); usualCapped = 'list'; }
 
   const recent = past.filter(([d]) => d >= x.today - 180).map(([, p]) => p);
   const all = [...recent, x.now];
@@ -214,7 +216,8 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
 
   const t = cfg.trap;
   let trap: Trap | null = null;
-  if (usualSrc === 'history' && pre.length >= 7) {
+  // 続いている値段を普段にしたときは割引を言っていないので、値上げしてから下げる「盛り」は見ない
+  if (usualSrc === 'history' && pre.length >= 7 && !usualStable) {
     const hikeDays = pre.filter((p) => p > usual * t.hikeRatio).length;
     if (hikeDays >= t.hikeMinDays && hikeDays / pre.length <= t.hikeMaxShare && x.now >= usual * t.revertRatio) {
       trap = { kind: 'hike', weeks: Math.max(1, Math.round(hikeDays / 7)) };

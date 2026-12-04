@@ -161,6 +161,8 @@ export function aggregate(all: Offer[]): Collected {
     description: ok.find((o) => o.description)?.description,
     periods: ok.filter((o) => o.period).map((o) => ({ source: o.shop, ...o.period! })),
     past: scalePast(pastOk, shops),
+    ...(() => { const k = all.find((o) => o.past?.length); return k?.past?.length ? { pastFrom: k.past[0][0] } : {}; })(),
+    ...(() => { const a = all.find((o) => o.shop === 'a')?.url.match(/\/dp\/([A-Z0-9]{10})/); return a ? { asin: a[1] } : {}; })(),
     guard: { ...stats, ...(weakNowDropped ? { weakNowDropped: true as const } : {}) },
     detail: mergeDetail(ok),
     ...(qty > 1 ? { packQty: qty } : {})
