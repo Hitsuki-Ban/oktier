@@ -639,10 +639,23 @@ async function main() {
   if ((mode === 'crawl' || dry) && used < budget) {
     log(`投入: ${JSON.stringify(await scheduleCrawl(env))}`);
     const step = Number(e.CRAWL_FLUSH_MINUTES ?? 10) * 60_000;
+    // 取り直しで S の割引が下がっても、組み立てるまで画面は前の S のまま（回の終わりまで最大 40 分）。
+    // S の取り直しが終わった最初の書き戻しのあとで一度組み立て、その遅れを 10〜15 分に縮める
+    const sAtStart = new Set(prioAtStart?.S ?? []);
+    let midBuilt = !sAtStart.size;
     while (q.items.length && Date.now() < deadline) {
       const r = await drain(env, q, Math.min(deadline, Date.now() + step));
       log(`巡回: ${JSON.stringify(r)}`);
       await flush('巡回');
+      if (!midBuilt && !q.items.some((j) => j.type === 'refresh' && j.productIds.some((id) => sAtStart.has(id)))) {
+        midBuilt = true;
+        log(`途中の組み立て（S の取り直しが済んだので）: ${JSON.stringify(await buildAndStore(env))}`);
+        // 組み立てが積んだ AI 補足は、いつもどおり回の終わりの組み立てで積み直す（巡回の途中では呼ばない）
+        q.items.splice(0, q.items.length, ...q.items.filter((j) => j.type !== 'enrich'));
+        await flush('途中の組み立て');
+        const t = kv.puts.get('tiers');
+        if (t && !dry) { await kvPut(cf, 'tiers', t); log(`KV tiers（途中）: ${t.length} バイト`); }
+      }
       if (used + written >= budget) { log('今日の D1 書き込みが上限に近いので巡回を止める'); break; }
     }
     q.items.length = 0; // 時間切れで残った分は次の回が拾う
