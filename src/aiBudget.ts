@@ -18,7 +18,7 @@ export const d1Budget = (db: D1Database): BudgetDb => ({
   query: async (sql, params) => (await db.prepare(sql).bind(...params).all<Record<string, unknown>>()).results ?? []
 });
 
-export interface Ticket { day: string; pool: Pool; est: number }
+export interface Ticket { day: string; pool: Pool; est: number; model?: string }
 export interface AiBudget {
   /** 呼ぶ前に予約する。上限・知らないモデル・DB の失敗なら null（呼ばない） */
   reserve(model: string, est: number): Promise<Ticket | null>;
@@ -48,6 +48,8 @@ const RESERVE = `INSERT INTO ai_budget (day, pool, used, reserved, calls) SELECT
   WHERE ai_budget.used + ai_budget.reserved + excluded.reserved <= ?
   RETURNING used, reserved`;
 const SETTLE = `UPDATE ai_budget SET reserved = MAX(0, reserved - ?), used = used + ?, calls = calls + ? WHERE day = ? AND pool = ?`;
+const USAGE = `INSERT INTO ai_usage (day, model, calls, input, output) VALUES (?, ?, 1, ?, ?)
+  ON CONFLICT(day, model) DO UPDATE SET calls = ai_usage.calls + 1, input = ai_usage.input + excluded.input, output = ai_usage.output + excluded.output`;
 
 export function makeBudget(db: BudgetDb, limits: Record<Pool, number>, opts: { now?: () => number; log?: (s: string) => void } = {}): AiBudget {
   const now = opts.now ?? Date.now;
@@ -66,7 +68,7 @@ export function makeBudget(db: BudgetDb, limits: Record<Pool, number>, opts: { n
       const n = Math.max(1, Math.ceil(est));
       try {
         const rows = await db.query(RESERVE, [day, pool, n, n, limits[pool], limits[pool]]);
-        if (rows.length) return { day, pool, est: n };
+        if (rows.length) return { day, pool, est: n, model };
       } catch (err) {
         budgetStats.errors++;
         log(`OpenAI の枠：予約に失敗したので呼ばない（${redact(String(err)).slice(0, 120)}）`);
@@ -84,6 +86,8 @@ export function makeBudget(db: BudgetDb, limits: Record<Pool, number>, opts: { n
       const used = Math.max(0, Math.round(input + output));
       try {
         await db.query(SETTLE, [t.est, used, used > 0 ? 1 : 0, t.day, t.pool]);
+        // モデル別の記録（OpenAI の公式の使用量との照合に使う。src/aiReconcile.ts）
+        if (used > 0 && t.model) await db.query(USAGE, [t.day, t.model, Math.max(0, Math.round(input)), Math.max(0, Math.round(output))]);
       } catch (err) {
         budgetStats.errors++;
         log(`OpenAI の枠：確定に失敗（${t.pool}、実績 ${used}、予約 ${t.est}）：${redact(String(err)).slice(0, 120)}`);

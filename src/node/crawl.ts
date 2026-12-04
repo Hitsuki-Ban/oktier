@@ -13,6 +13,7 @@ import { aiUsage, buildInput, enrich, PROMPT_VERSION, type AiInfo, type Effort, 
 import { domainFrom } from '../domain';
 import { aiRoutes, assess, buildAndStore, buildRows, factsOf, runJob, scheduleCrawl, type ProductRow } from '../pipeline';
 import { budgetReport } from '../aiBudget';
+import { reconcileOnce } from '../aiReconcile';
 import { contentShown } from '../engine/content';
 import { listBaseOf, isBookGenre, soloKind, LIST_CAP_BOOK, LIST_CAP_RATIO } from '../engine/scoring';
 import { computeMetrics, dayInfoOf, dropSolo, dropUntrusted, listCapOf, usualCapOf, finalize, recLabel, recordOf, recBonus, trustCap, yenBonus, scoringConfig, type Metrics, type ScoringConfig } from '../engine/scoring';
@@ -50,8 +51,9 @@ export function loadPlan(now: number): [string, string][] {
   ];
 }
 
+/** 手元の D1 の表（本番のマイグレーションと同じ）。本番の数字を入れるだけのマイグレーション（_seed_）は除く */
 export function schema(dir = 'migrations'): string[] {
-  return readdirSync(dir).filter((f) => f.endsWith('.sql')).sort().map((f) => readFileSync(join(dir, f), 'utf8'));
+  return readdirSync(dir).filter((f) => f.endsWith('.sql') && !f.includes('_seed_')).sort().map((f) => readFileSync(join(dir, f), 'utf8'));
 }
 
 /** キューが空になるか時間切れまでジョブを処理する */
@@ -329,6 +331,9 @@ async function main() {
     console.log(`STRONG|外部 API：${JSON.stringify(dom0.usage?.() ?? {})}`);
     return;
   }
+
+  // OpenAI の公式の使用量との照合（巡回 1 回につき 1 度。Admin key が無ければ飛ばす）。枠の使用量を公式まで上げてから AI 補足に入る
+  if (mode === 'crawl') log((await reconcileOnce(e.OPENAI_ADMIN_KEY || undefined, (env as Env).AI_BUDGET_DB!)) ?? 'OpenAI の照合：OPENAI_ADMIN_KEY が無いので飛ばす');
 
   if (mode === 'offers') {
     // 確かめる用（書かない）：「相場と差が大きすぎる」の品目について、JAN の出品をまとめずに出す

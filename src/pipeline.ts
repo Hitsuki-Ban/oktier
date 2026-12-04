@@ -373,7 +373,7 @@ export function aiRoutes(env: Env): { bulk: Route; hard?: Route; budget: AiBudge
   // 強いモデルは none を受け付けないことがあるので、作り直しは少なくとも low
   const hard: Route | undefined = env.OPENAI_MODEL_HARD ? { model: env.OPENAI_MODEL_HARD, effort: effort === 'none' ? 'low' : effort } : undefined;
   // hard 枠 = gpt-6.1-sol＋gpt-6-luna（無料 1M/日）、bulk 枠 = gpt-5.6-luna（無料 10M/日）
-  const limits: Record<Pool, number> = { hard: num(env.OPENAI_DAILY_BUDGET_HARD, 800_000), bulk: num(env.OPENAI_DAILY_BUDGET, 8_000_000) };
+  const limits: Record<Pool, number> = { hard: num(env.OPENAI_DAILY_BUDGET_HARD, 900_000), bulk: num(env.OPENAI_DAILY_BUDGET, 9_000_000) };
   const budgetDb = env.AI_BUDGET_DB ?? d1Budget(env.DB);
   let budget = budgets.get(budgetDb);
   if (!budget) { budget = makeBudget(budgetDb, limits); budgets.set(budgetDb, budget); }

@@ -2,7 +2,7 @@ name: Crawl
 # 1 時間ごとの巡回：探索 → 価格更新（Yahoo!・Keepa）→ Tier の組み立て → AI 補足。結果を D1 と KV（tiers.json）に置く。
 # Worker は配信・投票・カウントダウンだけ（Worker の cron・Queue による巡回は wrangler.toml の CRAWL_IN_WORKER で止めてある）。
 # キー・トークンは Secrets から環境変数で渡すだけで、ログには出さない。
-#   Secrets:   CLOUDFLARE_API_TOKEN（D1・KV の編集）, CLOUDFLARE_ACCOUNT_ID, YAHOO_CLIENT_ID, KEEPA_API_KEY, OPENAI_API_KEY,（任意）RAKUTEN_APP_ID, RAKUTEN_ACCESS_KEY
+#   Secrets:   CLOUDFLARE_API_TOKEN（D1・KV の編集）, CLOUDFLARE_ACCOUNT_ID, YAHOO_CLIENT_ID, KEEPA_API_KEY, OPENAI_API_KEY,（任意）OPENAI_ADMIN_KEY（使用量の照合）, RAKUTEN_APP_ID, RAKUTEN_ACCESS_KEY
 #             D1_DATABASE_ID, KV_NAMESPACE_ID（リソース ID も Secrets に置く。ログでは *** になる）
 on:
   schedule:
@@ -86,6 +86,8 @@ jobs:
           YAHOO_CLIENT_ID: ${{ secrets.YAHOO_CLIENT_ID }}
           KEEPA_API_KEY: ${{ secrets.KEEPA_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          # 公式の使用量の照合だけに使う（読み取り）。未登録なら照合を飛ばす
+          OPENAI_ADMIN_KEY: ${{ secrets.OPENAI_ADMIN_KEY }}
           # enricheval のときだけ使う：6 組（TRAP・実体なし・付属品・Amazon のみ・Yahoo のみ・通常）から各何件
           EVAL_PER_GROUP: '5'
           # sol・gpt-6-luna（1M/日の無料枠）は、上限を本番の記録で判定するまで使わない
