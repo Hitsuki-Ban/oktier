@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: crawl（巡回＋組み立て）/ build（組み立てだけ）/ dry（実キーで巡回するが D1・KV に書かない）/ probe（D1・KV の読み書きの確認だけ）/ enricheval（AI 補足 v2 を 30 件で、旧版・モデル別・振り分けと比べる。書かない）/ offers（「相場と差が大きすぎる」品目の出品をそのまま出す。書かない）/ scores（前の採点と今の採点で Tier を比べる。書かない）
+        description: crawl（巡回＋組み立て）/ build（組み立てだけ）/ dry（実キーで巡回するが D1・KV に書かない）/ probe（D1・KV の読み書きの確認だけ）/ enricheval（AI 補足 v2 を 30 件で、旧版・モデル別・振り分けと比べる。書かない）/ offers（「相場と差が大きすぎる」品目の出品をそのまま出す。書かない）/ scores（前の採点と今の採点で Tier を比べる。書かない）/ stats（scores と同じ集計を D1 を読むだけで出す。Keepa・Yahoo! を呼ばない。書かない）
         required: true
         default: crawl
       eval_ids:
@@ -23,7 +23,7 @@ on:
         default: '1'
 # 書かないモード（enricheval・offers・scores）は巡回と並んで動いてよいので、巡回の列に並ばせない（並ぶと、後から来た巡回に押し出される）
 concurrency:
-  group: ${{ (inputs.mode == 'enricheval' || inputs.mode == 'offers' || inputs.mode == 'scores') && format('readonly-{0}', github.run_id) || 'crawl' }}
+  group: ${{ (inputs.mode == 'enricheval' || inputs.mode == 'offers' || inputs.mode == 'scores' || inputs.mode == 'stats') && format('readonly-{0}', github.run_id) || 'crawl' }}
   cancel-in-progress: false
 permissions:
   contents: read
