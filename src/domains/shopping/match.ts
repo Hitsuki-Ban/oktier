@@ -138,7 +138,8 @@ export function aggregate(all: Offer[]): Collected {
       regularPrice: best.regularPrice,
       rating: reviews ? rated.reduce((s, o) => s + (o.rating ?? 0) * (o.reviews ?? 0), 0) / reviews : undefined,
       reviews,
-      offersN: list.length
+      offersN: list.length,
+      at: best.at
     });
   }
   shops.sort((a, b) => effective(a) - effective(b));

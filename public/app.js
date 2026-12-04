@@ -208,6 +208,17 @@ function saveOf(it, best) {
 // 割引が 1% 未満（四捨五入で 0%）なら札を出さない（「-0%」は割引に見えて紛らわしい）
 // 普段の価格の根拠が弱い品（wk）：割引は出すが、薄い色と小さな「?」。ホバー・タップで一言
 const WK_TIP = '比べた元の価格が怪しいので参考程度に';
+/** 価格の確認時刻（もとのデータの時刻。Amazon は Keepa の最終更新、Yahoo! は取得時刻）。店が複数なら古い方 */
+function checkedAt(c) {
+  const ts = (c.sh || []).map((s) => s.at).filter((t) => t > 0);
+  if (!ts.length) return '';
+  const s = Math.max(0, Date.now() / 1000 - Math.min(...ts));
+  if (s < 60) return 'たった今確認';
+  if (s < 3600) return `${Math.floor(s / 60)}分前に確認`;
+  if (s < 86400) return `${Math.floor(s / 3600)}時間前に確認`;
+  return `${Math.floor(s / 86400)}日前に確認`;
+}
+
 function offHtml(it, save) {
   if (off(it.c) < 1) return '';
   if (it.c.wk) return `<button type="button" class="off wk" data-act="wq" aria-expanded="false" aria-label="${off(it.c)}%安い。${WK_TIP}"><span class="num op">-${off(it.c)}%</span><span class="wq" aria-hidden="true">?</span><span class="tip" role="tooltip">${WK_TIP}</span></button>`;
@@ -246,6 +257,7 @@ function cardHtml(it) {
         <span class="pb"><b class="num">${yen(best.eff)}</b><span class="osp" aria-hidden="true"></span>${CHEV}</span>
       </button>
       ${offHtml(it, save)}
+      ${checkedAt(c) ? `<small class="ck">${checkedAt(c)}</small>` : ''}
       <div class="hov" aria-hidden="true">${shopRows(it, shopsOf(c), true)}</div>
     </div>
   </article>`;

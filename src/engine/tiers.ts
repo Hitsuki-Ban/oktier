@@ -17,7 +17,7 @@ export interface Card {
   r?: number;           // 評価
   rc: number;           // レビュー件数
   rk?: string;          // 「家電 12位」など
-  sh: { k: string; nm: string; p: number; pt: number; s: number; sk: boolean; u: string }[];
+  sh: { k: string; nm: string; p: number; pt: number; s: number; sk: boolean; u: string; at?: number }[];   // at = 価格のもとのデータの時刻（UNIX 秒）
   ex?: { nm: string; u: string }[];   // 価格は取らない検索リンク
   usual: number;
   us: 'history' | 'market';
@@ -64,7 +64,7 @@ export function makeCard(p: {
     r: p.rating ? Math.round(p.rating * 10) / 10 : undefined,
     rc: p.reviews,
     rk: p.rank ? `${p.rootGenre} ${p.rank}位` : undefined,
-    sh: p.sellers.map((s) => ({ k: s.seller, nm: s.label, p: s.price, pt: s.points, s: s.ship, sk: s.shipKnown, u: s.url })),
+    sh: p.sellers.map((s) => ({ k: s.seller, nm: s.label, p: s.price, pt: s.points, s: s.ship, sk: s.shipKnown, u: s.url, ...(s.at ? { at: s.at } : {}) })),
     ex: p.links?.length ? p.links.map((l) => ({ nm: l.label, u: l.url })) : undefined,
     usual: p.m.usual,
     us: p.m.usualSrc,

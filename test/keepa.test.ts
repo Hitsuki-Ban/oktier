@@ -45,7 +45,7 @@ describe('トークンの残りを見て呼ぶ', () => {
   const store = () => { let v: string | null = null; return { get: async () => v, set: async (x: string) => { v = x; } }; };
   const resp = (tokensLeft: number) => new Response(JSON.stringify({
     tokensLeft, refillRate: 20, refillIn: 3000,
-    products: [{ asin: 'B000TEST01', title: 'x', csv: [[km(now - 30 * 86400), 10000]], stats: { current: [8000] } }]
+    products: [{ asin: 'B000TEST01', title: 'x', csv: [[km(now - 30 * 86400), 10000]], stats: { current: [8000] }, lastUpdate: km(now - 25 * 60) }]
   }));
 
   it('残りが予備より少なければ呼ばずに空を返し、補充されたらまた呼ぶ', async () => {
@@ -55,6 +55,7 @@ describe('トークンの残りを見て呼ぶ', () => {
     const k = new KeepaAdapter('k', store(), 5, 'https://keepa.example/product');
     const o = await k.offersByJan('4901234567894');
     expect(o[0]?.price).toBe(8000);
+    expect(o[0]?.at).toBe(now - 25 * 60);   // 価格の時刻は Keepa の最終更新（取得時刻ではない）
     expect(o[0]?.past?.length).toBeGreaterThan(20);
     expect(await k.offersByJan('4901234567894')).toEqual([]); // 残り 2 < 5
     expect(f).toHaveBeenCalledTimes(1);

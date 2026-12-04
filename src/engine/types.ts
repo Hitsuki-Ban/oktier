@@ -19,6 +19,8 @@ export interface SellerBest {
   rating?: number;
   reviews?: number;
   offersN: number;
+  /** 価格のもとになったデータの時刻（UNIX 秒。Amazon は Keepa の最終更新、ほかは取得時刻） */
+  at?: number;
 }
 
 export const effective = (s: Pick<SellerBest, 'price' | 'points' | 'ship'>, withPoints = true): number =>

@@ -49,7 +49,7 @@ export async function scheduleCrawl(env: Env) {
   if (d.canCollect) {
     const ids = await refreshPlan(env);
     for (const c of chunk(ids.all, num(env.JOB_BATCH, 4))) jobs.push({ type: 'refresh', productIds: c });
-    console.log(`取り直し（${ids.mode}）: 優先枠 ${ids.hot} 件 ${JSON.stringify(ids.hotKinds)}・残りの A ${ids.warm} 件・そのほか ${ids.rest} 件（優先枠の候補 ${ids.hotPool} 件）`);
+    console.log(`取り直し（${ids.mode}）: 優先枠 ${ids.hot} 件 ${JSON.stringify(ids.hotKinds)}（うち Amazon が最安の S/A を先に ${ids.amzHot} 件）・残りの A ${ids.warm} 件・そのほか ${ids.rest} 件（優先枠の候補 ${ids.hotPool} 件）`);
   }
   await sendAll(env, jobs);
   return { queued: jobs.length };
@@ -59,7 +59,8 @@ const PRIORITY_KEY = 'priority';
 
 /**
  * この回に取り直す品。
- * 1. 優先枠（PRIORITY_SLOT 件、既定 225）：S 全部 → アリが付いた品 → A のすぐ下の B 上位 → 残りは A の上位。55 分たっていれば毎回
+ * 1. 優先枠（PRIORITY_SLOT 件、既定 225）：S 全部 → アリが付いた品 → A のすぐ下の B 上位 → 残りは A の上位。55 分たっていれば毎回。
+ *    取り直す順は、表示価格がいちばん安い店が Amazon の S/A を先に、あとは古い順
  * 2. 優先枠に入らなかった A：3 時間たっていれば
  * 3. そのほか：6 時間より前に更新した物を古い順に。割引 60% 以上を履歴から出している物は、1 時間たてば先に
  *    （当てにならない Amazon の価格が普段の価格に入っていれば、取り直しで外れる）
@@ -88,17 +89,22 @@ export async function refreshPlan(env: Env, now = nowSec()) {
   const hotSet = new Set(hotPool);
   const warmPool = p.A.filter((id) => !hotSet.has(id));
   // id の一覧から、age 秒より前に更新した物を古い順に（D1 の 1 文の引数は 100 個までなので分ける）
-  const due = async (pool: number[], age: number) => {
-    const out: { id: number; t: number }[] = [];
+  // first：先に回す物（毎時枠では、表示価格がいちばん安い店が Amazon の S/A。Amazon の値動きは速いので）
+  const due = async (pool: number[], age: number, first?: (x: { id: number; k: string | null }) => boolean) => {
+    const out: { id: number; t: number; k: string | null }[] = [];
     for (const c of chunk(pool, 90)) {
-      const { results } = await env.DB.prepare(`SELECT id, last_refresh AS t FROM products WHERE last_refresh < ? AND id IN (${c.map(() => '?').join(',')})`)
-        .bind(now - age, ...c).all<{ id: number; t: number }>();
+      const { results } = await env.DB.prepare(`SELECT id, last_refresh AS t, json_extract(card, '$.sh[0].k') AS k FROM products WHERE last_refresh < ? AND id IN (${c.map(() => '?').join(',')})`)
+        .bind(now - age, ...c).all<{ id: number; t: number; k: string | null }>();
       out.push(...results);
     }
-    return out.sort((a, b) => a.t - b.t).map((x) => x.id);
+    const f = (x: { id: number; k: string | null }) => (first?.(x) ? 0 : 1);
+    return out.sort((a, b) => f(a) - f(b) || a.t - b.t);
   };
-  const hot = (await due(hotPool, 3300)).slice(0, limit);
-  const warm = (await due(warmPool, 3 * 3600)).slice(0, limit - hot.length);
+  const saSet = new Set([...p.S, ...p.A]);
+  const amzFirst = (x: { id: number; k: string | null }) => x.k === 'a' && saSet.has(x.id);
+  const hotRows = (await due(hotPool, 3300, amzFirst)).slice(0, limit);
+  const hot = hotRows.map((x) => x.id);
+  const warm = (await due(warmPool, 3 * 3600)).slice(0, limit - hot.length).map((x) => x.id);
   const taken = new Set([...hot, ...warm]);
   const { results } = await env.DB.prepare(
     `SELECT id FROM products
@@ -112,7 +118,8 @@ export async function refreshPlan(env: Env, now = nowSec()) {
   const kindOf = (id: number) => (sSet.has(id) ? 'S' : vset.has(id) ? 'アリ' : bSet.has(id) ? '境のB' : 'A');
   const hotKinds: Record<string, number> = { S: 0, アリ: 0, 境のB: 0, A: 0 };
   for (const id of hot) hotKinds[kindOf(id)]++;
-  return { all: [...hot, ...warm, ...rest], hot: hot.length, warm: warm.length, rest: rest.length, hotPool: hotPool.length, hotKinds, mode: legacy ? 'legacy' : 'priority' };
+  const amzHot = hotRows.filter(amzFirst).length;
+  return { all: [...hot, ...warm, ...rest], hot: hot.length, warm: warm.length, rest: rest.length, hotPool: hotPool.length, hotKinds, amzHot, mode: legacy ? 'legacy' : 'priority' };
 }
 
 // ───────────────────────── Queue: 1 件ずつ処理 ─────────────────────────
@@ -309,7 +316,7 @@ export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected,
   const card = makeCard({
     id: p.id, key: p.item_key, title: ai?.name || p.title, originalTitle: p.title, image: col.image ?? p.image ?? undefined, rootGenre,
     leafGenre: col.leafGenre ?? p.leaf_genre ?? undefined, firstSeen: p.first_seen, now,
-    rating: col.rating, reviews: col.reviews, rank, sellers: col.sellers, links: col.links, hist, m, listPrice,
+    rating: col.rating, reviews: col.reviews, rank, sellers: col.sellers.map((s) => ({ ...s, at: Math.min(s.at ?? now, now) })), links: col.links, hist, m, listPrice,
     description: ai?.desc || col.description?.slice(0, 120), packQty: col.packQty,
     // 量が入れ物の大きさ（スーツケースの 40L など）の種類では、量あたりの価格を出さない
     content: contentShown(col.content, { kind: ai?.kind, leaf: col.leafGenre ?? p.leaf_genre, title: p.title }) ? col.content : undefined, filled
