@@ -132,7 +132,7 @@ describe('レビュー数を取るときだけ rating=1', () => {
     const b = await k.offersByJan('4901234567894', { rating: true });
     expect(urls[0]).not.toContain('rating=');
     expect(urls[1]).toContain('rating=1');
-    expect(a[0].amz).toEqual({ d30: undefined, d90: 6, d180: undefined });
+    expect(a[0].amz).toEqual({ d30: undefined, d90: 6, d180: undefined, body: true });
     expect(b[0].amz?.rc).toBe(12);
   });
 });

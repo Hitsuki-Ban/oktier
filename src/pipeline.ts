@@ -3,7 +3,7 @@
 import { enrich, PROMPT_VERSION, type Effort, type EnrichOptions, type Facts, type Route } from './ai';
 import { domainFrom, scoringOf } from './domain';
 import {
-  buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, isFashion, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
+  buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, isFashion, isAmazonBrand, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
   mergeEvent, nowSec, windows, type BuildRow, type PriorityLists, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
@@ -296,7 +296,8 @@ export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected,
     const win = hist.filter(([x]) => x >= m.ub!.from! && x <= m.ub!.to!);
     const ownWin = win.filter(([x]) => own.has(x));
     const { ownDays: _o, ...st } = col.amz;
-    m.ev = { n: win.length, own: ownWin.length, in: ownWin.filter(([, v]) => Math.abs(v / m.usual - 1) <= 0.1).length, ...st };
+    m.ev = { n: win.length, own: ownWin.length, in: ownWin.filter(([, v]) => Math.abs(v / m.usual - 1) <= 0.1).length, ...st,
+      ...(isAmazonBrand(col.detail?.brand?.v, col.detail?.maker?.v) ? { ab: true } : {}) };
   }
   const ai = p.ai ? (JSON.parse(p.ai) as { name?: string; desc?: string; kind?: string }) : null;
   const rootGenre = p.root_genre ?? col.rootGenre ?? 'その他';

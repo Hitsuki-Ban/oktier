@@ -280,7 +280,7 @@ export class KeepaAdapter implements ShopAdapter {
       detail: keepaDetail(p),
       jan,
       past,
-      amz: keepaEvidence(p),
+      amz: { ...keepaEvidence(p), ...(own ? { body: true } : {}) },
       // 入数が 2 以上なら、まとめ売りとして別に比べる（-1 や 0 は不明）
       qty: Math.max(p.numberOfItems ?? 0, p.packageQuantity ?? 0) > 1 ? Math.max(p.numberOfItems ?? 0, p.packageQuantity ?? 0) : undefined
     }];

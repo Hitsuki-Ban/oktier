@@ -546,3 +546,26 @@ describe('1 店（Amazon だけ）のまま S に入れる条件（soloSOf）', 
     expect(isFashion('家電', 'イヤホン', 'ノイズキャンセリング イヤホン', 'イヤホン')).toBe(false);
   });
 });
+
+import { isAmazonBrand, soloKind } from '../src/engine/scoring';
+describe('1 店が当たり前の品（自社ブランド・Amazon 限定）はレビュー基準を下げる', () => {
+  const ev = { n: 62, own: 62, in: 50, d30: 4, d90: 8, d180: 12, rc: 6, r: 4.2 };
+  const m = { usual: 10000, usualSrc: 'history', ub: { how: 'win', n: 62, from: 1, to: 62 }, low: 5000, high: 12000, histDays: 120, real: 0.35, D: 95, Q: 80, P: 60, trap: null, trend: '', ev } as Metrics;
+  it('自社ブランドの見分け', () => {
+    for (const b of ['Amazon', 'Amazonベーシック', 'Amazon Basics', 'Kindle', 'Echo', 'Fire TV', 'Ring', 'Blink', 'eero', 'Solimo', 'Happy Belly', 'ＡＭＡＺＯＮ']) expect(isAmazonBrand(b)).toBe(true);
+    expect(isAmazonBrand(null, 'Basics by Amazon Japan')).toBe(true);
+    for (const b of ['Ringke', 'Echoes', 'Amazonite Jewelry', 'Kindler', 'Anker', '']) expect(isAmazonBrand(b)).toBe(false);
+  });
+  it('自社ブランドはレビュー 5 件、Amazon 限定（今の価格が Amazon 本体で、期間の 80% 以上が本体）は 10 件、ほかは 20 件', () => {
+    expect(soloKind({ m: { ...m, ev: { ...ev, ab: true } }, shops: 1 })).toBe('brand');
+    expect(soloSOf({ m: { ...m, ev: { ...ev, ab: true } }, shops: 1 })).toBe(true);
+    expect(soloSOf({ m: { ...m, ev: { ...ev, ab: true, rc: 4 } }, shops: 1 })).toBe(false);
+    expect(soloKind({ m: { ...m, ev: { ...ev, body: true } }, shops: 1 })).toBe('only');
+    expect(soloSOf({ m: { ...m, ev: { ...ev, body: true } }, shops: 1 })).toBe(false);              // 6 件 < 10 件
+    expect(soloSOf({ m: { ...m, ev: { ...ev, body: true, rc: 10 } }, shops: 1 })).toBe(true);
+    expect(soloKind({ m: { ...m, ev: { ...ev, body: true, own: 40 } }, shops: 1 })).toBeNull();      // 本体の日が少ない
+    expect(soloSOf({ m: { ...m, ev: { ...ev, rc: 19 } }, shops: 1 })).toBe(false);
+    expect(soloSOf({ m: { ...m, ev: { ...ev, ab: true, r: 3.9 } }, shops: 1 })).toBe(false);      // 評価 4.0 はそのまま
+    expect(soloSOf({ m: { ...m, real: 0.7, ev: { ...ev, ab: true } }, shops: 1, fashion: true })).toBe(false); // 服などの 60% 超もそのまま
+  });
+});

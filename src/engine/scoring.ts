@@ -39,7 +39,9 @@ export interface ScoringConfig {
    */
   strong: { on: boolean; minDays: number; minOwn: number; minStab: number; minDrops: number; minReviews: number; minWindow: number;
     /** 1 店（Amazon だけ）のまま S に入れる追加の条件：Keepa のレビュー数・評価。服・バッグ・靴で割引 fashionReal 超は、売れた形跡 fashionDrops 回以上かつレビュー fashionReviews 件以上 */
-    sMinReviews: number; sMinRating: number; fashionReal: number; fashionDrops: number; fashionReviews: number };
+    sMinReviews: number; sMinRating: number; fashionReal: number; fashionDrops: number; fashionReviews: number;
+    /** 1 店が当たり前の品のレビュー件数の基準：Amazon 自社ブランド、Amazon でしか売られていない品 */
+    brandReviews: number; onlyReviews: number };
   /** この振れ幅（普段価格比）より値動きが小さい品目は「過去の中での位置」を軽く扱う */
   flatSpread: number;
   labels: { old: string; new: string };
@@ -55,7 +57,7 @@ export const DEFAULT_SCORING: ScoringConfig = {
   marketOnlyMinReal: 0.15,
   marketOnlyMaxReal: 0.5,
   weak: { on: true, spread: 2.5, marketSoloMaxReal: 0.3, marketSoloB: true },
-  strong: { on: true, minDays: 90, minOwn: 0.8, minStab: 0.7, minDrops: 5, minReviews: 1, minWindow: 21, sMinReviews: 20, sMinRating: 4.0, fashionReal: 0.6, fashionDrops: 10, fashionReviews: 100 },
+  strong: { on: true, minDays: 90, minOwn: 0.8, minStab: 0.7, minDrops: 5, minReviews: 1, minWindow: 21, sMinReviews: 20, sMinRating: 4.0, fashionReal: 0.6, fashionDrops: 10, fashionReviews: 100, brandReviews: 5, onlyReviews: 10 },
   flatSpread: 0.15,
   labels: { old: '旧モデル（後継機あり）', new: '最新モデル' }
 };
@@ -126,7 +128,11 @@ export interface Metrics {
 }
 /** 比べる期間の日数 n、うち Amazon 本体の日 own、その日が普段の ±10% に入った日 in、
  *  売れ筋順位の下がった回数（30・90・180 日）、レビュー数（Keepa。取っていなければ無し） */
-export interface AmzEvidence { n: number; own: number; in: number; d30?: number; d90?: number; d180?: number; rc?: number; /** 評価（5 点満点） */ r?: number }
+export interface AmzEvidence {
+  n: number; own: number; in: number; d30?: number; d90?: number; d180?: number; rc?: number; /** 評価（5 点満点） */ r?: number;
+  /** 今の価格が Amazon 本体（販売・出荷とも Amazon） */ body?: boolean;
+  /** Amazon 自社ブランド（ブランド名・メーカー名で判定） */ ab?: boolean;
+}
 
 /**
  * 最安の記録。since = 今の価格より安い日が最後にあった日から何日か。
@@ -367,6 +373,28 @@ export function isFashion(rootGenre: string | null | undefined, leaf?: string | 
   return FASHION_WORDS.test(`${leaf ?? ''} ${title ?? ''}`);
 }
 
+/** Amazon 自社ブランド（ブランド名・メーカー名がこれらで始まる。「by Amazon」はどこに入っていてもよい） */
+export const AMAZON_BRANDS = ['Amazon', 'Amazonベーシック', 'Amazon Basics', 'AmazonBasics', 'Amazon Essentials', 'Amazon Commercial', 'by Amazon',
+  'Kindle', 'Echo', 'Fire TV', 'Ring', 'Blink', 'eero', 'Solimo', 'Happy Belly'] as const;
+export function isAmazonBrand(...names: (string | null | undefined)[]): boolean {
+  return names.some((raw) => {
+    const n = (raw ?? '').normalize('NFKC').trim().toLowerCase();
+    if (!n) return false;
+    if (/\bby amazon\b/.test(n)) return true;
+    return AMAZON_BRANDS.some((b) => { const k = b.toLowerCase(); return n === k || (n.startsWith(k) && !/[a-z0-9]/.test(n[k.length] ?? '')); });
+  });
+}
+
+/** 1 店が当たり前の品か（レビュー件数の基準を下げる）：Amazon 自社ブランド、または Amazon でしか売られていない品
+ *  （今の価格が Amazon 本体・比べる期間の大半が Amazon 本体の価格・Yahoo! に JAN の合う出品が無い = 売り手が Amazon だけ） */
+export function soloKind(it: Pick<Scored, 'm' | 'shops'>): 'brand' | 'only' | null {
+  const e = it.m.ev;
+  if (!e || (it.shops ?? 1) >= 2) return null;
+  if (e.ab) return 'brand';
+  if (e.body && e.n > 0 && e.own >= e.n * 0.8) return 'only';
+  return null;
+}
+
 /** 1 店（Amazon だけ）のまま S に入れるか。十分な履歴に加えて：
  *  普段の価格を参考価格で抑えていない（実際に売れていた値段から取った）、Keepa のレビュー sMinReviews 件以上・評価 sMinRating 以上、
  *  服・バッグ・靴で割引 fashionReal 超なら売れた形跡 fashionDrops 回以上かつレビュー fashionReviews 件以上 */
@@ -374,7 +402,9 @@ export function soloSOf(it: Pick<Scored, 'm' | 'shops' | 'resale' | 'fashion'>, 
   const c = cfg.strong, m = it.m, e = m.ev;
   if (!strongOf(it, cfg) || !e) return false;
   if (m.usualCapped === 'list' || m.ub?.cap === 'list') return false;
-  if ((e.rc ?? 0) < c.sMinReviews || (e.r ?? 0) < c.sMinRating) return false;
+  const k = soloKind(it);
+  const minRc = k === 'brand' ? c.brandReviews : k === 'only' ? c.onlyReviews : c.sMinReviews;
+  if ((e.rc ?? 0) < minRc || (e.r ?? 0) < c.sMinRating) return false;
   if (it.fashion && m.real > c.fashionReal && ((e.d90 ?? 0) < c.fashionDrops || (e.rc ?? 0) < c.fashionReviews)) return false;
   return true;
 }

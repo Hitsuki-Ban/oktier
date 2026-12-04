@@ -56,7 +56,7 @@ export interface Collected {
   /** 履歴を持つデータ源（Keepa）が返した期間の始まり（UNIX 秒）。この日から後の、自前で観測していない日は毎回作り直す */
   pastFrom?: number;
   /** Amazon（Keepa）の裏付け：売れた形跡・レビュー数と、Amazon 本体の価格があった日（日の始まりの UNIX 秒） */
-  amz?: { d30?: number; d90?: number; d180?: number; rc?: number; r?: number; ownDays: number[] };
+  amz?: { d30?: number; d90?: number; d180?: number; rc?: number; r?: number; body?: boolean; ownDays: number[] };
   /** Amazon の ASIN（Keepa で見つかったとき） */
   asin?: string;
   /** 価格の守りの内訳（確かめる用）：過去の日の出どころの日数、今の Amazon の出品者価格を外したか */

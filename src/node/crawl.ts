@@ -13,7 +13,7 @@ import { aiUsage, buildInput, enrich, PROMPT_VERSION, type AiInfo, type Effort, 
 import { domainFrom } from '../domain';
 import { aiRoutes, assess, buildAndStore, buildRows, factsOf, runJob, scheduleCrawl, type ProductRow } from '../pipeline';
 import { contentShown } from '../engine/content';
-import { listBaseOf, isBookGenre, LIST_CAP_BOOK, LIST_CAP_RATIO } from '../engine/scoring';
+import { listBaseOf, isBookGenre, soloKind, LIST_CAP_BOOK, LIST_CAP_RATIO } from '../engine/scoring';
 import { computeMetrics, dayInfoOf, dropSolo, dropUntrusted, listCapOf, usualCapOf, finalize, recLabel, recordOf, recBonus, trustCap, yenBonus, scoringConfig, type Metrics, type ScoringConfig } from '../engine/scoring';
 import { windows } from '../engine/sale';
 import { dayIndex } from '../engine/time';
@@ -275,7 +275,8 @@ async function main() {
     const kindOf = new Map(rows.map((r) => [r.id, r.ai ? (JSON.parse(r.ai) as { kind?: string }).kind ?? '' : '']));
     const basis = (it: It) => { const m = it.m, x = m.ev!; return `普段 ${m.usual}円（${m.ub?.how}・${m.ub?.n} 日の中央値、うち Amazon 本体 ${x.own} 日・±10% ${x.in} 日${m.usualCapped ? `・${m.usualCapped} で抑えた` : ''}、履歴 ${m.histDays} 日）`; };
     const facts = (it: It) => { const x = it.m.ev!; return `売れた形跡 30/90/180 日 ${x.d30 ?? '-'}/${x.d90 ?? '-'}/${x.d180 ?? '-'} 回、レビュー ${x.rc ?? '-'} 件・評価 ${x.r ?? '-'}`; };
-    const label = (it: It) => `${it.genre}${kindOf.get(it.id) ? `/${kindOf.get(it.id)}` : ''}${it.fashion ? '・服など' : ''}`;
+    const relief = (it: It) => { const k = soloKind(it); return k === 'brand' ? '【自社ブランド】' : k === 'only' ? '【Amazon 限定】' : ''; };
+    const label = (it: It) => `${relief(it)}${it.genre}${kindOf.get(it.id) ? `/${kindOf.get(it.id)}` : ''}${it.fashion ? '・服など' : ''}`;
     const run = (over: Partial<typeof cur.strong>) => finalize(its, scoringConfig({ ...cur, strong: { ...cur.strong, on: true, ...over } }));
     const f = run({});
     const newS = its.filter((it) => f.get(it.id)!.tier === 'S' && off.get(it.id)!.tier !== 'S');
@@ -285,11 +286,15 @@ async function main() {
     console.log(`STRONG|案（十分な履歴・1 店でも条件つきで S）：十分な履歴 ${its.filter((it) => f.get(it.id)!.strong).length} 件、分布 ${JSON.stringify(dist(f))}、S に新しく ${newS.length}・A に新しく ${newA.length}・S から外れる ${outS.length}、S の割引 最小 ${sr.length ? pct(sr[0]) : '-'} 中央値 ${sr.length ? pct(sr[Math.floor(sr.length / 2)]) : '-'}`);
     for (const it of newS) console.log(`STRONG|  S に #${it.id} ${off.get(it.id)!.tier}→S ${label(it)} 割引 ${pct(it.m.real)} ${basis(it)} ${facts(it)} | ${it.name.slice(0, 30)}`);
     for (const it of newA) console.log(`STRONG|  A に #${it.id} ${off.get(it.id)!.tier}→A ${label(it)} 割引 ${pct(it.m.real)} ${basis(it)} ${facts(it)} | ${it.name.slice(0, 30)}`);
+    // 緩和（自社ブランド 5 件・Amazon 限定 10 件）が無ければ S に届かなかった品
+    const strict = run({ brandReviews: cur.strong.sMinReviews, onlyReviews: cur.strong.sMinReviews });
+    const byRelief = (t: string) => { const xs = its.filter((it) => f.get(it.id)!.tier === t && strict.get(it.id)!.tier !== t && off.get(it.id)!.tier !== t); return `${xs.length} 件（自社ブランド ${xs.filter((it) => soloKind(it) === 'brand').length}・Amazon 限定 ${xs.filter((it) => soloKind(it) === 'only').length}）`; };
+    console.log(`STRONG|緩和で入った品：S ${byRelief('S')}、A ${byRelief('A')}。十分な履歴の品のうち 自社ブランド ${its.filter((it) => f.get(it.id)!.strong && soloKind(it) === 'brand').length}・Amazon 限定 ${its.filter((it) => f.get(it.id)!.strong && soloKind(it) === 'only').length}`);
     for (const it of outS) console.log(`STRONG|  S から #${it.id} S→${f.get(it.id)!.tier} 割引 ${pct(it.m.real)} 店 ${it.shops} | ${it.name.slice(0, 30)}`);
     // 十分な履歴の品で、S の条件のどれに引っかかったか
     for (const it of its.filter((x) => f.get(x.id)!.strong && f.get(x.id)!.tier !== 'S')) {
       const x = it.m.ev!, c = cur.strong;
-      const why = [it.m.usualCapped === 'list' || it.m.ub?.cap === 'list' ? '参考価格で抑えた' : '', (x.rc ?? 0) < c.sMinReviews ? `レビュー ${x.rc ?? 0} 件` : '', (x.r ?? 0) < c.sMinRating ? `評価 ${x.r ?? '-'}` : '',
+      const why = [it.m.usualCapped === 'list' || it.m.ub?.cap === 'list' ? '参考価格で抑えた' : '', (x.rc ?? 0) < (soloKind(it) === 'brand' ? c.brandReviews : soloKind(it) === 'only' ? c.onlyReviews : c.sMinReviews) ? `レビュー ${x.rc ?? 0} 件` : '', (x.r ?? 0) < c.sMinRating ? `評価 ${x.r ?? '-'}` : '',
         it.fashion && it.m.real > c.fashionReal && ((x.d90 ?? 0) < c.fashionDrops || (x.rc ?? 0) < c.fashionReviews) ? '服などの 60% 超' : ''].filter(Boolean).join('・') || '総合点・枠';
       console.log(`STRONG|  S に届かない #${it.id} ${f.get(it.id)!.tier} ${label(it)} 割引 ${pct(it.m.real)}：${why}`);
     }
