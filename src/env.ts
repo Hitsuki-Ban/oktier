@@ -18,6 +18,8 @@ export interface Env {
   /** 1 日（UTC）のトークン上限（入力＋出力）。OPENAI_MODEL / OPENAI_MODEL_HARD */
   OPENAI_DAILY_BUDGET?: string;
   OPENAI_DAILY_BUDGET_HARD?: string;
+  /** OpenAI の枠の予約・確定に使う DB。Actions の巡回で本番 D1（HTTP API）を渡す。無ければ DB */
+  AI_BUDGET_DB?: import('./aiBudget').BudgetDb;
   REFRESH_PER_RUN: string;
   /** 毎回優先して取り直す件数（S・アリ付き・A のすぐ下の B・A の上位）。既定 200 */
   PRIORITY_SLOT?: string;

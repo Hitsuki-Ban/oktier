@@ -74,8 +74,8 @@ jobs:
           # Amazon のレビュー数（Keepa rating=1、1 品 +1 トークン）は「十分な履歴」の候補だけ取る（1 時間 30〜60 トークンの見込み）
           CRAWL_KEEPA_RATING: 'candidates'
           CRAWL_YAHOO_CALLS_PER_RUN: ${{ inputs.yahoo_calls || vars.CRAWL_YAHOO_CALLS_PER_RUN || '800' }}
-          # 毎時取り直す優先枠（S 全部・アリ・A のすぐ下の B・A の上位）
-          CRAWL_PRIORITY_SLOT: '225'
+          # 毎時取り直す優先枠（S 全部・アリ・A のすぐ下の B・A の上位）。275 で A まで全部。合計 650 は同じで、増えたぶんは「そのほか」から
+          CRAWL_PRIORITY_SLOT: '275'
           CRAWL_ENRICH_PER_RUN: '60'
           CRAWL_BUILD_LIMIT: '20000'
           D1_WRITES_PER_DAY: '85000'
@@ -88,7 +88,9 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           # enricheval のときだけ使う：6 組（TRAP・実体なし・付属品・Amazon のみ・Yahoo のみ・通常）から各何件
           EVAL_PER_GROUP: '5'
-          EVAL_MODELS: 'gpt-5.6-luna,gpt-6-luna,gpt-6.1-sol'
+          # sol・gpt-6-luna（1M/日の無料枠）は、上限を本番の記録で判定するまで使わない
+          EVAL_MODELS: 'gpt-5.6-luna'
+          CRAWL_OPENAI_MODEL_HARD: ''
           SCORES_WATCH: '121,386,3,220,223,287,282'
           EVAL_IDS: ${{ inputs.eval_ids }}
           EVAL_FRESH: ${{ inputs.eval_fresh || '1' }}

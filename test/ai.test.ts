@@ -143,7 +143,11 @@ describe('作り方', () => {
     const f = vi.fn(async () => reply({ ...base, name: 'Wi-Fi 6 ルーター' }));
     vi.stubGlobal('fetch', f);
     const used: Record<string, number> = {};
-    const a = await enrich('k', bulk, facts, { hard, allow: (m) => m !== hard.model, record: (m, i, o) => { used[m] = (used[m] ?? 0) + i + o; } });
+    const budget = {
+      reserve: async (m: string, est: number) => (m === hard.model ? null : { day: 'd', pool: 'bulk' as const, est, m }),
+      settle: async (t: { m?: string }, i: number, o: number) => { used[t.m!] = (used[t.m!] ?? 0) + i + o; }
+    };
+    const a = await enrich('k', bulk, facts, { hard, budget: budget as never });
     expect(models(f)).toEqual(['gpt-5.6-luna', 'gpt-5.6-luna']);
     expect(a).toMatchObject({ name: '', confidence: 'low' });
     expect(used).toEqual({ 'gpt-5.6-luna': 2 * 1280 });
@@ -152,7 +156,7 @@ describe('作り方', () => {
     await enrich('k', bulk, facts, { hard });
     expect(models(f)).toEqual(['gpt-5.6-luna', 'gpt-6.1-sol', 'gpt-5.6-luna']);
     f.mockClear();
-    expect(await enrich('k', bulk, facts, { hard, allow: () => false })).toBeNull();
+    expect(await enrich('k', bulk, facts, { hard, budget: { reserve: async () => null, settle: async () => {} } })).toBeNull();
     expect(f).not.toHaveBeenCalled();
   });
 

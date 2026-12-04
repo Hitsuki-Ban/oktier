@@ -134,7 +134,14 @@ function patchCard(x: { card: string; ai: string | null; weak?: string; resale?:
   return JSON.stringify(c);
 }
 
-export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: number, opts: { demo?: boolean; scoring?: ScoringConfig; onPriority?: (p: PriorityLists) => void } = {}): string {
+/** 1 品の欄に足す JSON の断片。top は項目の上の段に（先頭の , 込み）、card は足した後のカード */
+export type TierCodes = (x: { reason: string; short: string; ai: string | null }, card: string) => { top: string; card: string };
+
+export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: number, opts: {
+  demo?: boolean; scoring?: ScoringConfig; onPriority?: (p: PriorityLists) => void;
+  /** 多言語のコードを足す（src/i18n/tiers.ts の addCodes）。エンジンはドメインの表を知らないので外から渡す */
+  codes?: TierCodes;
+} = {}): string {
   const parsed = rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics }));
   const fin = finalize(parsed.map((r) => ({
     id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly
@@ -145,9 +152,10 @@ export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: 
   for (const t of ORDER) {
     for (const x of interleave(items.filter((i) => i.tier === t)).slice(0, CAP[t])) {
       const ax = [x.D, x.m.Q, x.m.P, x.V].map(Math.round);
-      const card = patchCard(x);
+      const code = opts.codes ? opts.codes(x, patchCard(x)) : { top: '', card: patchCard(x) };
+      const card = code.card;
       parts.push(
-        `{"t":"${t}","s":${Math.round(x.S)},"why":${JSON.stringify(x.reason)},"w":${JSON.stringify(x.short)},"ax":[${ax}],"ser":${JSON.stringify(x.ser)},"v":${x.votes},"vr":${x.virtual ? 1 : 0},"c":${card},"ai":${x.ai ?? 'null'}}`
+        `{"t":"${t}","s":${Math.round(x.S)},"why":${JSON.stringify(x.reason)},"w":${JSON.stringify(x.short)}${code.top},"ax":[${ax}],"ser":${JSON.stringify(x.ser)},"v":${x.votes},"vr":${x.virtual ? 1 : 0},"c":${card},"ai":${x.ai ?? 'null'}}`
       );
     }
   }

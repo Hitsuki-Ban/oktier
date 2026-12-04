@@ -7,6 +7,8 @@ import {
   mergeEvent, nowSec, windows, type BuildRow, type PriorityLists, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
+import { d1Budget, makeBudget, type AiBudget, type BudgetDb, type Pool } from './aiBudget';
+import { addCodes } from './i18n/tiers';
 import { num } from './env';
 import { chunk, type Job } from './jobs';
 import { redact, SkipError } from './lib/http';
@@ -363,32 +365,19 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   await env.DB.batch(stmts);
 }
 
-/** UTC の日付（OpenAI の無料枠は 00:00 UTC に戻る） */
-const utcDay = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
-
-/** AI 補足のモデルと、1 日（UTC）のトークン上限の判定・記録 */
-export function aiRoutes(env: Env): { bulk: Route; hard?: Route; budget: Pick<EnrichOptions, 'allow' | 'record'>; limits: Record<string, number> } {
+const budgets = new WeakMap<object, AiBudget>();
+/** AI 補足のモデルと、1 日（UTC）の枠（src/aiBudget.ts）。枠は本番 D1（Actions では env.AI_BUDGET_DB）で予約・確定する */
+export function aiRoutes(env: Env): { bulk: Route; hard?: Route; budget: AiBudget; limits: Record<Pool, number>; budgetDb: BudgetDb } {
   const effort = (env.OPENAI_EFFORT || 'low') as Effort;
   const bulk: Route = { model: env.OPENAI_MODEL, effort };
   // 強いモデルは none を受け付けないことがあるので、作り直しは少なくとも low
   const hard: Route | undefined = env.OPENAI_MODEL_HARD ? { model: env.OPENAI_MODEL_HARD, effort: effort === 'none' ? 'low' : effort } : undefined;
-  const limits: Record<string, number> = { [bulk.model]: num(env.OPENAI_DAILY_BUDGET, 9_000_000) };
-  if (hard) limits[hard.model] = num(env.OPENAI_DAILY_BUDGET_HARD, 900_000);
-  return {
-    bulk, hard, limits,
-    budget: {
-      allow: async (model) => {
-        const r = await env.DB.prepare('SELECT input + output AS n FROM ai_usage WHERE day = ? AND model = ?')
-          .bind(utcDay(nowSec()), model).first<{ n: number }>();
-        return (r?.n ?? 0) < (limits[model] ?? Infinity);
-      },
-      record: async (model, input, output) => {
-        await env.DB.prepare(
-          'INSERT INTO ai_usage (day, model, calls, input, output) VALUES (?, ?, 1, ?, ?) ON CONFLICT(day, model) DO UPDATE SET calls = calls + 1, input = input + excluded.input, output = output + excluded.output'
-        ).bind(utcDay(nowSec()), model, input, output).run();
-      }
-    }
-  };
+  // hard 枠 = gpt-6.1-sol＋gpt-6-luna（無料 1M/日）、bulk 枠 = gpt-5.6-luna（無料 10M/日）
+  const limits: Record<Pool, number> = { hard: num(env.OPENAI_DAILY_BUDGET_HARD, 800_000), bulk: num(env.OPENAI_DAILY_BUDGET, 8_000_000) };
+  const budgetDb = env.AI_BUDGET_DB ?? d1Budget(env.DB);
+  let budget = budgets.get(budgetDb);
+  if (!budget) { budget = makeBudget(budgetDb, limits); budgets.set(budgetDb, budget); }
+  return { bulk, hard, budget, limits, budgetDb };
 }
 
 async function enrichProduct(env: Env, productId: number) {
@@ -399,7 +388,7 @@ async function enrichProduct(env: Env, productId: number) {
   const card = JSON.parse(p.card);
   const { bulk, hard, budget } = aiRoutes(env);
   const guess = domainFrom(env).classify?.({ title: p.title, leaf: p.leaf_genre, ai: null });
-  const info = await enrich(env.OPENAI_API_KEY, bulk, factsOf(p, card), { hard, guess, ...budget });
+  const info = await enrich(env.OPENAI_API_KEY, bulk, factsOf(p, card), { hard, guess, budget });
   if (!info) return;
   // 検査に通らなかった（name が空）ときは、元の商品名に戻す
   card.n = info.name || p.title;
@@ -495,7 +484,7 @@ export async function buildAndStore(env: Env) {
 
   // まだ 1 件も無いうち（最初の取得前）は書き込まず、デモデータを出したままにする
   let prio: PriorityLists | null = null;
-  const tiersJson = results.length ? buildTiers(results, sale, now, { scoring: scoringOf(d), onPriority: (p) => { prio = p; } }) : null;
+  const tiersJson = results.length ? buildTiers(results, sale, now, { scoring: scoringOf(d), codes: addCodes, onPriority: (p) => { prio = p; } }) : null;
   if (tiersJson) await env.KV.put('tiers', tiersJson);
   // 次の巡回で優先して取り直す品（S・A・A のすぐ下の B）。値段が同じなら書き込みは増えないよう、中身が変わったときだけ書く。
   // 画面の Tier と食い違わないよう、取り直しのやり方（REFRESH_MODE）や組み立ての出どころ（巡回・管理用の組み立て）にかかわらず毎回そろえる
@@ -518,7 +507,7 @@ export async function buildAndStore(env: Env) {
     ).bind(now - 86400, now - 30 * 86400, env.OPENAI_MODEL, env.OPENAI_MODEL_HARD || env.OPENAI_MODEL, PROMPT_VERSION, num(env.ENRICH_PER_RUN, 20)).all<{ id: number }>();
     // 今日の上限を超えていれば、00:00 UTC まで AI 補足を積まない
     const { bulk, budget } = aiRoutes(env);
-    if (await budget.allow!(bulk.model)) await sendAll(env, need.map((r): Job => ({ type: 'enrich', productId: r.id })));
+    if (await budget.open(bulk.model)) await sendAll(env, need.map((r): Job => ({ type: 'enrich', productId: r.id })));
   }
   return { items: results.length, sale: sale?.name ?? null };
 }

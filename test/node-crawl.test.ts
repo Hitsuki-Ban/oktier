@@ -194,3 +194,4 @@ describe('優先度つきの取り直し', () => {
     expect(old.mode).toBe('legacy');
   });
 });
+
