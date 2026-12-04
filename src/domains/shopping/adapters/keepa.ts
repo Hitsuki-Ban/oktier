@@ -6,7 +6,7 @@ import { ApiError, getJson } from '../../../lib/http';
 import { NO_BRAND } from '../../../ai';
 import type { Detail, DetailKey } from '../../../engine/types';
 import { usage } from '../usage';
-import { PAST, type Offer, type PastDay, type ShopAdapter } from './types';
+import { PAST, type AmzStats, type Offer, type PastDay, type ShopAdapter } from './types';
 
 const DOMAIN_JP = 5;
 const HISTORY_DAYS = 120;
@@ -19,7 +19,7 @@ interface KeepaProduct {
   asin?: string;
   title?: string;
   csv?: (number[] | null)[];   // 0: Amazon 本体, 1: マーケットプレイス新品, 4: 参考価格（円）, 11: 新品の出品者数
-  stats?: { current?: number[] };
+  stats?: { current?: number[]; salesRankDrops30?: number; salesRankDrops90?: number; salesRankDrops180?: number };
   eanList?: string[];
   imagesCSV?: string;           // 画像のファイル名（カンマ区切り）
   // 商品の事実（/product に最初から入っている。トークンは増えない）
@@ -142,6 +142,17 @@ export function keepaDaily(p: KeepaProduct, now: number, days = HISTORY_DAYS): P
   return out;
 }
 
+/** 売れた形跡（売れ筋順位の下がった回数）とレビュー数（rating=1 のときだけ csv[17] が来る）。追加のトークンはかからない */
+export function keepaEvidence(p: KeepaProduct): AmzStats {
+  const s = p.stats ?? {};
+  const n = (v: number | undefined) => (typeof v === 'number' && v >= 0 ? v : undefined);
+  const rc = p.csv?.[17];
+  return {
+    d30: n(s.salesRankDrops30), d90: n(s.salesRankDrops90), d180: n(s.salesRankDrops180),
+    ...(rc?.length ? { rc: lastValue(rc) ?? 0 } : {})
+  };
+}
+
 /** トークンの残りを覚えておく場所（D1 など）。無ければ毎回呼ぶ */
 export interface TokenStore { get(): Promise<string | null>; set(v: string): Promise<void> }
 
@@ -163,6 +174,8 @@ export class KeepaAdapter implements ShopAdapter {
     private missDays = MISS_DAYS,
     private dealUrl = url.replace(/\/product$/, '/deal')
   ) {}
+  /** rating=1 を付けて、レビュー数（csv[17]）も取る。データが古い品で 1 トークン増えることがある */
+  withRating = false;
 
   /** いま使えそうなトークン数（前回の応答の残り＋その後の補充分）。分からなければ Infinity */
   async available(now = Date.now()): Promise<number> {
@@ -230,6 +243,7 @@ export class KeepaAdapter implements ShopAdapter {
     if (missed && missed > Date.now() / 1000 - this.missDays * 86400) return undefined; // 最近 Amazon に無かった
     if ((await this.available()) < this.reserve) return undefined; // トークン切れ：今回は Amazon を飛ばす
     const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), code: jan, stats: '90', history: '1', days: String(HISTORY_DAYS) });
+    if (this.withRating) q.set('rating', '1');
     const data = await this.call<KeepaResp>(`${this.url}?${q}`);
     const p = data.products?.[0];
     if (!p?.asin) await this.misses?.add(jan, Math.floor(Date.now() / 1000)).catch(() => undefined);
@@ -263,6 +277,7 @@ export class KeepaAdapter implements ShopAdapter {
       detail: keepaDetail(p),
       jan,
       past,
+      amz: keepaEvidence(p),
       // 入数が 2 以上なら、まとめ売りとして別に比べる（-1 や 0 は不明）
       qty: Math.max(p.numberOfItems ?? 0, p.packageQuantity ?? 0) > 1 ? Math.max(p.numberOfItems ?? 0, p.packageQuantity ?? 0) : undefined
     }];

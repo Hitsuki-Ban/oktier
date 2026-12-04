@@ -31,6 +31,13 @@ export interface ScoringConfig {
    * 2 店以上でも、相場から marketOnlyMaxReal より安い物は同じく根拠が弱いとみなす
    */
   weak: { on: boolean; spread: number; marketSoloMaxReal: number; marketSoloB?: boolean };
+  /**
+   * 十分な履歴（Amazon だけの品でも S・A の候補にする）。すべて満たす品だけ：
+   *  普段が履歴（win・stable）から、履歴 minDays 日以上、比べる期間のうち Amazon 本体（Keepa csv[0]）の日が minOwn 以上で、
+   *  その日の価格が普段の ±10% に minStab 以上入る、比べる期間に売れた形跡（Keepa の売れ筋順位の下がった回数・90 日）が minDrops 以上、
+   *  Keepa のレビュー数が minReviews 以上、本・音楽 CD ではない
+   */
+  strong: { on: boolean; minDays: number; minOwn: number; minStab: number; minDrops: number; minReviews: number; minWindow: number };
   /** この振れ幅（普段価格比）より値動きが小さい品目は「過去の中での位置」を軽く扱う */
   flatSpread: number;
   labels: { old: string; new: string };
@@ -46,6 +53,7 @@ export const DEFAULT_SCORING: ScoringConfig = {
   marketOnlyMinReal: 0.15,
   marketOnlyMaxReal: 0.5,
   weak: { on: true, spread: 2.5, marketSoloMaxReal: 0.3, marketSoloB: true },
+  strong: { on: true, minDays: 90, minOwn: 0.8, minStab: 0.7, minDrops: 5, minReviews: 1, minWindow: 21 },
   flatSpread: 0.15,
   labels: { old: '旧モデル（後継機あり）', new: '最新モデル' }
 };
@@ -61,6 +69,7 @@ export function scoringConfig(over: Partial<ScoringConfig> = {}): ScoringConfig 
     trap: { ...d.trap, ...over.trap },
     bonus: { ...d.bonus, ...over.bonus },
     weak: { ...d.weak, ...over.weak },
+    strong: { ...d.strong, ...over.strong },
     labels: { ...d.labels, ...over.labels }
   };
 }
@@ -110,7 +119,12 @@ export interface Metrics {
   trend: string;
   /** 最安の記録（今の価格より安い日が、どれだけ前まで無いか）。記録が短い・割引が小さいときは無し */
   rec?: Rec;
+  /** Amazon（Keepa）の裏付け。assess が Keepa の応答から付ける */
+  ev?: AmzEvidence;
 }
+/** 比べる期間の日数 n、うち Amazon 本体の日 own、その日が普段の ±10% に入った日 in、
+ *  売れ筋順位の下がった回数（30・90・180 日）、レビュー数（Keepa。取っていなければ無し） */
+export interface AmzEvidence { n: number; own: number; in: number; d30?: number; d90?: number; d180?: number; rc?: number }
 
 /**
  * 最安の記録。since = 今の価格より安い日が最後にあった日から何日か。
@@ -335,8 +349,17 @@ export interface Scored {
   shops?: number;
   /** 定価で売る品（本・音楽 CD）。相場基準の「割引」は値下げではないので 0 として扱う */
   resale?: boolean;
-  /** Keepa の履歴が十分（長さ・安定・Amazon 本体）。1 店だけでも S の候補にする */
+  /** Keepa の履歴が十分（長さ・安定・Amazon 本体・売れた形跡）。1 店だけでも S の候補にする（finalize が strongOf で決める） */
   strong?: boolean;
+}
+
+/** 十分な履歴か（cfg.strong の条件をすべて満たすか）。本・音楽 CD（resale）は対象外 */
+export function strongOf(it: Pick<Scored, 'm' | 'shops' | 'resale'>, cfg: ScoringConfig = DEFAULT_SCORING): boolean {
+  const c = cfg.strong, m = it.m, e = m.ev;
+  if (!c.on || !e || it.resale || (it.shops ?? 1) >= 2 || m.trap || m.usualSrc !== 'history') return false;
+  if (m.ub?.how !== 'win' && m.ub?.how !== 'stable') return false;
+  return m.histDays >= c.minDays && e.n >= c.minWindow && e.own >= e.n * c.minOwn && e.in >= e.own * c.minStab
+    && (e.d90 ?? 0) >= c.minDrops && (e.rc ?? 0) >= c.minReviews;
 }
 
 /**
@@ -360,6 +383,8 @@ export interface Final {
   /** 定価で売る品で、相場との差を割引として扱わなかった */
   resale?: boolean;
   weak?: WeakKind;
+  /** 十分な履歴（Amazon だけでも S・A の候補にした） */
+  strong?: boolean;
 }
 
 export type WeakKind = 'spread' | 'marketSolo' | 'marketFar';
@@ -403,13 +428,15 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
   // 普段の価格の根拠が弱い品は、割引 0（お得 D 0・最安の記録なし）として採点する
   const weakOf = new Map<number, WeakKind>();
   const resaleOf = new Set<number>();
-  const plain = items.map((it) => {
+  const plain = items.map((it0) => {
+    const strong = strongOf(it0, cfg);
+    const it = strong ? { ...it0, strong, reviews: Math.max(it0.reviews, it0.m.ev?.rc ?? 0) } : { ...it0, strong: false };
     if (it.resale && it.m.usualSrc === 'market' && it.m.real > 0) {
       resaleOf.add(it.id);
       const { rec: _rec, ...rest } = it.m;
       return { ...it, m: { ...rest, real: 0, D: 0 } };
     }
-    const k = weakEvidence(it, cfg);
+    const k = it.strong ? null : weakEvidence(it, cfg);
     if (!k) return it;
     weakOf.set(it.id, k);
     const { rec: _rec, ...rest } = it.m;
@@ -455,7 +482,7 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
       : tier !== 'T' && it.virtual ? 'サービス・チャージ類（物の値下げではない）'
       : tier !== 'T' && it.accessory ? '特定の製品向けの付属品'
       : reasonOf(it.raw, it.ser, tier, it.reviews, cfg);
-    out.set(it.id, { V, S, D: it.m.D, tier, reason, short: shortReason(reason), ...(weak ? { weak } : {}), ...(resale ? { resale } : {}) });
+    out.set(it.id, { V, S, D: it.m.D, tier, reason, short: shortReason(reason), ...(weak ? { weak } : {}), ...(resale ? { resale } : {}), ...(it.strong ? { strong: true } : {}) });
   }
   return out;
 }

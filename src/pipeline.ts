@@ -236,6 +236,14 @@ export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected,
     rating: col.rating, reviews: col.reviews, rank, rankPrev,
     windows: windows(sale, today, sale ? dayIndex(sale.start) : undefined)
   }, scoringOf(d));
+  // Amazon（Keepa）の裏付け：比べる期間のうち Amazon 本体の価格があった日と、その日が普段の ±10% に入ったか（十分な履歴の判定に使う）
+  if (col.amz && m.ub?.from !== undefined && m.ub.to !== undefined) {
+    const own = new Set(col.amz.ownDays.map(dayIndex));
+    const win = hist.filter(([x]) => x >= m.ub!.from! && x <= m.ub!.to!);
+    const ownWin = win.filter(([x]) => own.has(x));
+    const { ownDays: _o, ...st } = col.amz;
+    m.ev = { n: win.length, own: ownWin.length, in: ownWin.filter(([, v]) => Math.abs(v / m.usual - 1) <= 0.1).length, ...st };
+  }
   const ai = p.ai ? (JSON.parse(p.ai) as { name?: string; desc?: string; kind?: string }) : null;
   const rootGenre = p.root_genre ?? col.rootGenre ?? 'その他';
   const card = makeCard({

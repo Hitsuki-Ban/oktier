@@ -7,6 +7,8 @@ export type ShopKey = 'r' | 'y' | 'a';
 /** 過去の 1 日の価格の出どころ（Offer.past を参照） */
 export const PAST = { own: 0, sellerOk: 1, sellerWeak: 2, drop: 3 } as const;
 export type PastDay = [number, number] | [number, number, number];
+/** 売れ筋順位の下がった回数（30・90・180 日）と、レビュー数（取ったときだけ） */
+export interface AmzStats { d30?: number; d90?: number; d180?: number; rc?: number }
 
 /** ある出品 1 件 */
 export interface Offer {
@@ -39,6 +41,8 @@ export interface Offer {
   weak?: boolean;
   /** 商品の事実（ブランド・型番・特徴など。出どころ付き） */
   detail?: Detail;
+  /** Amazon（Keepa）の売れた形跡とレビュー数 */
+  amz?: AmzStats;
   /** 何個分か（データ源が数を持つとき。無ければ商品名から読む） */
   qty?: number;
 }

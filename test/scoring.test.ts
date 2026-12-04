@@ -479,3 +479,37 @@ describe('Keepa の履歴が十分な 1 店の品', () => {
     expect(capTier('S', { m: { ...m, usualSrc: 'market' }, shops: 1, strong: true })).toBe('B');
   });
 });
+
+import { strongOf } from '../src/engine/scoring';
+describe('十分な履歴（strongOf）', () => {
+  const ev = { n: 40, own: 38, in: 34, d30: 3, d90: 8, d180: 15, rc: 12 };
+  const m = { usual: 10000, usualSrc: 'history', ub: { how: 'win', n: 40, from: 1, to: 40 }, low: 5000, high: 20000, histDays: 120, real: 0.3, D: 95, Q: 80, P: 60, trap: null, trend: '', ev } as Metrics;
+  it('Amazon 本体の日が多く、安定し、売れていて、レビューがあれば十分', () => {
+    expect(strongOf({ m, shops: 1 })).toBe(true);
+  });
+  it('どれか 1 つでも欠ければ十分ではない', () => {
+    expect(strongOf({ m: { ...m, ev: { ...ev, d90: 2 } }, shops: 1 })).toBe(false);          // 売れた形跡が少ない
+    expect(strongOf({ m: { ...m, ev: { ...ev, d90: undefined } }, shops: 1 })).toBe(false);   // 売れた形跡が分からない
+    expect(strongOf({ m: { ...m, ev: { ...ev, rc: 0 } }, shops: 1 })).toBe(false);            // Keepa でもレビュー 0
+    expect(strongOf({ m: { ...m, ev: { ...ev, rc: undefined } }, shops: 1 })).toBe(false);    // レビュー数を取っていない
+    expect(strongOf({ m: { ...m, ev: { ...ev, own: 20 } }, shops: 1 })).toBe(false);          // Amazon 本体の日が少ない（出品者価格が多い）
+    expect(strongOf({ m: { ...m, ev: { ...ev, in: 20 } }, shops: 1 })).toBe(false);           // 本体の価格が普段から外れている
+    expect(strongOf({ m: { ...m, ev: { ...ev, n: 14 } }, shops: 1 })).toBe(false);            // 比べる期間が短い
+    expect(strongOf({ m: { ...m, histDays: 80 }, shops: 1 })).toBe(false);
+    expect(strongOf({ m, shops: 1, resale: true })).toBe(false);                             // 本・音楽 CD
+    expect(strongOf({ m, shops: 2 })).toBe(false);                                           // 2 店以上は今までどおり
+    expect(strongOf({ m: { ...m, ub: { how: 'all', n: 40 } }, shops: 1 })).toBe(false);
+    expect(strongOf({ m: { ...m, ev: undefined }, shops: 1 })).toBe(false);
+  });
+  it('十分な品は Keepa のレビュー数で「レビュー 0 件は B まで」を判断し、spread も外す。売れた形跡が無ければ spread のまま', () => {
+    const base = { genre: 'g', ser: null, reviews: 0, shops: 1 };
+    const others = Array.from({ length: 60 }, (_, i) => ({ ...base, id: 100 + i, shops: 2, reviews: 10, m: { ...m, ev: undefined, real: 0.1, D: 40 + (i % 5) } }));
+    const f = finalize([{ ...base, id: 1, m }, { ...base, id: 2, m: { ...m, ev: { ...ev, d90: 1 } } }, ...others] as never);
+    expect(f.get(1)!.strong).toBe(true);
+    expect(f.get(1)!.weak).toBeUndefined();
+    expect(['S', 'A']).toContain(f.get(1)!.tier);
+    expect(f.get(2)!.strong).toBeUndefined();
+    expect(f.get(2)!.weak).toBe('spread');
+    expect(weakEvidence({ m: { ...m, ev: { ...ev, d90: 1 } }, reviews: 0, shops: 1 })).toBe('spread');
+  });
+});

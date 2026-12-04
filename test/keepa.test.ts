@@ -105,3 +105,13 @@ describe('Amazon に無い JAN は 7 日（設定で変更可）呼ばない', (
     expect(f).toHaveBeenCalledTimes(2);
   });
 });
+
+import { keepaEvidence } from '../src/domains/shopping/adapters/keepa';
+describe('Keepa の売れた形跡とレビュー数', () => {
+  it('stats の salesRankDrops と csv[17] の最後の値を取る。csv[17] が無ければレビュー数は無し', () => {
+    const csv: (number[] | null)[] = [];
+    csv[17] = [100, 3, 200, 7];
+    expect(keepaEvidence({ stats: { salesRankDrops30: 2, salesRankDrops90: 9, salesRankDrops180: -1 }, csv })).toEqual({ d30: 2, d90: 9, d180: undefined, rc: 7 });
+    expect(keepaEvidence({ stats: { salesRankDrops90: 0 } })).toEqual({ d30: undefined, d90: 0, d180: undefined });
+  });
+});

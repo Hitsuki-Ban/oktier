@@ -37,6 +37,8 @@ export interface Env {
   KEEPA_API_KEY?: string;
   KEEPA_RESERVE?: string;
   KEEPA_MISS_DAYS?: string;
+  /** '1' なら Keepa でレビュー数（rating=1）も取る */
+  KEEPA_RATING?: string;
   DISCOVER_WORDS_PER_GENRE?: string;
   /** 目玉枠（Keepa Deals）で 1 回に取り込む数。0 で止める */
   DEALS_PER_RUN?: string;

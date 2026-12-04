@@ -25,6 +25,8 @@ export interface ShoppingConfig {
   keepaMisses?: MissStore;
   /** Amazon に無かった JAN を何日呼ばないか */
   keepaMissDays?: number;
+  /** Keepa でレビュー数（rating=1）も取る */
+  keepaRating?: boolean;
   /** 1 回の巡回で Yahoo! を呼ぶ上限（無ければ上限なし） */
   yahooMaxCalls?: number;
   /** 楽天なしの探索で、1 ジャンル 1 回に使う検索語の数 */
@@ -49,6 +51,7 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
     : undefined;
   const yahoo = c.yahooClientId ? new YahooAdapter({ clientId: c.yahooClientId, searchUrl: c.yahooSearchUrl, shippingEstimate: c.shippingEstimate }) : undefined;
   const keepa = c.keepaApiKey ? new KeepaAdapter(c.keepaApiKey, c.keepaTokens, c.keepaReserve, c.keepaUrl || undefined, c.keepaMisses, c.keepaMissDays) : undefined;
+  if (keepa && c.keepaRating) keepa.withRating = true;
   if (c.yahooMaxCalls) usage.yahoo.max = c.yahooMaxCalls;
   const shops = [yahoo, rakuten, keepa].filter((a): a is NonNullable<typeof a> => !!a) as ShopAdapter[];
 
