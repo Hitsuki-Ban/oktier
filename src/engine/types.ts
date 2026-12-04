@@ -97,6 +97,8 @@ export interface Domain {
   resolve(c: Candidate): Promise<{ key: string; title: string } | undefined>;
   /** ID から売り手ごとの価格などを集める */
   collect(key: string): Promise<Collected>;
+  /** この後 collect する ID をまとめて先に取っておく（1 回の呼び出しで済ませる。無くてもよい） */
+  prefetch?(keys: string[]): Promise<void>;
   /** セールの名前（手がかりの出どころと開始時刻から） */
   saleName(source: string | null, start: number): string;
   /** スコアの調整（評価の尺度が違うドメインなど） */

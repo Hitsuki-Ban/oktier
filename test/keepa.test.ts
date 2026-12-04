@@ -105,3 +105,37 @@ describe('Amazon に無い JAN は 7 日（設定で変更可）呼ばない', (
     expect(f).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('Keepa をまとめて取る', () => {
+  it('JAN をまとめて 1 回で取り、その後の取得では呼ばない。無かった JAN は覚える。1 件 1 トークンのまま', async () => {
+    vi.useFakeTimers({ now: now * 1000 });
+    const urls: string[] = [];
+    const prod = (asin: string, ean: string, price: number) => ({ asin, title: asin, eanList: [ean], csv: [[km(now - 30 * 86400), price]], stats: { current: [price] } });
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => {
+      urls.push(String(u));
+      return new Response(JSON.stringify({ tokensLeft: 500, refillRate: 20, tokensConsumed: 3, products: [prod('B0000000B', '4900000000002', 2000), prod('B0000000A', '4900000000001', 1000)] }));
+    }));
+    const seen = new Map<string, number>();
+    const misses = { checkedAt: async (j: string) => seen.get(j) ?? null, add: async (j: string, at: number) => { seen.set(j, at); } };
+    const k = new KeepaAdapter('k', undefined, 5, 'https://keepa.example/product', misses);
+    expect(await k.prefetch(['4900000000001', '4900000000002', '4900000000003'])).toBe(3);
+    expect(urls).toHaveLength(1);
+    expect(new URL(urls[0]).searchParams.get('code')).toBe('4900000000001,4900000000002,4900000000003');
+    expect((await k.offersByJan('4900000000001'))[0]?.price).toBe(1000); // 返ってきた順ではなく EAN で結び付ける
+    expect((await k.offersByJan('4900000000002'))[0]?.price).toBe(2000);
+    expect(await k.offersByJan('4900000000003')).toEqual([]);
+    expect(urls).toHaveLength(1);
+    expect(seen.has('4900000000003')).toBe(true);
+    // 使った分は消える（次は 1 件ずつ取り直す）
+    await k.offersByJan('4900000000001');
+    expect(urls).toHaveLength(2);
+  });
+  it('トークンが足りなければまとめて取らない', async () => {
+    vi.useFakeTimers({ now: now * 1000 });
+    const f = vi.fn();
+    vi.stubGlobal('fetch', f);
+    const k = new KeepaAdapter('k', { get: async () => JSON.stringify({ left: 3, rate: 0, at: now * 1000 }), set: async () => {} }, 5, 'https://keepa.example/product');
+    expect(await k.prefetch(['4900000000001', '4900000000002'])).toBe(0);
+    expect(f).not.toHaveBeenCalled();
+  });
+});

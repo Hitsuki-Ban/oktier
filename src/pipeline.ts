@@ -67,7 +67,14 @@ export async function runJob(env: Env, job: Job) {
     case 'discover': return discover(env, d, job.genreId, job.visit);
     case 'deals': return deals(env, d);
     case 'resolve': return each('resolve', job.cands, (c) => resolve(env, d, c));
-    case 'refresh': return each('refresh', job.productIds, (id) => refresh(env, d, id));
+    case 'refresh': {
+      if (d.prefetch && job.productIds.length > 1) {
+        const { results } = await env.DB.prepare(`SELECT item_key FROM products WHERE id IN (${job.productIds.map(() => '?').join(',')})`)
+          .bind(...job.productIds).all<{ item_key: string }>();
+        await d.prefetch(results.map((r) => r.item_key));
+      }
+      return each('refresh', job.productIds, (id) => refresh(env, d, id));
+    }
     case 'enrich': return enrichProduct(env, job.productId);
   }
 }
