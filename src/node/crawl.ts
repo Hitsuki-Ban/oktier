@@ -136,6 +136,7 @@ async function main() {
     DEALS_PER_RUN: over('DEALS_PER_RUN'),
     DEALS_PAGES: over('DEALS_PAGES'),
     DEALS_TOKENS: over('DEALS_TOKENS'),
+    KEEPA_RATING: over('KEEPA_RATING'),
     YAHOO_CALLS_PER_RUN: over('YAHOO_CALLS_PER_RUN'),
     ENRICH_PER_RUN: over('ENRICH_PER_RUN'),
     BUILD_LIMIT: over('BUILD_LIMIT'),

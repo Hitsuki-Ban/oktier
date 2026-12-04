@@ -238,20 +238,20 @@ export class KeepaAdapter implements ShopAdapter {
     return out;
   }
 
-  private async product(jan: string): Promise<KeepaProduct | undefined> {
+  private async product(jan: string, rating = false): Promise<KeepaProduct | undefined> {
     const missed = await this.misses?.checkedAt(jan).catch(() => null);
     if (missed && missed > Date.now() / 1000 - this.missDays * 86400) return undefined; // 最近 Amazon に無かった
     if ((await this.available()) < this.reserve) return undefined; // トークン切れ：今回は Amazon を飛ばす
     const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), code: jan, stats: '90', history: '1', days: String(HISTORY_DAYS) });
-    if (this.withRating) q.set('rating', '1');
+    if (this.withRating || rating) q.set('rating', '1');
     const data = await this.call<KeepaResp>(`${this.url}?${q}`);
     const p = data.products?.[0];
     if (!p?.asin) await this.misses?.add(jan, Math.floor(Date.now() / 1000)).catch(() => undefined);
     return p;
   }
 
-  async offersByJan(jan: string): Promise<Offer[]> {
-    const p = await this.product(jan);
+  async offersByJan(jan: string, opts: { rating?: boolean } = {}): Promise<Offer[]> {
+    const p = await this.product(jan, opts.rating);
     if (!p?.asin) return [];
     const past = keepaDaily(p, Math.floor(Date.now() / 1000));
     // 今の価格も本体を主に使う。本体が無く出品者価格だけのときは、参考価格の 1.2 倍以内か出品者が複数なら使い、

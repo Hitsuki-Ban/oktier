@@ -61,7 +61,7 @@ export interface ShopAdapter {
   key: ShopKey;
   name: string;
   /** JAN で同じ商品の出品を集める */
-  offersByJan(jan: string): Promise<Offer[]>;
+  offersByJan(jan: string, opts?: { rating?: boolean }): Promise<Offer[]>;
   /** キーワード検索（JAN 解決用） */
   search?(query: string, limit: number): Promise<Offer[]>;
   /** ジャンル別ランキング（探索用） */

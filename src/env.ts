@@ -41,7 +41,7 @@ export interface Env {
   KEEPA_API_KEY?: string;
   KEEPA_RESERVE?: string;
   KEEPA_MISS_DAYS?: string;
-  /** '1' なら Keepa でレビュー数（rating=1）も取る */
+  /** Keepa でレビュー数（rating=1、1 品 1 トークン増える）も取るか：'1' = すべて、'candidates' = 「十分な履歴」の候補だけ、空 = 取らない */
   KEEPA_RATING?: string;
   DISCOVER_WORDS_PER_GENRE?: string;
   /** 目玉枠（Keepa Deals）で 1 回に取り込む数。0 で止める */

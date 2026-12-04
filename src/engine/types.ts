@@ -98,7 +98,8 @@ export interface Domain {
   /** 候補を、売り手をまたいで同じ物と分かる ID（JAN、ゲームの ID など）に解決する */
   resolve(c: Candidate): Promise<{ key: string; title: string } | undefined>;
   /** ID から売り手ごとの価格などを集める */
-  collect(key: string): Promise<Collected>;
+  /** rating：Amazon のレビュー数も取る（Keepa の rating=1。1 品 1 トークン増える） */
+  collect(key: string, opts?: { rating?: boolean }): Promise<Collected>;
   /** セールの名前（手がかりの出どころと開始時刻から） */
   saleName(source: string | null, start: number): string;
   /** スコアの調整（評価の尺度が違うドメインなど） */

@@ -313,14 +313,21 @@ export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected,
 }
 
 export async function refresh(env: Env, d: Domain, productId: number) {
-  const p = await env.DB.prepare('SELECT id, item_key, title, image, root_genre, leaf_genre, first_seen, hist, ai FROM products WHERE id = ?')
-    .bind(productId).first<ProductRow>();
+  const p = await env.DB.prepare(
+    `SELECT id, item_key, title, image, root_genre, leaf_genre, first_seen, hist, ai,
+            (json_extract(metrics, '$.usualSrc') = 'history' AND json_extract(metrics, '$.real') >= 0.1
+             AND json_array_length(card, '$.sh') = 1 AND json_extract(card, '$.sh[0].k') = 'a') AS cand
+       FROM products WHERE id = ?`)
+    .bind(productId).first<ProductRow & { cand: number | null }>();
   if (!p) return;
   const now = nowSec();
   const today = dayIndex(now);
   const day = jstDay(now);
 
-  const col = await d.collect(p.item_key);
+  // Amazon のレビュー数（Keepa の rating=1、1 品 1 トークン増える）：KEEPA_RATING = 'candidates' なら「十分な履歴」の候補
+  // （Amazon だけ・普段が履歴から・割引 10% 以上）だけ、'1' ならすべて
+  const rating = env.KEEPA_RATING === '1' || (env.KEEPA_RATING === 'candidates' && p.cand === 1 && !isBookGenre(p.root_genre, p.leaf_genre, p.title));
+  const col = await d.collect(p.item_key, { rating });
   if (!col.sellers.length) {
     await env.DB.prepare('UPDATE products SET last_refresh = ? WHERE id = ?').bind(now, p.id).run();
     return;

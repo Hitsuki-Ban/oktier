@@ -127,10 +127,10 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
       return settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
     },
 
-    async collect(jan): Promise<Collected> {
+    async collect(jan, opts = {}): Promise<Collected> {
       // Yahoo! が止まっている回は、Amazon だけの値で上書きしないよう取得ごと飛ばす（Keepa のトークンも使わない）
       if (yahoo && (usage.yahoo.stopped || usage.yahoo.calls >= usage.yahoo.max)) throw new SkipError('Yahoo! が止まっているので価格の取得を飛ばす');
-      const settled = await Promise.allSettled(shops.map((a) => a.offersByJan(jan)));
+      const settled = await Promise.allSettled(shops.map((a) => a.offersByJan(jan, opts)));
       const offers: Offer[] = [];
       const failed: string[] = [];
       settled.forEach((r, i) => (r.status === 'fulfilled'
