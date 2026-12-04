@@ -130,8 +130,8 @@ describe('カードの短い理由', () => {
 });
 
 describe('最安の記録と加点', () => {
-  it('Tier の足切り（SminD・minD）は加点前の D で見る：割引 7% に +9 しても S にしない', () => {
-    const m = { D: 76, Q: 80, trap: null, usualSrc: 'history' as const, real: 0.07 };
+  it('Tier の足切り（SminD・minD）は加点前の D で見る：割引 12% に +9 しても S にしない', () => {
+    const m = { D: 76, Q: 80, trap: null, usualSrc: 'history' as const, real: 0.12 };
     expect(tierOf(m, 85)).toBe('S');           // 加点後の D だけで見ると S
     expect(tierOf(m, 85, undefined, 67)).toBe('A'); // 加点前 67 < SminD 75
     expect(tierOf(m, 85, undefined, 40)).toBe('C'); // 加点前 40 < minD 45
@@ -290,5 +290,15 @@ describe('普段の価格の上限の安全弁', () => {
     const m = computeMetrics(base({ hist, today: 100, now: 12000, nowBody: 12000, usualCap: 9000 }));
     expect(m.usual).toBe(12000);
     expect(m.real).toBe(0);
+  });
+});
+
+describe('S・A に要る実質割引', () => {
+  it('実質割引 10% 未満は、点が高くても B まで（#678 のように割引の無い定番）', () => {
+    const m = { D: 80, Q: 90, trap: null, usualSrc: 'history' as const, real: 0 };
+    expect(tierOf(m, 90)).toBe('B');
+    expect(tierOf({ ...m, real: 0.09 }, 70)).toBe('B');
+    expect(tierOf({ ...m, real: 0.1 }, 90)).toBe('S');
+    expect(tierOf({ ...m, real: 0.12 }, 70)).toBe('A');
   });
 });

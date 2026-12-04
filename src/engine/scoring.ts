@@ -15,7 +15,7 @@ export interface ScoringConfig {
    * - yen：いくら安くなったか（円）。log で効かせ、総合 S に足す。安い品も S に届くよう、上限は小さめ
    */
   bonus: { recAll: number; rec90: number; recMin: number; recMinDays: number; recMinReal: number; yenFrom: number; yenPerDecade: number; yenMax: number };
-  tier: { S: number; SminD: number; A: number; B: number; minQ: number; minD: number; /** S・A に必要なレビュー件数（0 なら見ない） */ minReviews: number };
+  tier: { S: number; SminD: number; A: number; B: number; minQ: number; minD: number; /** S・A に必要なレビュー件数（0 なら見ない） */ minReviews: number; /** S・A に必要な実質割引（普段の価格比） */ minReal: number };
   /** 品質 Q：評価のベイズ平均を floor〜floor+span で 0〜100 に写す。評価の尺度（★5、% など）に合わせる */
   quality: { priorMean: number; priorWeight: number; floor: number; span: number };
   trap: { hikeRatio: number; hikeMinDays: number; hikeMaxShare: number; revertRatio: number; listShown: number; listReal: number };
@@ -32,7 +32,7 @@ export const DEFAULT_SCORING: ScoringConfig = {
   // お得 D を重く。品質 Q は主に minQ（足切り）で効かせ、人気 P は軽く
   weights: { D: 0.5, Q: 0.1, P: 0.1, V: 0.3 },
   bonus: { recAll: 12, rec90: 9, recMin: 3, recMinDays: 30, recMinReal: 0.05, yenFrom: 300, yenPerDecade: 4, yenMax: 8 },
-  tier: { S: 78, SminD: 75, A: 65, B: 50, minQ: 35, minD: 45, minReviews: 1 },
+  tier: { S: 78, SminD: 75, A: 65, B: 50, minQ: 35, minD: 45, minReviews: 1, minReal: 0.1 },
   quality: { priorMean: 4.0, priorWeight: 200, floor: 3.6, span: 1.0 },
   trap: { hikeRatio: 1.1, hikeMinDays: 3, hikeMaxShare: 0.6, revertRatio: 0.97, listShown: 0.3, listReal: 0.05 },
   marketOnlyMinReal: 0.15,
@@ -265,6 +265,8 @@ export function tierOf(m: Pick<Metrics, 'D' | 'Q' | 'trap' | 'usualSrc' | 'real'
   const c = cfg.tier;
   let t: Tier = S >= c.S && gateD >= c.SminD ? 'S' : S >= c.A ? 'A' : S >= c.B ? 'B' : 'C';
   if (m.Q < c.minQ && (t === 'S' || t === 'A')) t = 'B';
+  // 割引がほとんど無い品は、評価が高くても S・A にしない（実質割引 10% 未満は B まで）
+  if (m.real < c.minReal && (t === 'S' || t === 'A')) t = 'B';
   if (gateD < c.minD) t = 'C';
   // 履歴がまだ無い品目は「本物の値下げ」と言い切れないので S にしない（実データで、セット違いの価格が S に入った）。
   // 相場より極端に安いものは、データの食い違いとみなして C に
