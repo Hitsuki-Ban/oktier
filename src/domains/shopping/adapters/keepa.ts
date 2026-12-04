@@ -224,7 +224,41 @@ export class KeepaAdapter implements ShopAdapter {
     return out;
   }
 
+  /** まとめて取った商品（JAN → 商品。null = Amazon に無かった）。1 回使ったら消す */
+  private cache = new Map<string, KeepaProduct | null>();
+
+  /**
+   * 次に取り直す JAN を、1 回の呼び出しでまとめて取っておく（1 件 1 トークンのまま。呼び出しの待ち時間だけ減る）。
+   * 最近 Amazon に無かった JAN は除く。トークンが足りなければ何もしない（その後は 1 件ずつ取る）
+   */
+  async prefetch(jans: string[]): Promise<number> {
+    const nowSec = Date.now() / 1000;
+    const want: string[] = [];
+    for (const j of new Set(jans)) {
+      if (this.cache.has(j)) continue;
+      const missed = await this.misses?.checkedAt(j).catch(() => null);
+      if (missed && missed > nowSec - this.missDays * 86400) continue;
+      want.push(j);
+    }
+    if (want.length < 2 || (await this.available()) < this.reserve + want.length) return 0;
+    const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), code: want.join(','), stats: '90', history: '1', days: String(HISTORY_DAYS) });
+    const data = await this.call<KeepaResp>(`${this.url}?${q}`);
+    const wanted = new Set(want);
+    for (const p of data.products ?? []) {
+      // 返ってくる順は頼らず、商品の EAN の一覧で、頼んだ JAN に結び付ける
+      for (const e of p.eanList ?? []) if (wanted.has(e) && !this.cache.get(e)) this.cache.set(e, p);
+    }
+    for (const j of want) {
+      if (this.cache.get(j)?.asin) continue;
+      this.cache.set(j, null);
+      await this.misses?.add(j, Math.floor(nowSec)).catch(() => undefined);
+    }
+    usage.keepa.batched += want.length;
+    return want.length;
+  }
+
   private async product(jan: string): Promise<KeepaProduct | undefined> {
+    if (this.cache.has(jan)) { const p = this.cache.get(jan); this.cache.delete(jan); return p ?? undefined; }
     const missed = await this.misses?.checkedAt(jan).catch(() => null);
     if (missed && missed > Date.now() / 1000 - this.missDays * 86400) return undefined; // 最近 Amazon に無かった
     if ((await this.available()) < this.reserve) return undefined; // トークン切れ：今回は Amazon を飛ばす

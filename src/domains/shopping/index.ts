@@ -1,6 +1,6 @@
 // 通販ドメイン（日本の通販：楽天市場・Yahoo!ショッピング・Amazon〔Keepa〕）。
 // エンジンの Domain を実装する。Cloudflare の Env には依存せず、設定値だけを受け取る。
-import { SkipError, sleep } from '../../lib/http';
+import { redact, SkipError, sleep } from '../../lib/http';
 import type { Candidate, Collected, Domain } from '../../engine/types';
 import { KeepaAdapter, type MissStore, type TokenStore } from './adapters/keepa';
 import { RakutenAdapter } from './adapters/rakuten';
@@ -114,6 +114,12 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
       const settled = await Promise.allSettled(shops.map((a) => a.offersByJan(jan)));
       return settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
     },
+
+    // Keepa をまとめて 1 回で取っておく。Yahoo! が止まっている回は collect が飛ばすので、取らない（トークンを無駄にしない）
+    prefetch: keepa ? async (jans) => {
+      if (yahoo && (usage.yahoo.stopped || usage.yahoo.calls >= usage.yahoo.max)) return;
+      await keepa.prefetch(jans).catch((e) => console.warn(`Keepa のまとめ取りに失敗（1 件ずつ取る）: ${redact(String(e))}`));
+    } : undefined,
 
     async collect(jan): Promise<Collected> {
       // Yahoo! が止まっている回は、Amazon だけの値で上書きしないよう取得ごと飛ばす（Keepa のトークンも使わない）
