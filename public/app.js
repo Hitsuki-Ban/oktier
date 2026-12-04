@@ -194,7 +194,9 @@ function saveOf(it, best) {
   return s > 0 ? s : 0;
 }
 // 札を押す（ホバー）と「¥x お得」に変わる。金額が出せないときは押せない札
+// 割引が 1% 未満（四捨五入で 0%）なら札を出さない（「-0%」は割引に見えて紛らわしい）
 function offHtml(it, save) {
+  if (off(it.c) < 1) return '';
   const cls = `off ${offLv(it)}`;
   const pct = `<span class="num op">-${off(it.c)}%</span>`;
   if (!save) return `<span class="${cls}" aria-hidden="true">${pct}</span>`;
@@ -207,6 +209,8 @@ function cardHtml(it) {
   const best = bestOf(it);
   const save = saveOf(it, best);
   const trap = it.t === 'T';
+  // TRAP の盛り札。あるときは店名を読めるように「+N店」を省く（店の数は詳細と読み上げに残る）
+  const mori = trap ? moriHtml(c) : '';
   const voted = st.voted.has(c.id);
   const n = votes(it);
   const img = c.img ? `<img src="${safeUrl(c.img)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : TAG;
@@ -222,8 +226,8 @@ function cardHtml(it) {
     <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${ariLabel(n)}" data-tip="巣に保存"><span class="ab">${ANT}<span class="at">アリ</span><span class="an num">${n || ''}</span></span></button>
     <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p></div>
     <div class="pw${st.sv.has(c.id) ? ' sv' : ''}${yen(best.eff).length >= 7 ? ' lp' : ''}">
-      <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}、実質${off(c)}%安い。店舗別の価格と詳しい情報を${open ? '閉じる' : '開く'}">
-        <span class="pt"><small class="sh"><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}</small>${trap ? moriHtml(c) : ''}${save ? `<small class="bl" aria-hidden="true"><span class="blw">普段 <s>${yen(c.usual)}</s></span><b class="bln">${yen(save)} お得</b></small>` : ''}</span>
+      <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}${off(c) >= 1 ? `、実質${off(c)}%安い` : ''}。店舗別の価格と詳しい情報を${open ? '閉じる' : '開く'}">
+        <span class="pt"><small class="sh"><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 && !mori ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}</small>${mori}${save ? `<small class="bl" aria-hidden="true"><span class="blw">普段 <s>${yen(c.usual)}</s></span><b class="bln">${yen(save)} お得</b></small>` : ''}</span>
         ${perOf(c, best.eff) ? `<span class="pu">${perOf(c, best.eff)}</span>` : ''}
         <span class="pb"><b class="num">${yen(best.eff)}</b><span class="osp" aria-hidden="true"></span>${CHEV}</span>
       </button>
