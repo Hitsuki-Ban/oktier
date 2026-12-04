@@ -429,7 +429,7 @@ async function main() {
       };
       const strongOf = (it: (typeof items)[number], minDays: number, minStab: number) => {
         const m = it.m;
-        if (m.usualSrc !== 'history' || m.trap || !['win', 'stable'].includes(m.ub?.how ?? '') || m.histDays < minDays || it.reviews < 1 || !amz.has(it.id)) return false;
+        if (m.usualSrc !== 'history' || m.trap || !['win', 'stable'].includes(m.ub?.how ?? '') || m.histDays < minDays || !amz.has(it.id)) return false;
         const s = stabOf(it); return s.n >= 21 && s.stab >= minStab;
       };
       const solo = items.filter((it) => (it.shops ?? 1) < 2);
@@ -437,14 +437,15 @@ async function main() {
         const c1 = solo.filter((it) => it.m.usualSrc === 'history' && !it.m.trap);
         const c2 = c1.filter((it) => ['win', 'stable'].includes(it.m.ub?.how ?? ''));
         const c3 = c2.filter((it) => it.m.histDays >= 90);
-        const c4 = c3.filter((it) => it.reviews >= 1);
+        const c4 = c3;
         const c5 = c4.filter((it) => amz.has(it.id));
         const c6 = c5.filter((it) => stabOf(it).n >= 21);
         console.log(`SCORES|STRONG 段階 履歴基準 ${c1.length} → win/stable ${c2.length}（how ${JSON.stringify(c1.reduce((o: Record<string, number>, it) => { const k = it.m.ub?.how ?? '-'; o[k] = (o[k] ?? 0) + 1; return o; }, {}))}）→ 90 日 ${c3.length}（histDays 例 ${c2.slice(0, 8).map((it) => it.m.histDays).join(',')}）→ レビュー ${c4.length} → Amazon ${c5.length} → 比べる期間 21 日 ${c6.length}（n 例 ${c5.slice(0, 8).map((it) => `${stabOf(it).n}/${stabOf(it).stab.toFixed(2)}`).join(',')}）`);
       }
       console.log(`SCORES|STRONG 1 店の品 ${solo.length} 件（Amazon あり ${solo.filter((it) => amz.has(it.id)).length}、履歴基準 ${solo.filter((it) => it.m.usualSrc === 'history').length}）`);
       for (const [d, st] of [[60, 0.7], [90, 0.6], [90, 0.7], [90, 0.8], [120, 0.7], [150, 0.7]] as const) {
-        const its = items.map((it) => ({ ...it, strong: (it.shops ?? 1) < 2 && strongOf(it, d, st) }));
+        // Amazon だけの品にはレビュー数が無い（Yahoo! からしか取っていない）。Keepa のレビュー数が入った場合を仮に 1 件以上として数える
+        const its = items.map((it) => { const sg = (it.shops ?? 1) < 2 && strongOf(it, d, st); return { ...it, strong: sg, reviews: sg ? Math.max(it.reviews, 1) : it.reviews }; });
         const f = finalize(its, cur);
         const newS = items.filter((it) => f.get(it.id)!.tier === 'S' && b.get(it.id)!.tier !== 'S');
         const newA = items.filter((it) => f.get(it.id)!.tier === 'A' && !'SA'.includes(b.get(it.id)!.tier));
