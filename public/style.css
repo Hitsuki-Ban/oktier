@@ -359,9 +359,10 @@ button.off:active{transform:scale(.96);transition:transform 80ms var(--e-out)}
 /* 詳細：カードの段のすぐ下に、段の幅いっぱいで開く（grid-auto-flow:dense で、同じ段の残りのカードは上の段に詰まる） */
 .grid{grid-auto-flow:row dense}
 .card.open{border-color:var(--ink);box-shadow:0 4px 0 var(--ink)}
-.dtl{grid-column:1/-1;display:grid;grid-template-rows:1fr;background:var(--bg);border:1.5px solid var(--ink);border-radius:14px;box-shadow:0 4px 0 var(--ink);animation:dtlin 300ms var(--e-snap) both;overflow:hidden}
+.dtl{grid-column:1/-1;display:grid;grid-template-rows:1fr;background:var(--bg);border:1.5px solid var(--ink);border-radius:14px;box-shadow:0 4px 0 var(--ink);animation:dtlin 150ms var(--e-out) both;overflow:hidden}
 .dtl>.sh-in{min-height:0}
-@keyframes dtlin{from{grid-template-rows:0fr;opacity:0}to{grid-template-rows:1fr;opacity:1}}
+/* 開くときは位置と透明度だけ（高さを伸ばすと 1 コマごとにページ全体の配置を計算し直すので、スマホで重い） */
+@keyframes dtlin{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.dtl{animation:none}}
 /* カードの本文（リンク・ボタン以外）を押しても詳細が開く */
 .card{cursor:pointer}
@@ -457,3 +458,6 @@ button.off:active{transform:scale(.96);transition:transform 80ms var(--e-out)}
 .foot a{color:var(--sub)}
 .chip.cat[aria-pressed=true] .num{opacity:1}
 
+/* スマホ：画面の外のカードは描かない（427 枚あると、タップのたびの当たり判定と描画が重い）。
+   カードからはみ出すもの（ホバーの店一覧）は指の端末では出ないので、切れるものは無い */
+@media (hover:none){.card{content-visibility:auto;contain-intrinsic-size:auto 292px}.card.open{content-visibility:visible}}

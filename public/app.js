@@ -504,9 +504,22 @@ function keepPlace(el, redraw) {
   redraw();
   return (after) => { if (before != null && after) scrollBy(0, after.getBoundingClientRect().top - before); };
 }
+// 開け閉めは、#main 全体を描き直さず、押したカード（と前に開いていたカード）と詳細だけを差し替える。
+// 対象のカードが画面に無い（畳んだ C など）ときだけ、全体を描き直す
+function swapDetail(id) {
+  const itemOf = (x) => st.data?.items.find((it) => it.c.id === x);
+  const prev = st.open;
+  const next = prev === id ? null : id;
+  const elOf = (x) => $(`.card[data-id="${x}"]`);
+  if ((prev != null && !elOf(prev)) || (next != null && (!elOf(next) || !itemOf(next)))) { st.open = next; render(); return; }
+  st.open = next;
+  const redraw = (x) => { const el = elOf(x), it = itemOf(x); if (el && it) el.outerHTML = cardHtml(it); };
+  if (prev != null) { $(`#dtl-${prev}`)?.remove(); redraw(prev); }
+  if (next != null) { redraw(next); elOf(next).insertAdjacentHTML('afterend', dtlHtml(itemOf(next))); placeDetail(); }
+}
 function toggleDetail(id) {
   const card = () => $(`.card[data-id="${id}"]`);
-  const fix = keepPlace(card(), () => { st.open = st.open === id ? null : id; render(); });
+  const fix = keepPlace(card(), () => swapDetail(id));
   fix(card());
   const btn = $(`.card[data-id="${id}"] .price`);
   btn?.focus({ preventScroll: true });
@@ -517,15 +530,12 @@ function toggleDetail(id) {
     if (r && (r.top < 0 || r.bottom > innerHeight)) card().scrollIntoView({ block: 'nearest' });
     return;
   }
-  // 開いた：伸び終わってから、詳細が画面の外に出ているときだけ動かす（カードの上端は画面に残す）
-  const settle = () => {
-    const r = dtl.getBoundingClientRect(), c = card()?.getBoundingClientRect();
-    if (r.bottom <= innerHeight) return;
-    const by = Math.min(r.bottom - innerHeight + 8, c ? c.top - 8 : Infinity);
-    if (by > 0) scrollBy({ top: by, behavior: reduced.matches ? 'auto' : 'smooth' });
-  };
-  if (reduced.matches) settle();
-  else dtl.addEventListener('animationend', settle, { once: true });
+  // 開いた：詳細が画面の外に出ているときだけ動かす（カードの上端は画面に残す）。
+  // 開くアニメーションは位置と透明度だけで大きさは最初から決まっているので、終わるのを待たずにすぐ動かす
+  const r = dtl.getBoundingClientRect(), c = card()?.getBoundingClientRect();
+  if (r.bottom <= innerHeight) return;
+  const by = Math.min(r.bottom - innerHeight + 8, c ? c.top - 8 : Infinity);
+  if (by > 0) scrollBy({ top: by, behavior: reduced.matches ? 'auto' : 'smooth' });
 }
 // C の「件を見る」「閉じる」：見出しの位置を保つ。下のほうで閉じて見出しが画面の上に外れていたら、見出しへ戻る
 function toggleFold(btn) {
