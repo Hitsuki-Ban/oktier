@@ -469,3 +469,13 @@ describe('案 A：相場基準・1 店は B まで、定価で売る品の相場
     expect(f.get(2)!.resale).toBeUndefined();
   });
 });
+
+import { capTier } from '../src/engine/scoring';
+describe('Keepa の履歴が十分な 1 店の品', () => {
+  const m = { usual: 1000, usualSrc: 'history', low: 0, high: 0, histDays: 120, real: 0.3, D: 95, Q: 80, P: 60, trap: null, trend: '' } as Metrics;
+  it('strong なら 1 店でも S の候補。そうでなければ今までどおり A まで', () => {
+    expect(capTier('S', { m, shops: 1, strong: true })).toBe('S');
+    expect(capTier('S', { m, shops: 1 })).toBe('A');
+    expect(capTier('S', { m: { ...m, usualSrc: 'market' }, shops: 1, strong: true })).toBe('B');
+  });
+});

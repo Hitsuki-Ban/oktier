@@ -418,6 +418,37 @@ async function main() {
     console.log(`SCORES|件数 ${items.length}（今日 ${dayIndex(now)}）`);
     console.log(`SCORES|前 ${JSON.stringify(dist(a))}`);
     console.log(`SCORES|後 ${JSON.stringify(dist(b))}`);
+    // 案：Keepa の履歴が十分な 1 店の品を S の候補にする（読むだけ）。境界を変えて数える
+    {
+      const amz = new Set((db.db.prepare("SELECT id FROM products WHERE card LIKE '%\"k\":\"a\"%'").all() as { id: number }[]).map((r) => r.id));
+      const stabOf = (it: (typeof items)[number]) => {
+        const ub = it.m.ub; const h = hist.get(it.id) ?? [];
+        if (!ub || ub.from === undefined || ub.to === undefined) return { n: 0, stab: 0 };
+        const days = h.filter(([d]) => d >= ub.from! && d <= ub.to!);
+        return { n: days.length, stab: days.length ? days.filter(([, p]) => Math.abs(p / it.m.usual - 1) <= 0.1).length / days.length : 0 };
+      };
+      const strongOf = (it: (typeof items)[number], minDays: number, minStab: number) => {
+        const m = it.m;
+        if (m.usualSrc !== 'history' || m.trap || !['win', 'stable'].includes(m.ub?.how ?? '') || m.histDays < minDays || it.reviews < 1 || !amz.has(it.id)) return false;
+        const s = stabOf(it); return s.n >= 21 && s.stab >= minStab;
+      };
+      const solo = items.filter((it) => (it.shops ?? 1) < 2);
+      console.log(`SCORES|STRONG 1 店の品 ${solo.length} 件（Amazon あり ${solo.filter((it) => amz.has(it.id)).length}、履歴基準 ${solo.filter((it) => it.m.usualSrc === 'history').length}）`);
+      for (const [d, st] of [[60, 0.7], [90, 0.6], [90, 0.7], [90, 0.8], [120, 0.7], [150, 0.7]] as const) {
+        const its = items.map((it) => ({ ...it, strong: (it.shops ?? 1) < 2 && strongOf(it, d, st) }));
+        const f = finalize(its, cur);
+        const newS = items.filter((it) => f.get(it.id)!.tier === 'S' && b.get(it.id)!.tier !== 'S');
+        const newA = items.filter((it) => f.get(it.id)!.tier === 'A' && !'SA'.includes(b.get(it.id)!.tier));
+        const sr = items.filter((it) => f.get(it.id)!.tier === 'S').map((it) => it.m.real).sort((p, q) => p - q);
+        console.log(`SCORES|STRONG 境界 ${d} 日・安定 ${st * 100}%：十分な履歴 ${its.filter((x) => x.strong).length} 件、分布 ${JSON.stringify(dist(f))}、S に新しく入る ${newS.length} 件（1 店 ${newS.filter((it) => (it.shops ?? 1) < 2).length}）、A に新しく入る ${newA.length} 件、S の割引 最小 ${sr.length ? Math.round(sr[0] * 100) : '-'}% 中央値 ${sr.length ? Math.round(sr[Math.floor(sr.length / 2)] * 100) : '-'}%`);
+        if (d === 90 && st === 0.7) {
+          for (const it of newS) { const s = stabOf(it); console.log(`SCORES|  S に #${it.id} ${b.get(it.id)!.tier}→S 割引 ${Math.round(it.m.real * 100)}% 普段 ${it.m.usual}円（${it.m.ub?.how}、${s.n} 日・安定 ${Math.round(s.stab * 100)}%、履歴 ${it.m.histDays} 日） 店 ${it.shops ?? 1} レビュー ${it.reviews} | ${String(it.name).slice(0, 28)}`); }
+          const outS = items.filter((it) => b.get(it.id)!.tier === 'S' && f.get(it.id)!.tier !== 'S');
+          for (const it of outS) console.log(`SCORES|  S から #${it.id} S→${f.get(it.id)!.tier} 割引 ${Math.round(it.m.real * 100)}% 店 ${it.shops ?? 1} | ${String(it.name).slice(0, 28)}`);
+          for (const it of newA.slice(0, 10)) console.log(`SCORES|  A に #${it.id} ${b.get(it.id)!.tier}→A 割引 ${Math.round(it.m.real * 100)}% | ${String(it.name).slice(0, 28)}`);
+        }
+      }
+    }
     // レビュー 0 件の上限（B 止まり）だけの効き目：上限なしの今の採点と比べる
     const nr = finalize(items, scoringConfig({ ...cur, tier: { ...cur.tier, minReviews: 0 } }));
     const capped = items.filter((it) => it.reviews === 0 && ['S', 'A'].includes(nr.get(it.id)!.tier) && b.get(it.id)!.tier === 'B');

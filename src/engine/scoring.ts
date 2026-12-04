@@ -335,6 +335,8 @@ export interface Scored {
   shops?: number;
   /** 定価で売る品（本・音楽 CD）。相場基準の「割引」は値下げではないので 0 として扱う */
   resale?: boolean;
+  /** Keepa の履歴が十分（長さ・安定・Amazon 本体）。1 店だけでも S の候補にする */
+  strong?: boolean;
 }
 
 /**
@@ -344,12 +346,12 @@ export interface Scored {
  *  - S は価格履歴があり、2 店以上で比べられた物だけ（それ以外は最高 A）
  *  - 普段の価格が相場基準で、1 店だけの物は最高 B（1 店の値段との差は値下げの裏付けにならない）
  */
-export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm'> & { reviews?: number }, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
+export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm' | 'strong'> & { reviews?: number }, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
   if (t === 'T' || t === 'C') return t;
   if ((it.virtual || it.accessory) && (t === 'S' || t === 'A')) return 'B';
   if (it.reviews !== undefined && it.reviews < cfg.tier.minReviews && (t === 'S' || t === 'A')) return 'B';
   if (cfg.weak.marketSoloB !== false && it.m.usualSrc === 'market' && (it.shops ?? 1) <= 1 && (t === 'S' || t === 'A')) return 'B';
-  if (t === 'S' && (it.m.usualSrc !== 'history' || (it.shops ?? 1) < 2)) return 'A';
+  if (t === 'S' && (it.m.usualSrc !== 'history' || ((it.shops ?? 1) < 2 && !it.strong))) return 'A';
   return t;
 }
 export interface Final {
