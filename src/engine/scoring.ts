@@ -61,7 +61,8 @@ export interface MetricsInput {
   now: number;               // 今日の実質最安
   nowBody: number;           // 今日の最安の売り手の本体価格（表示割引の計算用）
   marketMedian?: number;
-  usualCap?: number;         // 普段の価格の上限（usualCapOf）。1 店だけの高い履歴から大きな割引を作らせない
+  usualCap?: number;         // 普段の価格の上限：今日の相場の 1.5 倍（usualCapOf）。1 店だけの高い履歴から大きな割引を作らせない
+  listCap?: number;          // 普段の価格の上限：参考価格（Amazon・Keepa）の 1.2 倍
   regular?: number;
   listPrice?: number;
   rating?: number;
@@ -76,7 +77,8 @@ export interface Trap { kind: 'hike' | 'list'; weeks: number }
 export interface Metrics {
   usual: number;
   usualSrc: 'history' | 'market';
-  usualCapped?: true;        // 普段の価格を相場の上限で抑えた
+  usualCapped?: 'market' | 'list'; // 普段の価格を上限で抑えた（相場の 1.5 倍・参考価格の 1.2 倍）
+  usualStable?: true;        // 今の価格が 21 日以上続いているので、それを普段の価格にした
   low: number;
   high: number;
   histDays: number;
@@ -179,8 +181,14 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
     usualSrc = 'market';
     usual = x.regular ?? x.marketMedian ?? x.now;
   }
-  const usualCapped = !!x.usualCap && usual > x.usualCap;
-  if (usualCapped) usual = x.usualCap!;
+  // 今の価格が ±3% で 21 日以上続いていれば、それが普段の価格（割引ではない）。21 日はプレセールの値下げを消さない長さ
+  const lastDays = past.filter(([d]) => d >= x.today - STABLE_DAYS);
+  const usualStable = lastDays.length >= STABLE_DAYS && lastDays.every(([, p]) => Math.abs(p / x.now - 1) <= STABLE_BAND);
+  if (usualStable) { usual = med([...lastDays.map(([, p]) => p), x.now]); usualSrc = 'history'; }
+  // 普段の価格の上限：今日の相場の 1.5 倍、参考価格の 1.2 倍（低い方）
+  let usualCapped: Metrics['usualCapped'];
+  if (x.usualCap && usual > x.usualCap) { usual = x.usualCap; usualCapped = 'market'; }
+  if (x.listCap && usual > x.listCap) { usual = x.listCap; usualCapped = 'list'; }
 
   const recent = past.filter(([d]) => d >= x.today - 180).map(([, p]) => p);
   const all = [...recent, x.now];
@@ -217,7 +225,8 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
   return {
     usual: Math.round(usual),
     usualSrc,
-    ...(usualCapped ? { usualCapped: true as const } : {}),
+    ...(usualCapped ? { usualCapped } : {}),
+    ...(usualStable ? { usualStable: true as const } : {}),
     low,
     high,
     histDays: past.length,
@@ -361,6 +370,11 @@ export function dropUntrusted(hist: [number, number][], cap: number): { hist: [n
   const kept = hist.filter(([, p]) => p <= cap);
   return { hist: kept, dropped: hist.length - kept.length };
 }
+
+export const STABLE_DAYS = 21;
+export const STABLE_BAND = 0.03;
+export const LIST_CAP_RATIO = 1.2;
+export const listCapOf = (amazonList: number | undefined) => (amazonList && amazonList > 0 ? amazonList * LIST_CAP_RATIO : undefined);
 
 // 普段の価格の上限：今日の複数店の相場（出品 USUAL_CAP_MIN_OFFERS 件以上のときの中央値）の USUAL_CAP_RATIO 倍
 export const USUAL_CAP_RATIO = 1.5;

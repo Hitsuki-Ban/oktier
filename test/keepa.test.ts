@@ -9,19 +9,35 @@ const now = t('2026-12-03T13:00:00+09:00');
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('Keepa の履歴を日ごとの価格に', () => {
-  it('変化点の間は直前の値を引き継ぎ、Amazon 本体と新品の安い方を取る。今日は含めない', () => {
+  const day = (out: ReturnType<typeof keepaDaily>) => new Map(out.map(([s, v, src]) => [new Date((s + 9 * 3600) * 1000).toISOString().slice(0, 10), [v, src ?? 0]]));
+  it('変化点の間は直前の値を引き継ぎ、Amazon 本体を主に使う。今日は含めない', () => {
     const p = { csv: [
       [km(t('2026-11-01T10:00:00+09:00')), 20000, km(t('2026-11-27T00:00:00+09:00')), 15000],
       [km(t('2026-11-20T00:00:00+09:00')), 19000, km(t('2026-11-25T00:00:00+09:00')), -1]
     ] };
-    const d = new Map(keepaDaily(p, now, 40).map(([s, v]) => [new Date((s + 9 * 3600) * 1000).toISOString().slice(0, 10), v]));
+    const d = day(keepaDaily(p, now, 40));
     expect(d.has('2026-10-31')).toBe(false);
-    expect(d.get('2026-11-01')).toBe(20000);
-    expect(d.get('2026-11-22')).toBe(19000);   // 新品の方が安い
-    expect(d.get('2026-11-25')).toBe(20000);   // 新品が在庫切れ（-1）
-    expect(d.get('2026-11-27')).toBe(15000);
-    expect(d.get('2026-12-02')).toBe(15000);
+    expect(d.get('2026-11-01')).toEqual([20000, 0]);
+    expect(d.get('2026-11-22')).toEqual([20000, 0]);   // 出品者の方が安くても本体
+    expect(d.get('2026-11-27')).toEqual([15000, 0]);
+    expect(d.get('2026-12-02')).toEqual([15000, 0]);
     expect(d.has('2026-12-03')).toBe(false);
+  });
+  it('本体が在庫切れの日の出品者価格：1.3 倍超は使わない、参考価格 1.2 倍以内か複数出品者なら裏付けあり、それ以外は裏付けなし', () => {
+    const at = (s: string) => km(t(`${s}T00:00:00+09:00`));
+    const p = { csv: [
+      [at('2026-11-01'), 1000, at('2026-11-10'), -1],
+      [at('2026-11-10'), 1500, at('2026-11-15'), 1250, at('2026-11-20'), 1100],
+      null, null,
+      [at('2026-11-01'), 1000],
+      null, null, null, null, null, null,
+      [at('2026-11-01'), 1, at('2026-11-20'), 3]
+    ] };
+    const d = day(keepaDaily(p, now, 40));
+    expect(d.get('2026-11-05')).toEqual([1000, 0]);
+    expect(d.get('2026-11-12')).toEqual([1500, 3]);  // 本体の直近 1000 の 1.3 倍超
+    expect(d.get('2026-11-16')).toEqual([1250, 2]);  // 1.3 倍以内だが参考価格の 1.2 倍超・出品者 1 人
+    expect(d.get('2026-11-21')).toEqual([1100, 1]);  // 参考価格の 1.2 倍以内
   });
 });
 

@@ -124,6 +124,7 @@ describe('Node での巡回（Worker と同じパイプライン）', () => {
     expect(v.SITE_URL).toBe('https://oktier.hitsuki.space');
     // Worker の cron は crawl.yml の起動（src/dispatch.ts）だけ。巡回そのものはしない
     expect(readFileSync('wrangler.toml', 'utf8')).toMatch(/^crons = \["47 \* \* \* \*"\]$/m);
-    expect(loadPlan(1_800_000_000).map(([t]) => t)).not.toContain('offers_daily');
+    // offers_daily は出品者 1 人の日を見分けるのに直近 30 日だけ読む（読み込み行数を抑える）
+    expect(loadPlan(1_800_000_000).find(([t]) => t === 'offers_daily')?.[1]).toMatch(/^day >= '\d{4}-\d{2}-\d{2}'$/);
   });
 });

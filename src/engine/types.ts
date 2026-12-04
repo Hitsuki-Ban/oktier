@@ -51,6 +51,8 @@ export interface Collected {
   links?: { label: string; url: string }[];
   /** 売り手が持っている過去の日ごとの価格 [日の始まりの UNIX 秒, 価格]。自前の記録が無い日の穴埋めに使う */
   past?: [number, number][];
+  /** 価格の守りの内訳（確かめる用）：過去の日の出どころの日数、今の Amazon の出品者価格を外したか */
+  guard?: { own: number; sellerOk: number; sellerWeakKept: number; dropped: number; sellerDays: number[]; weakNowDropped?: true };
   /** 商品の事実（ブランド・型番・特徴など）。AI 補足の入力にする */
   detail?: Detail;
 }

@@ -3,8 +3,8 @@
 import { enrich, PROMPT_VERSION, type Effort, type EnrichOptions, type Facts, type Route } from './ai';
 import { domainFrom, scoringOf } from './domain';
 import {
-  buildTiers, computeMetrics, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
-  mergeEvent, nowSec, windows, type BuildRow, type Candidate, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
+  buildTiers, computeMetrics, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
+  mergeEvent, nowSec, windows, type BuildRow, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
 import { num } from './env';
@@ -164,7 +164,7 @@ async function resolve(env: Env, d: Domain, c: Candidate) {
   await refresh(env, d, p.id);
 }
 
-interface ProductRow {
+export interface ProductRow {
   id: number; item_key: string; title: string; image: string | null; root_genre: string | null; leaf_genre: string | null;
   first_seen: number; hist: string; ai: string | null;
 }
@@ -173,19 +173,9 @@ async function saleState(env: Env): Promise<SaleState | null> {
   return ((await env.KV.get('sale', 'json')) as SaleState | null) ?? null;
 }
 
-export async function refresh(env: Env, d: Domain, productId: number) {
-  const p = await env.DB.prepare('SELECT id, item_key, title, image, root_genre, leaf_genre, first_seen, hist, ai FROM products WHERE id = ?')
-    .bind(productId).first<ProductRow>();
-  if (!p) return;
-  const now = nowSec();
+/** 価格・普段の価格・採点・カードを出す（書かない）。refresh と、確かめる用の scores モードが使う */
+export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected, now: number) {
   const today = dayIndex(now);
-  const day = jstDay(now);
-
-  const col = await d.collect(p.item_key);
-  if (!col.sellers.length) {
-    await env.DB.prepare('UPDATE products SET last_refresh = ? WHERE id = ?').bind(now, p.id).run();
-    return;
-  }
   const best = col.sellers[0];
   const bestEff = effective(best);
 
@@ -208,13 +198,19 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   // 出品者 1 人・レビューが少ない日の、今日の相場より大きく高い価格も外す（吊り上げで普段や最安の記録を作らせない）
   const offersN = col.sellers.reduce((n, s) => n + s.offersN, 0);
   const usualCap = usualCapOf(col.marketMedian, offersN);
+  let soloDropped = 0;
   if (usualCap) {
     const od = await env.DB.prepare('SELECT day, offers_n, reviews FROM offers_daily WHERE product_id = ? AND day >= ?')
       .bind(p.id, jstDay(now - HIST_DAYS * 86400)).all<{ day: string; offers_n: number | null; reviews: number | null }>();
     const days = dayInfoOf(od.results, dayIndexOfDay);
-    hist = [...dropSolo(hist.slice(0, -1), days, col.marketMedian, offersN, { offers: 1, reviews: col.reviews ?? 0 }).hist, hist[hist.length - 1]];
+    const r = dropSolo(hist.slice(0, -1), days, col.marketMedian, offersN, { offers: 1, reviews: col.reviews ?? 0 });
+    hist = [...r.hist, hist[hist.length - 1]];
+    soloDropped = r.dropped;
   }
   const regular = col.regular && col.regular <= cap ? col.regular : undefined;
+  // 普段の価格は Amazon の参考価格（Keepa）の 1.2 倍まで
+  const amzList = col.sellers.find((s) => s.seller === 'a')?.listPrice;
+  const listCap = listCapOf(amzList && amzList <= cap ? amzList : undefined);
   const listPrice = col.listPrice && col.listPrice <= cap ? col.listPrice : undefined;
 
   const ranks = await env.DB.prepare('SELECT day, MIN(rank) AS rank FROM rank_daily WHERE product_id = ? AND day >= ? GROUP BY day ORDER BY day DESC LIMIT 2')
@@ -225,7 +221,7 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   const sale = await saleState(env);
   const m = computeMetrics({
     hist, today, now: bestEff, nowBody: best.price,
-    marketMedian: col.marketMedian, usualCap, regular, listPrice,
+    marketMedian: col.marketMedian, usualCap, listCap, regular, listPrice,
     rating: col.rating, reviews: col.reviews, rank, rankPrev,
     windows: windows(sale, today, sale ? dayIndex(sale.start) : undefined)
   }, scoringOf(d));
@@ -237,6 +233,24 @@ export async function refresh(env: Env, d: Domain, productId: number) {
     rating: col.rating, reviews: col.reviews, rank, sellers: col.sellers, links: col.links, hist, m, listPrice,
     description: ai?.desc || col.description?.slice(0, 120), packQty: col.packQty
   });
+
+  return { hist, m, card, rootGenre, guard: { trustCap: cap, usualCap, listCap, offersN, solo: soloDropped } };
+}
+
+export async function refresh(env: Env, d: Domain, productId: number) {
+  const p = await env.DB.prepare('SELECT id, item_key, title, image, root_genre, leaf_genre, first_seen, hist, ai FROM products WHERE id = ?')
+    .bind(productId).first<ProductRow>();
+  if (!p) return;
+  const now = nowSec();
+  const today = dayIndex(now);
+  const day = jstDay(now);
+
+  const col = await d.collect(p.item_key);
+  if (!col.sellers.length) {
+    await env.DB.prepare('UPDATE products SET last_refresh = ? WHERE id = ?').bind(now, p.id).run();
+    return;
+  }
+  const { hist, m, card, rootGenre } = await assess(env, d, p, col, now);
 
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare(

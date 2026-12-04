@@ -239,7 +239,7 @@ describe('価格の守り（吊り上げ）', () => {
     hist.push([100, 1000]);
     const m = computeMetrics(base({ hist, today: 100, now: 1000, nowBody: 1000, usualCap: 1500 }));
     expect(m.usual).toBe(1500);
-    expect(m.usualCapped).toBe(true);
+    expect(m.usualCapped).toBe('market');
     expect(m.real).toBeCloseTo(1 / 3);
     expect(computeMetrics(base({ hist, today: 100, now: 1000, nowBody: 1000 })).usualCapped).toBeUndefined();
   });
@@ -257,5 +257,27 @@ describe('価格の守り（吊り上げ）', () => {
   it('offers_daily の行を日ごとにまとめる', () => {
     const m = dayInfoOf([{ day: '2020-01-02', offers_n: 1, reviews: 3 }, { day: '2020-01-02', offers_n: 2, reviews: 10 }], dayIndexOfDay);
     expect(m.get(1)).toEqual({ offers: 3, reviews: 10 });
+  });
+});
+
+import { listCapOf } from '../src/engine/scoring';
+describe('普段の価格（続いている値段・参考価格）', () => {
+  it('±3% で 21 日以上続いている値段は普段の価格（割引にしない）', () => {
+    const hist: [number, number][] = [...Array.from({ length: 40 }, (_, i) => [40 + i, 1300] as [number, number]), ...Array.from({ length: 21 }, (_, i) => [80 + i, 500 + (i % 2) * 5] as [number, number])];
+    hist.push([101, 495]);
+    const m = computeMetrics(base({ hist, today: 101, now: 495, nowBody: 495 }));
+    expect(m.usualStable).toBe(true);
+    expect(m.real).toBeLessThan(0.03);
+    // 20 日だけなら普段は前の高値のまま（プレセールの値下げを消さない）
+    const m2 = computeMetrics(base({ hist: hist.filter(([d]) => d !== 80), today: 101, now: 495, nowBody: 495 }));
+    expect(m2.usualStable).toBeUndefined();
+  });
+  it('普段の価格は参考価格の 1.2 倍まで', () => {
+    expect(listCapOf(698)).toBeCloseTo(837.6);
+    const hist: [number, number][] = Array.from({ length: 30 }, (_, i) => [70 + i, 1282] as [number, number]);
+    hist.push([100, 490]);
+    const m = computeMetrics(base({ hist, today: 100, now: 490, nowBody: 490, listCap: listCapOf(698) }));
+    expect(m.usualCapped).toBe('list');
+    expect(m.usual).toBe(838);
   });
 });

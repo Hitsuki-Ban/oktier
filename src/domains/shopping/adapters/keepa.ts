@@ -6,7 +6,7 @@ import { ApiError, getJson } from '../../../lib/http';
 import { NO_BRAND } from '../../../ai';
 import type { Detail, DetailKey } from '../../../engine/types';
 import { usage } from '../usage';
-import type { Offer, ShopAdapter } from './types';
+import { PAST, type Offer, type PastDay, type ShopAdapter } from './types';
 
 const DOMAIN_JP = 5;
 const HISTORY_DAYS = 120;
@@ -18,7 +18,7 @@ const JST = 9 * 3600;
 interface KeepaProduct {
   asin?: string;
   title?: string;
-  csv?: (number[] | null)[];   // 0: Amazon 本体, 1: マーケットプレイス新品, 4: 参考価格（円）
+  csv?: (number[] | null)[];   // 0: Amazon 本体, 1: マーケットプレイス新品, 4: 参考価格（円）, 11: 新品の出品者数
   stats?: { current?: number[] };
   eanList?: string[];
   imagesCSV?: string;           // 画像のファイル名（カンマ区切り）
@@ -105,24 +105,39 @@ export function parseKeepaHistory(p: KeepaProduct): { t: number; price: number }
   return out;
 }
 
+/** 出品者価格を信用する幅：参考価格のこの倍まで（裏付け）、本体の直近の価格・参考価格のこの倍を超えたら使わない */
+export const SELLER_OK_RATIO = 1.2;
+export const SELLER_MAX_RATIO = 1.3;
+
 /**
- * 日ごとの価格（JST の日の始まりの UNIX 秒, 円）。Amazon 本体とマーケットプレイス新品のうち、その日の終わりに安かった方。
+ * 日ごとの価格 [JST の日の始まりの UNIX 秒, 円, 出どころ（PAST）]。Amazon 本体（csv[0]）を主に使う。
+ * 本体が在庫切れの日だけ、マーケットプレイス新品の最安（csv[1]）を弱い控えにする：
+ *  - 本体の直近の価格・参考価格（低い方）の 1.3 倍を超えれば使わない（PAST.drop）
+ *  - 参考価格の 1.2 倍以内か、出品者が複数（csv[11]）なら裏付けあり（PAST.sellerOk）
+ *  - どちらも無ければ裏付けなし（PAST.sellerWeak：集約で Yahoo! の相場の 1.2 倍以内なら使う）
  * 価格の変化点しか来ないので、変化が無い日は直前の値を引き継ぐ。今日の分は含めない（今日は現在価格で入る）。
  */
-export function keepaDaily(p: KeepaProduct, now: number, days = HISTORY_DAYS): [number, number][] {
+export function keepaDaily(p: KeepaProduct, now: number, days = HISTORY_DAYS): PastDay[] {
   const today = Math.floor((now + JST) / DAY);
-  const series = [p.csv?.[0], p.csv?.[1]].filter((s): s is number[] => !!s && s.length >= 2);
-  if (!series.length) return [];
-  const out: [number, number][] = [];
+  const series = [0, 1, 4, 11].map((i) => p.csv?.[i]);
+  if (!series[0]?.length && !series[1]?.length) return [];
+  const out: PastDay[] = [];
   const idx = series.map(() => 0);
   const cur = series.map(() => -1);
+  let lastOwn = 0;
   for (let d = today - days; d < today; d++) {
     const end = (d + 1) * DAY - JST;
     series.forEach((s, k) => {
-      while (idx[k] + 1 < s.length && keepaMinToUnix(s[idx[k]]) < end) { cur[k] = s[idx[k] + 1]; idx[k] += 2; }
+      while (s && idx[k] + 1 < s.length && keepaMinToUnix(s[idx[k]]) < end) { cur[k] = s[idx[k] + 1]; idx[k] += 2; }
     });
-    const vals = cur.filter((v) => v > 0);
-    if (vals.length) out.push([d * DAY - JST, Math.min(...vals)]);
+    const [own, seller, list, sellers] = cur;
+    const t = d * DAY - JST;
+    if (own > 0) { out.push([t, own, PAST.own]); lastOwn = own; continue; }
+    if (seller <= 0) continue;
+    const refs = [lastOwn, list].filter((v) => v > 0);
+    if (refs.length && seller > Math.min(...refs) * SELLER_MAX_RATIO) out.push([t, seller, PAST.drop]);
+    else if ((list > 0 && seller <= list * SELLER_OK_RATIO) || sellers > 1) out.push([t, seller, PAST.sellerOk]);
+    else out.push([t, seller, PAST.sellerWeak]);
   }
   return out;
 }
@@ -224,8 +239,15 @@ export class KeepaAdapter implements ShopAdapter {
     const p = await this.product(jan);
     if (!p?.asin) return [];
     const past = keepaDaily(p, Math.floor(Date.now() / 1000));
-    const price = p.stats?.current?.[0] && p.stats.current[0] > 0 ? p.stats.current[0] : lastValue(p.csv?.[0]) ?? lastValue(p.csv?.[1]);
+    // 今の価格も本体を主に使う。本体が無く出品者価格だけのときは、参考価格の 1.2 倍以内か出品者が複数なら使い、
+    // どちらも無ければ weak（Yahoo! の相場の 1.2 倍以内でなければ比べない・カードにも出さない）
+    const own = p.stats?.current?.[0] && p.stats.current[0] > 0 ? p.stats.current[0] : lastValue(p.csv?.[0]);
+    const list = lastValue(p.csv?.[4]);
+    const seller = own ? undefined : (p.stats?.current?.[1] && p.stats.current[1] > 0 ? p.stats.current[1] : lastValue(p.csv?.[1]));
+    const sellers = p.stats?.current?.[11] ?? lastValue(p.csv?.[11]) ?? 0;
+    const price = own ?? seller;
     if (!price) return [];
+    const weak = !own && !((list && price <= list * SELLER_OK_RATIO) || sellers > 1);
     return [{
       shop: 'a',
       title: p.title ?? '',
@@ -234,7 +256,8 @@ export class KeepaAdapter implements ShopAdapter {
       points: 0,
       ship: 0,
       shipKnown: true,
-      listPrice: lastValue(p.csv?.[4]),
+      listPrice: list,
+      ...(weak ? { weak: true } : {}),
       image: keepaImage(p),
       detail: keepaDetail(p),
       jan,
