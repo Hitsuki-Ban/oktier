@@ -221,7 +221,7 @@ export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected,
   // 普段の価格は参考価格（Amazon、無ければ他店）の 1.2 倍まで。本は定価まで
   const amzList = col.sellers.find((s) => s.seller === 'a')?.listPrice;
   const listBase = listBaseOf(amzList, col.sellers.filter((s) => s.seller !== 'a').map((s) => s.listPrice), cap);
-  const listCap = listCapOf(listBase, isBookGenre(p.root_genre ?? col.rootGenre) ? LIST_CAP_BOOK : LIST_CAP_RATIO);
+  const listCap = listCapOf(listBase, isBookGenre(p.root_genre ?? col.rootGenre, col.leafGenre ?? p.leaf_genre, p.title) ? LIST_CAP_BOOK : LIST_CAP_RATIO);
   const listPrice = col.listPrice && col.listPrice <= cap ? col.listPrice : undefined;
 
   const ranks = await env.DB.prepare('SELECT day, MIN(rank) AS rank FROM rank_daily WHERE product_id = ? AND day >= ? GROUP BY day ORDER BY day DESC LIMIT 2')

@@ -188,7 +188,7 @@ async function main() {
     for (const it of items) { const rows = latest.get(it.id) ?? []; patBefore.set(it.id, patterns(it, hist.get(it.id) ?? [], rows, mmOf(rows), amzOf(rows), ymin(rows))); }
 
     // ① 保存データで全件
-    const rootOf = new Map((db.db.prepare('SELECT id, root_genre FROM products').all() as { id: number; root_genre: string | null }[]).map((r) => [r.id, r.root_genre]));
+    const rootOf = new Map((db.db.prepare('SELECT id, root_genre, leaf_genre, title FROM products').all() as { id: number; root_genre: string | null; leaf_genre: string | null; title: string }[]).map((r) => [r.id, r]));
     const cnt = { trustItems: 0, trustDays: 0, soloItems: 0, soloDays: 0 };
     const stored = items.map((it) => {
       const rows = latest.get(it.id);
@@ -209,10 +209,16 @@ async function main() {
       const lists = rows.map((o) => o.list_price).filter((x): x is number => !!x && x <= cap);
       const m2 = computeMetrics({
         hist: [...t2.hist, last], today: last[0], now: last[1], nowBody: last[1], marketMedian: mm,
-        usualCap: usualCapOf(mm, offersN), listCap: listCapOf(listBaseOf(amzList, rows.filter((o) => o.seller !== 'a').map((o) => o.list_price), cap), isBookGenre(rootOf.get(it.id)) ? LIST_CAP_BOOK : LIST_CAP_RATIO),
+        usualCap: usualCapOf(mm, offersN), listCap: listCapOf(listBaseOf(amzList, rows.filter((o) => o.seller !== 'a').map((o) => o.list_price), cap), isBookGenre(rootOf.get(it.id)?.root_genre, rootOf.get(it.id)?.leaf_genre, rootOf.get(it.id)?.title) ? LIST_CAP_BOOK : LIST_CAP_RATIO),
         regular: regs.length ? regs[Math.floor(regs.length / 2)] : undefined, listPrice: lists.length ? Math.max(...lists) : undefined,
         reviews: it.reviews, windows: windows(sale, last[0], sale ? dayIndex(sale.start) : undefined)
       }, cur);
+      if ((e.SCORES_DEBUG ?? '149,69').split(',').map(Number).includes(it.id)) {
+        const h2 = [...t2.hist, last];
+        const near = h2.slice(0, -1).filter(([d, p]) => d >= last[0] - 28 && p <= last[1] * 1.06);
+        console.log(`SCORES|DEBUG #${it.id} 今 ${last[1]}円（日 ${last[0]}） 本番 普段 ${it.m.usual}円 ${it.m.ub?.how ?? '-'} 割引 ${(it.m.real * 100).toFixed(0)}% → 計算し直し 普段 ${m2.usual}円 ${m2.ub?.how ?? '-'} cap ${m2.usualCapped ?? '-'} stable ${!!m2.usualStable} 割引 ${(m2.real * 100).toFixed(0)}% 相場 ${mm ?? '-'} 出品 ${offersN} 外した日 ${t1.dropped}+${t2.dropped} 直近 28 日の記録 ${h2.filter(([d]) => d >= last[0] - 28).length} 日・今の 1.06 倍以下 ${near.length} 日`);
+        console.log(`SCORES|DEBUG #${it.id} 直近 35 日 ${JSON.stringify(h2.filter(([d]) => d >= last[0] - 35).map(([d, p]) => `${d - last[0]}:${p}`))}`);
+      }
       if (!t1.dropped && !t2.dropped && !m2.usualCapped && !m2.usualStable) return it;
       return { ...it, m: { ...m2, Q: it.m.Q, P: it.m.P }, hist2: [...t2.hist, last] };
     });

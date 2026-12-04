@@ -414,7 +414,7 @@ describe('普段の価格の根拠が弱い品（割引を出さず、ランク�
 });
 
 import { contentShown } from '../src/engine/content';
-import { listBaseOf } from '../src/engine/scoring';
+import { listBaseOf, isBookGenre } from '../src/engine/scoring';
 describe('大点検の 3 点', () => {
   it('量あたり：種類が無いとき、入れ物（水筒・ケトル・米びつ・水筒カバー）は出さず、中身（炭酸水・洗剤・ティーバッグ）は出す', () => {
     const ml = { n: 500, u: 'ml' };
@@ -436,6 +436,13 @@ describe('大点検の 3 点', () => {
     expect(listBaseOf(undefined, [9000], 5000)).toBeUndefined();
     expect(listCapOf(2500, 1.0)).toBe(2500);
     expect(listCapOf(2500)).toBe(3000);
+    expect(isBookGenre('本')).toBe(true);
+    expect(isBookGenre('CD', 'J-POP', 'アルバム 通常盤')).toBe(true);
+    expect(isBookGenre('CD・DVD', '邦楽ロック、ポップスの音楽ソフト', 'アンコール 通常盤')).toBe(true);
+    expect(isBookGenre('CD・DVD', '洋画その他の映像ソフト', 'トップガン ブルーレイ+DVD')).toBe(false);
+    expect(isBookGenre('CD', '音楽', 'ライブ Blu-ray')).toBe(false);
+    expect(isBookGenre('DVD', 'アニメ', 'x')).toBe(false);
+    expect(isBookGenre('ゲーム', 'x', 'x')).toBe(false);
   });
   it('相場の上限は出品 2 件から', () => {
     expect(usualCapOf(700, 2)).toBe(1050);

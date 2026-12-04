@@ -462,9 +462,14 @@ export const STABLE_WINDOW = 28;
 export const STABLE_HI = 1.06;
 export const STABLE_BAND = 0.03;
 export const LIST_CAP_RATIO = 1.2;
-/** 本は定価で売るもの（再販制度）なので、普段の価格は定価まで */
+/** 本と音楽 CD は定価で売るもの（再販売価格維持の対象）なので、普段の価格は定価まで。DVD・ゲームは対象外 */
 export const LIST_CAP_BOOK = 1.0;
-export const isBookGenre = (rootGenre: string | null | undefined) => rootGenre === '本';
+export function isBookGenre(rootGenre: string | null | undefined, leaf?: string | null, title?: string | null): boolean {
+  if (rootGenre === '本') return true;
+  const r = rootGenre ?? '', l = leaf ?? '', t = title ?? '';
+  if (r !== 'CD' && !(r === 'CD・DVD' && /CD|音楽/.test(l))) return false;
+  return !/DVD|Blu-?ray|ブルーレイ|\bBD\b|映像/i.test(`${l} ${t}`);
+}
 export const listCapOf = (list: number | undefined, ratio = LIST_CAP_RATIO) => (list && list > 0 ? list * ratio : undefined);
 /** 上限に使う参考価格：Amazon（Keepa）の参考価格。無ければ他店の参考価格の中央値（相場の 3 倍を超える物は除く） */
 export function listBaseOf(amazonList: number | undefined, others: (number | undefined | null)[], cap: number): number | undefined {
