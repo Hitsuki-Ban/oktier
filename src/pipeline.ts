@@ -3,7 +3,7 @@
 import { enrich, PROMPT_VERSION, type Effort, type EnrichOptions, type Facts, type Route } from './ai';
 import { domainFrom, scoringOf } from './domain';
 import {
-  buildTiers, computeMetrics, contentShown, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
+  buildTiers, computeMetrics, contentShown, dropUntrusted, trustCap, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
   mergeEvent, nowSec, windows, type BuildRow, type Candidate, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
@@ -45,8 +45,13 @@ export async function scheduleCrawl(env: Env) {
   }
   if (d.deals && Number(env.DEALS_PER_RUN ?? 0) > 0) jobs.push({ type: 'deals' });
   if (d.canCollect) {
-    const { results } = await env.DB.prepare('SELECT id FROM products WHERE last_refresh < ? ORDER BY last_refresh LIMIT ?')
-      .bind(nowSec() - 6 * 3600, num(env.REFRESH_PER_RUN, 200))
+    // 6 時間より前に更新した物を古い順に。割引 60% 以上を履歴から出している物は、1 時間たてば先に取り直す
+    // （当てにならない Amazon の価格が普段の価格に入っていれば、取り直しで外れる）
+    const { results } = await env.DB.prepare(
+      `SELECT id FROM products
+        WHERE last_refresh < ? OR (last_refresh < ? AND json_extract(metrics, '$.real') >= 0.6 AND json_extract(metrics, '$.usualSrc') = 'history')
+        ORDER BY (json_extract(metrics, '$.real') >= 0.6 AND json_extract(metrics, '$.usualSrc') = 'history') DESC, last_refresh LIMIT ?`)
+      .bind(nowSec() - 6 * 3600, nowSec() - 3300, num(env.REFRESH_PER_RUN, 200))
       .all<{ id: number }>();
     for (const ids of chunk(results.map((r) => r.id), num(env.JOB_BATCH, 4))) jobs.push({ type: 'refresh', productIds: ids });
   }
@@ -200,6 +205,12 @@ export async function refresh(env: Env, d: Domain, productId: number) {
     for (const [x, price] of hist) if (kv.get(x) === price) filled.add(x);
   }
   hist.push([today, bestEff]);
+  // 相場（Amazon 以外の出品があるとき）の 3 倍を超える価格は信用しない：履歴から外し（保存する履歴も掃除される）、
+  // 通常価格・参考価格にも使わない。外して履歴が足りなくなれば、computeMetrics が相場基準に戻す
+  const cap = trustCap(col.otherMedian);
+  hist = [...dropUntrusted(hist.slice(0, -1), cap).hist, hist[hist.length - 1]]; // 今日の価格（いちばん安い出品）は残す
+  const regular = col.regular && col.regular <= cap ? col.regular : undefined;
+  const listPrice = col.listPrice && col.listPrice <= cap ? col.listPrice : undefined;
 
   const ranks = await env.DB.prepare('SELECT day, MIN(rank) AS rank FROM rank_daily WHERE product_id = ? AND day >= ? GROUP BY day ORDER BY day DESC LIMIT 2')
     .bind(p.id, jstDay(now - 3 * 86400)).all<{ day: string; rank: number }>();
@@ -209,7 +220,7 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   const sale = await saleState(env);
   const m = computeMetrics({
     hist, today, now: bestEff, nowBody: best.price,
-    marketMedian: col.marketMedian, regular: col.regular, listPrice: col.listPrice,
+    marketMedian: col.marketMedian, regular, listPrice,
     rating: col.rating, reviews: col.reviews, rank, rankPrev,
     windows: windows(sale, today, sale ? dayIndex(sale.start) : undefined)
   }, scoringOf(d));
@@ -218,7 +229,7 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   const card = makeCard({
     id: p.id, key: p.item_key, title: ai?.name || p.title, originalTitle: p.title, image: col.image ?? p.image ?? undefined, rootGenre,
     leafGenre: col.leafGenre ?? p.leaf_genre ?? undefined, firstSeen: p.first_seen, now,
-    rating: col.rating, reviews: col.reviews, rank, sellers: col.sellers, links: col.links, hist, m, listPrice: col.listPrice,
+    rating: col.rating, reviews: col.reviews, rank, sellers: col.sellers, links: col.links, hist, m, listPrice,
     description: ai?.desc || col.description?.slice(0, 120), packQty: col.packQty,
     // 量が入れ物の大きさ（スーツケースの 40L など）の種類では、量あたりの価格を出さない
     content: contentShown(col.content, { kind: ai?.kind, leaf: col.leafGenre ?? p.leaf_genre, title: p.title }) ? col.content : undefined, filled
@@ -341,10 +352,9 @@ export async function detectSale(env: Env): Promise<SaleState | null> {
   return sale;
 }
 
-export async function buildAndStore(env: Env) {
+/** Tier の組み立てに使う行（お得度の高い順・TRAP 優先で BUILD_LIMIT 件）。実体のない物・付属品の見当つき */
+export async function buildRows(env: Env, now: number) {
   const d = domainFrom(env);
-  const now = nowSec();
-  const sale = await detectSale(env);
   const { results } = await env.DB.prepare(
     `SELECT p.id, COALESCE(p.root_genre, 'その他') AS genre, p.metrics, p.card, p.ai, p.ser, p.title, p.leaf_genre AS leaf,
             COALESCE(json_extract(p.card, '$.rc'), 0) AS reviews, COALESCE(v.n, 0) AS votes, COALESCE(json_array_length(p.card, '$.sh'), 1) AS shops
@@ -358,6 +368,14 @@ export async function buildAndStore(env: Env) {
     const k = d.classify?.({ title: r.title, leaf: r.leaf, ai: r.ai ? JSON.parse(r.ai) : null });
     if (k) { r.virtual = k.virtual; r.accessory = k.accessory; }
   }
+  return results;
+}
+
+export async function buildAndStore(env: Env) {
+  const d = domainFrom(env);
+  const now = nowSec();
+  const sale = await detectSale(env);
+  const results = await buildRows(env, now);
   // 追跡が増えても Worker の CPU（無料プランは 10ms）に収まるよう、お得度の高い順・TRAP を優先して BUILD_LIMIT 件だけ読む。
   // 画面に出すのは各 Tier の上限（S120・A200・B200・C150・TRAP40）までなので足りる。
 

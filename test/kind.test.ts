@@ -30,6 +30,12 @@ describe('Tier の上限', () => {
   it('実体のない物・付属品は最高 B', () => {
     expect(capTier('S', { m: m('history'), shops: 3, virtual: true })).toBe('B');
     expect(capTier('A', { m: m('history'), shops: 3, accessory: true })).toBe('B');
+    // レビュー 0 件は最高 B。1 件でもあれば、件数が分からない（undefined）ときは今までどおり
+    expect(capTier('S', { m: m('history'), shops: 3, reviews: 0 })).toBe('B');
+    expect(capTier('A', { m: m('history'), shops: 3, reviews: 0 })).toBe('B');
+    expect(capTier('B', { m: m('history'), shops: 3, reviews: 0 })).toBe('B');
+    expect(capTier('S', { m: m('history'), shops: 3, reviews: 1 })).toBe('S');
+    expect(capTier('S', { m: m('history'), shops: 3 })).toBe('S');
     expect(capTier('B', { m: m('history'), virtual: true })).toBe('B');
     expect(capTier('T', { m: m('history'), virtual: true })).toBe('T');
   });

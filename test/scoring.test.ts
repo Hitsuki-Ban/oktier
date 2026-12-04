@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeMetrics, finalize, popularityScore, qualityScore, tierOf, type MetricsInput } from '../src/engine/scoring';
+import { computeMetrics, dropUntrusted, finalize, trustCap, popularityScore, qualityScore, recBonus, recLabel, recordOf, tierOf, yenBonus, type MetricsInput } from '../src/engine/scoring';
 
 const today = 2500;
 const w = { baseline: [today - 90, today - 28] as const, pre: [today - 28, today] as const };
@@ -126,6 +126,103 @@ describe('カードの短い理由', () => {
     const cfg = sc2({});
     expect(all).toContain('最安値だが' + cfg.labels.old);
     expect(typeof reasonOf2).toBe('function');
+  });
+});
+
+describe('最安の記録と加点', () => {
+  it('Tier の足切り（SminD・minD）は加点前の D で見る：割引 7% に +9 しても S にしない', () => {
+    const m = { D: 76, Q: 80, trap: null, usualSrc: 'history' as const, real: 0.07 };
+    expect(tierOf(m, 85)).toBe('S');           // 加点後の D だけで見ると S
+    expect(tierOf(m, 85, undefined, 67)).toBe('A'); // 加点前 67 < SminD 75
+    expect(tierOf(m, 85, undefined, 40)).toBe('C'); // 加点前 40 < minD 45
+  });
+  const past = (days: number, price: number): [number, number][] => Array.from({ length: days }, (_, i) => [today - days + i, price]);
+  it('記録の中で今より安い日が無ければ first、あれば何日ぶりか', () => {
+    expect(recordOf(past(200, 10000), today, 9000)).toEqual({ since: 200, first: true });
+    const h = past(120, 10000); h[20][1] = 8800; // 100 日前に今より安い日
+    expect(recordOf(h, today, 9000)).toEqual({ since: 100, first: false });
+    const h2 = past(60, 10000); h2[30][1] = 8800; // 30 日前
+    expect(recordOf(h2, today, 9000)).toEqual({ since: 30, first: false });
+  });
+  it('数円の揺れ（0.5% 未満）は同じ値段、記録が 30 日未満・直近 30 日以内に安い日があれば無し', () => {
+    const h = past(60, 10000); h[50][1] = 8990;
+    expect(recordOf(h, today, 9000)).toEqual({ since: 60, first: true });
+    expect(recordOf(past(10, 10000), today, 9000)).toBeUndefined();
+    // 記録が 25 日しか無い品は、今が最安でも「記録開始以来最安」と言わない
+    expect(recordOf(past(25, 10000), today, 9000)).toBeUndefined();
+    const h4 = past(120, 10000); h4[100][1] = 8800; // 20 日前に安い日
+    expect(recordOf(h4, today, 9000)).toBeUndefined();
+    const h3 = past(60, 10000); h3[55][1] = 8000;
+    expect(recordOf(h3, today, 9000)).toBeUndefined();
+  });
+  it('バッジの文言', () => {
+    expect(recLabel({ since: 200, first: true })).toBe('史上最安');
+    expect(recLabel({ since: 40, first: true })).toBe('記録開始以来最安');
+    // 記録の中に安い日が無くても、記録が 90 日以上あれば「90日最安」（ほぼ全品が約 120 日あるので、区別のため）
+    expect(recLabel({ since: 120, first: true })).toBe('90日最安');
+    expect(recLabel({ since: 180, first: true })).toBe('史上最安');
+    expect(recLabel({ since: 120, first: false })).toBe('90日最安');
+    expect(recLabel({ since: 37, first: false })).toBe('37日ぶり最安');
+    expect(recLabel(undefined)).toBeUndefined();
+  });
+  it('記録の加点は履歴が基準・割引 5% 以上・TRAP でないときだけ', () => {
+    const m = { rec: { since: 200, first: true }, real: 0.2, usualSrc: 'history' as const, trap: null };
+    expect(recBonus(m)).toBe(12);
+    expect(recBonus({ ...m, rec: { since: 120, first: false } })).toBe(9);
+    expect(recBonus({ ...m, rec: { since: 30, first: false } })).toBe(3);
+    expect(recBonus({ ...m, rec: { since: 120, first: true } })).toBe(9);
+    expect(recBonus({ ...m, rec: { since: 20, first: false } })).toBe(0);
+    expect(recBonus({ ...m, usualSrc: 'market' })).toBe(0);
+    expect(recBonus({ ...m, real: 0.03 })).toBe(0);
+    expect(recBonus({ ...m, trap: { kind: 'hike', weeks: 1 } })).toBe(0);
+  });
+  it('金額の加点は log で、足すだけ。相場が基準なら半分、相場と差が大きすぎる物は 0', () => {
+    const m = { usual: 10000, real: 0.3, usualSrc: 'history' as const, trap: null };
+    expect(yenBonus(m)).toBeCloseTo(4); // ¥3,000
+    expect(yenBonus({ ...m, usual: 1000 })).toBeCloseTo(0); // ¥300
+    expect(yenBonus({ ...m, usual: 500 })).toBe(0);
+    expect(yenBonus({ ...m, usual: 10_000_000 })).toBe(8);
+    expect(yenBonus({ ...m, usualSrc: 'market' })).toBeCloseTo(2);
+    expect(yenBonus({ ...m, usualSrc: 'market', real: 0.55 })).toBe(0);
+  });
+  it('安い品でも史上最安・大きな割引なら S に届く', () => {
+    const hist: [number, number][] = [...flat(600, 200), [today, 380]];
+    const m = computeMetrics(base({ hist, now: 380, nowBody: 380, rating: 4.4, reviews: 800 }));
+    expect(m.rec?.first).toBe(true);
+    const peers = Array.from({ length: 6 }, (_, i) => ({ id: 10 + i, genre: '日用品', m: { ...m, D: 40, real: 0.1, rec: undefined }, ser: null, reviews: 100, shops: 2 }));
+    const f = finalize([{ id: 1, genre: '日用品', m, ser: null, reviews: 800, shops: 2 }, ...peers]);
+    expect(f.get(1)!.tier).toBe('S');
+  });
+  it('包装違い（相場が基準で差が大きすぎる）は加点されず C のまま', () => {
+    const m = computeMetrics(base({ hist: [[today, 400]], now: 400, nowBody: 400, regular: 880 }));
+    expect(m.rec).toBeUndefined();
+    const f = finalize([{ id: 1, genre: '美容', m, ser: null, reviews: 500, shops: 1 }]);
+    expect(f.get(1)!.tier).toBe('C');
+    expect(f.get(1)!.D).toBe(m.D);
+  });
+});
+
+describe('相場の 3 倍を超える Amazon の価格は信用しない', () => {
+  // #64 ナノックス：Amazon の 78,480 円（出品 1・レビュー 0）が 29 日続き、今日は Yahoo! の 3,567 円。Yahoo! の相場の中央値 4,385 円
+  const hist: [number, number][] = [...Array.from({ length: 29 }, (_, i) => [2500 + i, 78480] as [number, number]), [2529, 3567]];
+  it('上限は相場の 3 倍。相場が無ければ外さない', () => {
+    expect(trustCap(4385)).toBe(13155);
+    expect(trustCap(undefined)).toBe(Infinity);
+    expect(dropUntrusted(hist, Infinity)).toEqual({ hist, dropped: 0 });
+  });
+  it('外すと履歴が足りなくなり、相場基準に戻る。-95% も「最安値を更新」も出ない', () => {
+    const before = computeMetrics(base({ hist, today: 2529, now: 3567, nowBody: 3567, marketMedian: 4385, reviews: 0 }));
+    expect(before.real).toBeGreaterThan(0.9);
+    const { hist: kept, dropped } = dropUntrusted(hist.slice(0, -1), trustCap(4385));
+    expect(dropped).toBe(29);
+    const after = computeMetrics(base({ hist: [...kept, hist[hist.length - 1]], today: 2529, now: 3567, nowBody: 3567, marketMedian: 4385, reviews: 0 }));
+    expect(after.usualSrc).toBe('market');
+    expect(after.real).toBeLessThan(0.3);
+    expect(after.trend).not.toBe('最安値を更新');
+    expect(after.rec).toBeUndefined();
+  });
+  it('相場の 3 倍以内の値動きは外さない', () => {
+    expect(dropUntrusted([[1, 12000], [2, 13155], [3, 13156]], trustCap(4385)).dropped).toBe(1);
   });
 });
 

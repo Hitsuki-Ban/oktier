@@ -35,6 +35,7 @@ export type DetailKey = 'brand' | 'maker' | 'model' | 'part' | 'group' | 'catego
 export interface Collected {
   sellers: SellerBest[];       // 実質価格の安い順
   marketMedian?: number;       // 出品価格の中央値（履歴が無いうちの普段価格の代わり）
+  otherMedian?: number;        // Amazon 以外の出品価格の中央値（Amazon の価格を信用するかの物差し）
   packQty?: number;            // 比べている出品が何個分か（1 個の出品が無く、まとめ売りだけのとき）
   /** 比べている出品 1 つの中身の量（全部で。500ml×24 本なら 12000ml）。読めたときだけ */
   content?: { n: number; u: string };

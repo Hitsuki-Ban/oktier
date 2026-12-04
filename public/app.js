@@ -95,7 +95,7 @@ const FIXED = [
   ['すべて', () => true],
   [NEST, (it) => st.voted.has(it.c.id)],
   ['NEW', (it) => it.c.nw],
-  ['最安値更新', (it) => it.c.tr === '最安値を更新'],
+  ['最安記録', (it) => !!it.c.rec || it.c.tr === '最安値を更新'],
   ['急落', (it) => it.c.tr === '直近で急落']
 ];
 // 予算の軸。種類の軸とは別に選べる（同じ軸の中では 1 つだけ）
@@ -249,13 +249,16 @@ function cardHtml(it) {
 }
 const rowsLen = (c) => c.sh.length;
 const LINE = { S: '#D8361C', A: '#A67100', B: '#2563C9', C: '#8A8578', T: '#2B2233' };
+// 最安の記録のバッジ。幅の狭いカード（2 列の 320px など）では短い形にする
+const REC_SHORT = { '記録開始以来最安': '記録上最安' };
+const recBadge = (r) => REC_SHORT[r] ? `<b class="rec"><span class="rl">${esc(r)}</span><span class="rs">${esc(REC_SHORT[r])}</span></b>` : `<b class="rec">${esc(r)}</b>`;
 const HOT = new Set(['最安値を更新', '直近で急落', 'じわじわ下落', '値上げ→値下げ']);
 // カードの小さな価格推移（履歴があるときだけ）。点線 = 普段の価格
 function miniSpark(it) {
   const c = it.c;
   if (c.us !== 'history' || c.h.length < 3) return '';
   const sp = sparkPaths(c);
-  return `<span class="ms" style="color:${it.t === 'T' ? '#F5B400' : LINE[it.t]}" aria-hidden="true"><svg viewBox="0 0 100 30" preserveAspectRatio="none"><path d="${sp.u}" fill="none" stroke="#C9C3B5" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>${HOT.has(c.tr) ? `<b>${esc(c.tr)}</b>` : ''}</span>`;
+  return `<span class="ms" style="color:${it.t === 'T' ? '#F5B400' : LINE[it.t]}" aria-hidden="true"><svg viewBox="0 0 100 30" preserveAspectRatio="none"><path d="${sp.u}" fill="none" stroke="#C9C3B5" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>${c.rec ? recBadge(c.rec) : HOT.has(c.tr) ? `<b>${esc(c.tr)}</b>` : ''}</span>`;
 }
 
 function render() {
@@ -315,7 +318,7 @@ function render() {
 // ───────── 詳細（カードの下に開く） ─────────
 function sparkHtml(c, color) {
   const sp = sparkPaths(c);
-  return `<div class="spark" style="color:${color}"><div class="sl"><b>${esc(c.tr)}</b><span>普段 ${yen(c.usual)}</span></div>
+  return `<div class="spark" style="color:${color}"><div class="sl"><b>${esc(c.rec || c.tr)}</b><span>普段 ${yen(c.usual)}</span></div>
     <span class="sv"><svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path d="${sp.u}" fill="none" stroke="#B8B2A3" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><span class="dot" style="top:${sp.top};background:${color}"></span></span></div>`;
 }
 
