@@ -287,6 +287,18 @@ describe('普段の価格（続いている値段・参考価格）', () => {
     const m2 = computeMetrics(base({ hist: hist.filter(([d]) => d !== 80), today: 101, now: 495, nowBody: 495 }));
     expect(m2.usualStable).toBeUndefined();
   });
+  it('1 日だけの外れ値や、帯の中での小さな値下がりでは切れない（#667・#413 の形）', () => {
+    // 前の窓は 1216 円。28 日前から 628〜680 円、途中で 1 日だけ 560 円、今 659 円
+    const hist: [number, number][] = Array.from({ length: 40 }, (_, i) => [30 + i, 1216] as [number, number]);
+    for (let d = 72; d < 100; d++) hist.push([d, d === 85 ? 560 : d < 92 ? 680 - (d % 3) * 20 : 659]);
+    const m = computeMetrics(base({ hist, today: 100, now: 659, nowBody: 659 }));
+    expect(m.usualStable).toBe(true);
+    expect(m.ub?.how).toBe('stable');
+    expect(m.real).toBeLessThan(0.05);
+    // 帯（0.95〜1.06 倍）に入る日が 20 日しかなければ、前の普段の価格のまま
+    const short = hist.map(([d, p]) => [d, d >= 72 && d < 80 ? 900 : p] as [number, number]);
+    expect(computeMetrics(base({ hist: short, today: 100, now: 659, nowBody: 659 })).usualStable).toBeUndefined();
+  });
   it('普段の価格は参考価格の 1.2 倍まで', () => {
     expect(listCapOf(698)).toBeCloseTo(837.6);
     const hist: [number, number][] = Array.from({ length: 30 }, (_, i) => [70 + i, 1282] as [number, number]);

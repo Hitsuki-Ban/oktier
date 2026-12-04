@@ -87,7 +87,7 @@ export interface Metrics {
   usualSrc: 'history' | 'market';
   ub?: UsualBasis;
   usualCapped?: 'market' | 'list'; // 普段の価格を上限で抑えた（相場の 1.5 倍・参考価格の 1.2 倍）
-  usualStable?: true;        // 今の価格が 21 日以上続いているので、それを普段の価格にした
+  usualStable?: true;        // 直近 28 日のうち 21 日以上、今の価格の近く（0.95〜1.06 倍）だったので、その中央値を普段の価格にした
   low: number;
   high: number;
   histDays: number;
@@ -198,13 +198,14 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
     usual = x.regular ?? x.marketMedian ?? x.now;
     ub = { how: x.regular != null ? 'reg' : x.marketMedian != null ? 'mkt' : 'now', n: 0 };
   }
-  // 今の価格が ±3% で 21 日以上続いていれば、それが普段の価格（割引ではない）。21 日はプレセールの値下げを消さない長さ
-  const lastDays = past.filter(([d]) => d >= x.today - STABLE_DAYS);
+  // 直近 28 日のうち 21 日以上、今の価格の 0.95〜1.06 倍に入っていれば、その日たちの中央値が普段の価格（割引ではない）。
+  // 続いているかは日数で数えるので、1 日だけの外れ値（一度だけの安値・高値）では切れない。21 日はプレセールの値下げを消さない長さ
+  const near = past.filter(([d, p]) => d >= x.today - STABLE_WINDOW && p >= x.now * STABLE_LO && p <= x.now * STABLE_HI);
   // （普段の価格が今と ±3% 以内なら、もともと割引ではないので出し方は変えない）
-  const usualStable = lastDays.length >= STABLE_DAYS && lastDays.every(([, p]) => Math.abs(p / x.now - 1) <= STABLE_BAND) && Math.abs(usual / x.now - 1) > STABLE_BAND;
+  const usualStable = near.length >= STABLE_DAYS && Math.abs(usual / x.now - 1) > STABLE_BAND;
   if (usualStable) {
-    usual = med([...lastDays.map(([, p]) => p), x.now]); usualSrc = 'history';
-    ub = { how: 'stable', n: lastDays.length + 1, from: lastDays[0][0], to: x.today };
+    usual = med(near.map(([, p]) => p)); usualSrc = 'history';
+    ub = { how: 'stable', n: near.length, from: near[0][0], to: near[near.length - 1][0] };
   }
   // 普段の価格の上限：今日の相場の 1.5 倍、参考価格の 1.2 倍（低い方）
   let usualCapped: Metrics['usualCapped'];
@@ -419,6 +420,9 @@ export function dropUntrusted(hist: [number, number][], cap: number): { hist: [n
 }
 
 export const STABLE_DAYS = 21;
+export const STABLE_WINDOW = 28;
+export const STABLE_LO = 0.95;
+export const STABLE_HI = 1.06;
 export const STABLE_BAND = 0.03;
 export const LIST_CAP_RATIO = 1.2;
 export const listCapOf = (amazonList: number | undefined) => (amazonList && amazonList > 0 ? amazonList * LIST_CAP_RATIO : undefined);
