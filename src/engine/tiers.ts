@@ -93,6 +93,7 @@ export interface BuildRow {
   virtual?: boolean;
   accessory?: boolean;
   shops?: number;
+  resale?: boolean;
 }
 
 const ORDER: Tier[] = ['S', 'A', 'B', 'C', 'T'];
@@ -111,11 +112,12 @@ export function interleave<T extends { genre: string; S: number }>(xs: T[]): T[]
 /** 作った時のカードを、今の決まりに合わせて直す（取り直しを待たずに効かせる）
  *  - 普段の価格の根拠が弱い品（wk）：割引は出すが「?」付きの参考扱い。最安の記録・値動きの見出しは出さない
  *  - 量あたりの価格：入れ物の大きさ（スーツケースの 40L など）なら外す（contentShown） */
-function patchCard(x: { card: string; ai: string | null; weak?: string }): string {
+function patchCard(x: { card: string; ai: string | null; weak?: string; resale?: boolean }): string {
   const ct = x.card.includes('"ct":');
-  if (!x.weak && !ct) return x.card;
+  if (!x.weak && !x.resale && !ct) return x.card;
   const c = JSON.parse(x.card) as Record<string, unknown> & { ct?: { n: number; u: string }; leaf?: string; on?: string; n?: string };
   if (x.weak) { c.wk = 1; delete c.rec; delete c.tr; }
+  if (x.resale) { c.real = 0; delete c.rec; delete c.tr; }
   if (c.ct) {
     const kind = x.ai ? (JSON.parse(x.ai) as { kind?: string }).kind : undefined;
     if (!contentShown(c.ct, { kind, leaf: c.leaf, title: c.on ?? c.n })) delete c.ct;
@@ -126,7 +128,7 @@ function patchCard(x: { card: string; ai: string | null; weak?: string }): strin
 export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: number, opts: { demo?: boolean; scoring?: ScoringConfig } = {}): string {
   const parsed = rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics }));
   const fin = finalize(parsed.map((r) => ({
-    id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops
+    id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale
   })), opts.scoring ?? DEFAULT_SCORING);
   const items = parsed.map((r) => ({ ...r, ...fin.get(r.id)! }));
   const parts: string[] = [];

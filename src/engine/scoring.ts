@@ -30,7 +30,7 @@ export interface ScoringConfig {
    * marketSoloMaxReal：普段が相場から・1 店だけで、相場よりこれ以上安い（容量・入数違いの相場の疑い）
    * 2 店以上でも、相場から marketOnlyMaxReal より安い物は同じく根拠が弱いとみなす
    */
-  weak: { on: boolean; spread: number; marketSoloMaxReal: number };
+  weak: { on: boolean; spread: number; marketSoloMaxReal: number; marketSoloB?: boolean };
   /** この振れ幅（普段価格比）より値動きが小さい品目は「過去の中での位置」を軽く扱う */
   flatSpread: number;
   labels: { old: string; new: string };
@@ -45,7 +45,7 @@ export const DEFAULT_SCORING: ScoringConfig = {
   trap: { hikeRatio: 1.1, hikeMinDays: 3, hikeMaxShare: 0.6, revertRatio: 0.97, listShown: 0.3, listReal: 0.05 },
   marketOnlyMinReal: 0.15,
   marketOnlyMaxReal: 0.5,
-  weak: { on: true, spread: 2.5, marketSoloMaxReal: 0.3 },
+  weak: { on: true, spread: 2.5, marketSoloMaxReal: 0.3, marketSoloB: true },
   flatSpread: 0.15,
   labels: { old: '旧モデル（後継機あり）', new: '最新モデル' }
 };
@@ -333,6 +333,8 @@ export interface Scored {
   accessory?: boolean;
   /** 価格を比べられた売り手の数 */
   shops?: number;
+  /** 定価で売る品（本・音楽 CD）。相場基準の「割引」は値下げではないので 0 として扱う */
+  resale?: boolean;
 }
 
 /**
@@ -340,22 +342,27 @@ export interface Scored {
  *  - 実体のない物・特定の製品に依存する付属品は最高 B
  *  - レビューが 1 件も無い物は最高 B（評価が分からないので、値下げが本物でも勧めきれない）
  *  - S は価格履歴があり、2 店以上で比べられた物だけ（それ以外は最高 A）
+ *  - 普段の価格が相場基準で、1 店だけの物は最高 B（1 店の値段との差は値下げの裏付けにならない）
  */
 export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm'> & { reviews?: number }, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
   if (t === 'T' || t === 'C') return t;
   if ((it.virtual || it.accessory) && (t === 'S' || t === 'A')) return 'B';
   if (it.reviews !== undefined && it.reviews < cfg.tier.minReviews && (t === 'S' || t === 'A')) return 'B';
+  if (cfg.weak.marketSoloB !== false && it.m.usualSrc === 'market' && (it.shops ?? 1) <= 1 && (t === 'S' || t === 'A')) return 'B';
   if (t === 'S' && (it.m.usualSrc !== 'history' || (it.shops ?? 1) < 2)) return 'A';
   return t;
 }
 export interface Final {
   V: number; S: number; /** 最安の記録を足したお得 D */ D: number; tier: Tier; reason: string; short: string;
   /** 普段の価格の根拠が弱い（割引率を出さない）。どの条件に当たったか */
+  /** 定価で売る品で、相場との差を割引として扱わなかった */
+  resale?: boolean;
   weak?: WeakKind;
 }
 
 export type WeakKind = 'spread' | 'marketSolo' | 'marketFar';
 export const WEAK_REASON = '比べた元の価格が怪しい';
+export const RESALE_REASON = '定価で売る品（値下げではない）';
 /** 普段の価格の根拠が弱いか（TRAP は除く。TRAP は TRAP として出す） */
 export function weakEvidence(it: Pick<Scored, 'm' | 'reviews' | 'shops'>, cfg: ScoringConfig = DEFAULT_SCORING): WeakKind | null {
   const m = it.m, w = cfg.weak;
@@ -393,7 +400,13 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
   // 最安の記録はお得 D に足す（総合点と同類比 V に効く）。Tier の足切りと理由文は加点前の D で見る
   // 普段の価格の根拠が弱い品は、割引 0（お得 D 0・最安の記録なし）として採点する
   const weakOf = new Map<number, WeakKind>();
+  const resaleOf = new Set<number>();
   const plain = items.map((it) => {
+    if (it.resale && it.m.usualSrc === 'market' && it.m.real > 0) {
+      resaleOf.add(it.id);
+      const { rec: _rec, ...rest } = it.m;
+      return { ...it, m: { ...rest, real: 0, D: 0 } };
+    }
     const k = weakEvidence(it, cfg);
     if (!k) return it;
     weakOf.set(it.id, k);
@@ -435,11 +448,12 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
   for (const { it, V, S, t0 } of pre) {
     const tier: Tier = t0 === 'T' || t0 === 'C' ? t0 : sSet.has(it.id) ? 'S' : aSet.has(it.id) ? 'A' : t0 === 'S' || t0 === 'A' ? 'B' : t0;
     const weak = weakOf.get(it.id);
-    const reason = weak ? WEAK_REASON
+    const resale = resaleOf.has(it.id);
+    const reason = resale ? RESALE_REASON : weak ? WEAK_REASON
       : tier !== 'T' && it.virtual ? 'サービス・チャージ類（物の値下げではない）'
       : tier !== 'T' && it.accessory ? '特定の製品向けの付属品'
       : reasonOf(it.raw, it.ser, tier, it.reviews, cfg);
-    out.set(it.id, { V, S, D: it.m.D, tier, reason, short: shortReason(reason), ...(weak ? { weak } : {}) });
+    out.set(it.id, { V, S, D: it.m.D, tier, reason, short: shortReason(reason), ...(weak ? { weak } : {}), ...(resale ? { resale } : {}) });
   }
   return out;
 }

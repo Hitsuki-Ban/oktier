@@ -449,3 +449,23 @@ describe('大点検の 3 点', () => {
     expect(usualCapOf(700, 1)).toBeUndefined();
   });
 });
+
+describe('案 A：相場基準・1 店は B まで、定価で売る品の相場の差は割引 0', () => {
+  const mk = (id: number, extra: Partial<Metrics> = {}, it: Record<string, unknown> = {}) => ({
+    id, genre: 'g' + (id % 5), ser: null, reviews: 300, shops: 2,
+    m: { usual: 1000, usualSrc: 'history', low: 0, high: 0, histDays: 90, real: 0.25, D: 90, Q: 80, P: 60, trap: null, trend: '', ...extra } as Metrics, ...it
+  });
+  it('相場基準・1 店は割引が 30% 以下でも S・A にしない', () => {
+    const items = [...Array.from({ length: 98 }, (_, i) => mk(i, { real: 0.12, D: 50 })), mk(500, { usualSrc: 'market', real: 0.28, D: 95 }, { shops: 1 }), mk(501, { usualSrc: 'market', real: 0.28, D: 95 }, { shops: 2 })];
+    const f = finalize(items);
+    expect(f.get(500)!.tier).toBe('B');
+    expect(f.get(501)!.tier).toBe('A');
+  });
+  it('定価で売る品は、相場基準の割引を 0 として扱う（履歴基準はそのまま）', () => {
+    const f = finalize([mk(1, { usualSrc: 'market', real: 0.26, D: 90 }, { resale: true }), mk(2, { real: 0.26, D: 90 }, { resale: true })]);
+    expect(f.get(1)!.resale).toBe(true);
+    expect(f.get(1)!.D).toBe(0);
+    expect(f.get(1)!.tier).toBe('C');
+    expect(f.get(2)!.resale).toBeUndefined();
+  });
+});

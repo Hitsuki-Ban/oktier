@@ -397,6 +397,7 @@ export async function buildRows(env: Env, now: number) {
   for (const r of results) {
     const k = d.classify?.({ title: r.title, leaf: r.leaf, ai: r.ai ? JSON.parse(r.ai) : null });
     if (k) { r.virtual = k.virtual; r.accessory = k.accessory; }
+    if (isBookGenre(r.genre, r.leaf, r.title)) r.resale = true;
   }
   return results;
 }
