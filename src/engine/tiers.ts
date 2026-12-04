@@ -107,13 +107,21 @@ export function interleave<T extends { genre: string; S: number }>(xs: T[]): T[]
   return out;
 }
 
-export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: number, opts: { demo?: boolean; scoring?: ScoringConfig } = {}): string {
+/** 1 日 1 回の控え（前日比用）：Tier ごとの件数と、品ごとの [Tier, 普段の価格, 割引%] */
+export interface DailySnap { v: 1; at: number; d: Record<Tier, number>; i: Record<number, [Tier, number, number]> }
+
+export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: number, opts: { demo?: boolean; scoring?: ScoringConfig; onSnap?: (s: DailySnap) => void } = {}): string {
   const parsed = rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics }));
   const fin = finalize(parsed.map((r) => ({
     id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops
   })), opts.scoring ?? DEFAULT_SCORING);
   const items = parsed.map((r) => ({ ...r, ...fin.get(r.id)! }));
   const parts: string[] = [];
+  if (opts.onSnap) {
+    const s: DailySnap = { v: 1, at: updatedAt, d: { S: 0, A: 0, B: 0, C: 0, T: 0 }, i: {} };
+    for (const x of items) { s.d[x.tier]++; s.i[x.id] = [x.tier, Math.round(x.m.usual), Math.round(x.m.real * 100)]; }
+    opts.onSnap(s);
+  }
   for (const t of ORDER) {
     for (const x of interleave(items.filter((i) => i.tier === t)).slice(0, CAP[t])) {
       const ax = [x.D, x.m.Q, x.m.P, x.V].map(Math.round);

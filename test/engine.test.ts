@@ -42,3 +42,14 @@ describe('別ドメインの例：ゲームセール（評価は「好評率 %�
     expect(evs[0].name).toBe('store-a のウィンターセール');
   });
 });
+
+describe('前日比の控え', () => {
+  it('組み立てのついでに、全件の Tier・普段の価格・割引% と分布を渡す（画面の上限で切らない）', () => {
+    const m = (real: number) => JSON.stringify({ usual: 1000, usualSrc: 'history', low: 900, high: 1100, histDays: 120, real, D: real * 200, Q: 70, P: 50, trap: null, trend: '' });
+    const rows: BuildRow[] = Array.from({ length: 5 }, (_, i) => ({ id: i + 1, genre: 'g', metrics: m(i * 0.1), card: '{"n":"x","sh":[]}', ai: null, ser: null, reviews: 100, votes: 0 }));
+    let snap: { d: Record<string, number>; i: Record<number, [string, number, number]> } | null = null;
+    buildTiers(rows, null, 1, { onSnap: (s) => { snap = s; } });
+    expect(Object.values(snap!.d).reduce((a, b) => a + b, 0)).toBe(5);
+    expect(snap!.i[5]).toEqual([expect.any(String), 1000, 40]);
+  });
+});

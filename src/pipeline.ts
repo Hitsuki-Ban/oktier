@@ -4,7 +4,7 @@ import { enrich, PROMPT_VERSION, type Effort, type EnrichOptions, type Facts, ty
 import { domainFrom, scoringOf } from './domain';
 import {
   buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
-  mergeEvent, nowSec, windows, type BuildRow, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
+  mergeEvent, nowSec, windows, type BuildRow, type Candidate, type DailySnap, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
 import { num } from './env';
@@ -400,6 +400,8 @@ export async function buildRows(env: Env, now: number) {
   return results;
 }
 
+export const SNAP_TTL = 14 * 86400;
+
 export async function buildAndStore(env: Env) {
   const d = domainFrom(env);
   const now = nowSec();
@@ -417,8 +419,13 @@ export async function buildAndStore(env: Env) {
     .bind(jstDay(now), mk?.tracked ?? 0, mk?.discounted ?? 0).run();
 
   // まだ 1 件も無いうち（最初の取得前）は書き込まず、デモデータを出したままにする
-  const tiersJson = results.length ? buildTiers(results, sale, now, { scoring: scoringOf(d) }) : null;
+  // 前日比用の控え：JST の日付が変わって最初の組み立てで 1 回だけ（KV、14 日で消える。D1 には書かない）
+  const snapKey = `snap:${jstDay(now)}`;
+  let snap: DailySnap | null = null;
+  const needSnap = results.length > 0 && !(await env.KV.get(snapKey));
+  const tiersJson = results.length ? buildTiers(results, sale, now, { scoring: scoringOf(d), onSnap: needSnap ? (s) => { snap = s; } : undefined }) : null;
   if (tiersJson) await env.KV.put('tiers', tiersJson);
+  if (snap) await env.KV.put(snapKey, JSON.stringify(snap), { expirationTtl: SNAP_TTL });
 
   // 画面に出る品目に、短い名前・種類・性質（AI）を補う。まだ無い物、古い物、種類（kind）を持たない古い形式の物、
   // 別のモデル（OPENAI_MODEL・OPENAI_MODEL_HARD 以外）や前の版のプロンプト（PROMPT_VERSION）で作った物。TRAP と上位から。

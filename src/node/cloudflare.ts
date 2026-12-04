@@ -49,8 +49,8 @@ export async function kvGet(c: CfConfig, key: string): Promise<string | null> {
   return res.text();
 }
 
-export async function kvPut(c: CfConfig, key: string, value: string): Promise<void> {
-  const res = await call(c, `/storage/kv/namespaces/${c.kvId}/values/${encodeURIComponent(key)}`, {
+export async function kvPut(c: CfConfig, key: string, value: string, ttl?: number): Promise<void> {
+  const res = await call(c, `/storage/kv/namespaces/${c.kvId}/values/${encodeURIComponent(key)}${ttl ? `?expiration_ttl=${ttl}` : ''}`, {
     method: 'PUT', headers: { 'Content-Type': 'text/plain' }, body: value
   });
   if (!res.ok) throw new Error(`KV の書き込みが ${res.status}`);
