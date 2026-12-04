@@ -15,7 +15,7 @@ export interface ScoringConfig {
    * - yen：いくら安くなったか（円）。log で効かせ、総合 S に足す。安い品も S に届くよう、上限は小さめ
    */
   bonus: { recAll: number; rec90: number; recMin: number; recMinDays: number; recMinReal: number; yenFrom: number; yenPerDecade: number; yenMax: number };
-  tier: { S: number; SminD: number; A: number; B: number; minQ: number; minD: number; /** S・A に必要なレビュー件数（0 なら見ない） */ minReviews: number };
+  tier: { S: number; SminD: number; A: number; B: number; minQ: number; minD: number; /** S・A に必要なレビュー件数（0 なら見ない） */ minReviews: number; /** S・A に必要な実質割引（普段の価格比） */ minReal: number };
   /** 品質 Q：評価のベイズ平均を floor〜floor+span で 0〜100 に写す。評価の尺度（★5、% など）に合わせる */
   quality: { priorMean: number; priorWeight: number; floor: number; span: number };
   trap: { hikeRatio: number; hikeMinDays: number; hikeMaxShare: number; revertRatio: number; listShown: number; listReal: number };
@@ -32,7 +32,7 @@ export const DEFAULT_SCORING: ScoringConfig = {
   // お得 D を重く。品質 Q は主に minQ（足切り）で効かせ、人気 P は軽く
   weights: { D: 0.5, Q: 0.1, P: 0.1, V: 0.3 },
   bonus: { recAll: 12, rec90: 9, recMin: 3, recMinDays: 30, recMinReal: 0.05, yenFrom: 300, yenPerDecade: 4, yenMax: 8 },
-  tier: { S: 78, SminD: 75, A: 65, B: 50, minQ: 35, minD: 45, minReviews: 1 },
+  tier: { S: 78, SminD: 75, A: 65, B: 50, minQ: 35, minD: 45, minReviews: 1, minReal: 0.1 },
   quality: { priorMean: 4.0, priorWeight: 200, floor: 3.6, span: 1.0 },
   trap: { hikeRatio: 1.1, hikeMinDays: 3, hikeMaxShare: 0.6, revertRatio: 0.97, listShown: 0.3, listReal: 0.05 },
   marketOnlyMinReal: 0.15,
@@ -61,6 +61,8 @@ export interface MetricsInput {
   now: number;               // 今日の実質最安
   nowBody: number;           // 今日の最安の売り手の本体価格（表示割引の計算用）
   marketMedian?: number;
+  usualCap?: number;         // 普段の価格の上限：今日の相場の 1.5 倍（usualCapOf）。1 店だけの高い履歴から大きな割引を作らせない
+  listCap?: number;          // 普段の価格の上限：参考価格（Amazon・Keepa）の 1.2 倍
   regular?: number;
   listPrice?: number;
   rating?: number;
@@ -77,12 +79,14 @@ export interface Trap { kind: 'hike' | 'list'; weeks: number }
  *  win = 比べる期間の記録の中央値、all = 記録全体（直近 7 日を除く）の中央値、
  *  reg = ショップの通常価格、mkt = 他店の出品価格の中央値（相場）、now = 比べる物が無く今の価格
  */
-export interface UsualBasis { how: 'win' | 'all' | 'reg' | 'mkt' | 'now'; n: number; from?: number; to?: number }
+export interface UsualBasis { how: 'win' | 'all' | 'reg' | 'mkt' | 'now' | 'stable'; n: number; from?: number; to?: number; /** 上限で抑えた（相場の 1.5 倍・参考価格の 1.2 倍） */ cap?: 'market' | 'list' }
 
 export interface Metrics {
   usual: number;
   usualSrc: 'history' | 'market';
   ub?: UsualBasis;
+  usualCapped?: 'market' | 'list'; // 普段の価格を上限で抑えた（相場の 1.5 倍・参考価格の 1.2 倍）
+  usualStable?: true;        // 今の価格が 21 日以上続いているので、それを普段の価格にした
   low: number;
   high: number;
   histDays: number;
@@ -193,6 +197,21 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
     usual = x.regular ?? x.marketMedian ?? x.now;
     ub = { how: x.regular != null ? 'reg' : x.marketMedian != null ? 'mkt' : 'now', n: 0 };
   }
+  // 今の価格が ±3% で 21 日以上続いていれば、それが普段の価格（割引ではない）。21 日はプレセールの値下げを消さない長さ
+  const lastDays = past.filter(([d]) => d >= x.today - STABLE_DAYS);
+  // （普段の価格が今と ±3% 以内なら、もともと割引ではないので出し方は変えない）
+  const usualStable = lastDays.length >= STABLE_DAYS && lastDays.every(([, p]) => Math.abs(p / x.now - 1) <= STABLE_BAND) && Math.abs(usual / x.now - 1) > STABLE_BAND;
+  if (usualStable) {
+    usual = med([...lastDays.map(([, p]) => p), x.now]); usualSrc = 'history';
+    ub = { how: 'stable', n: lastDays.length + 1, from: lastDays[0][0], to: x.today };
+  }
+  // 普段の価格の上限：今日の相場の 1.5 倍、参考価格の 1.2 倍（低い方）
+  let usualCapped: Metrics['usualCapped'];
+  // 上限は今の価格より下げない（上限が今より安いなら、割引ではないというだけ）。参考価格が今の半分未満なら、参考価格の方を疑って使わない
+  const listCap = x.listCap && x.listCap / LIST_CAP_RATIO >= x.now / 2 ? x.listCap : undefined;
+  if (x.usualCap && usual > x.usualCap) { usual = Math.max(x.usualCap, x.now); usualCapped = 'market'; }
+  if (listCap && usual > listCap) { usual = Math.max(listCap, x.now); usualCapped = 'list'; }
+  if (usualCapped) ub = { ...ub, cap: usualCapped };
 
   const recent = past.filter(([d]) => d >= x.today - 180).map(([, p]) => p);
   const all = [...recent, x.now];
@@ -218,7 +237,8 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
 
   const t = cfg.trap;
   let trap: Trap | null = null;
-  if (usualSrc === 'history' && pre.length >= 7) {
+  // 続いている値段を普段にしたときは割引を言っていないので、値上げしてから下げる「盛り」は見ない
+  if (usualSrc === 'history' && pre.length >= 7 && !usualStable) {
     const hikeDays = pre.filter((p) => p > usual * t.hikeRatio).length;
     if (hikeDays >= t.hikeMinDays && hikeDays / pre.length <= t.hikeMaxShare && x.now >= usual * t.revertRatio) {
       trap = { kind: 'hike', weeks: Math.max(1, Math.round(hikeDays / 7)) };
@@ -230,6 +250,8 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
     usual: Math.round(usual),
     usualSrc,
     ub,
+    ...(usualCapped ? { usualCapped } : {}),
+    ...(usualStable ? { usualStable: true as const } : {}),
     low,
     high,
     histDays: past.length,
@@ -265,6 +287,8 @@ export function tierOf(m: Pick<Metrics, 'D' | 'Q' | 'trap' | 'usualSrc' | 'real'
   const c = cfg.tier;
   let t: Tier = S >= c.S && gateD >= c.SminD ? 'S' : S >= c.A ? 'A' : S >= c.B ? 'B' : 'C';
   if (m.Q < c.minQ && (t === 'S' || t === 'A')) t = 'B';
+  // 割引がほとんど無い品は、評価が高くても S・A にしない（実質割引 10% 未満は B まで）
+  if (m.real < c.minReal && (t === 'S' || t === 'A')) t = 'B';
   if (gateD < c.minD) t = 'C';
   // 履歴がまだ無い品目は「本物の値下げ」と言い切れないので S にしない（実データで、セット違いの価格が S に入った）。
   // 相場より極端に安いものは、データの食い違いとみなして C に
@@ -372,4 +396,45 @@ export function dropUntrusted(hist: [number, number][], cap: number): { hist: [n
   if (!Number.isFinite(cap)) return { hist, dropped: 0 };
   const kept = hist.filter(([, p]) => p <= cap);
   return { hist: kept, dropped: hist.length - kept.length };
+}
+
+export const STABLE_DAYS = 21;
+export const STABLE_BAND = 0.03;
+export const LIST_CAP_RATIO = 1.2;
+export const listCapOf = (amazonList: number | undefined) => (amazonList && amazonList > 0 ? amazonList * LIST_CAP_RATIO : undefined);
+
+// 普段の価格の上限：今日の複数店の相場（出品 USUAL_CAP_MIN_OFFERS 件以上のときの中央値）の USUAL_CAP_RATIO 倍
+export const USUAL_CAP_RATIO = 1.5;
+export const USUAL_CAP_MIN_OFFERS = 3;
+export const usualCapOf = (marketMedian: number | undefined, offersN: number, k = USUAL_CAP_RATIO) =>
+  marketMedian && marketMedian > 0 && offersN >= USUAL_CAP_MIN_OFFERS ? marketMedian * k : undefined;
+
+// 出品者 1 人・レビューが少ない日の、相場より大きく高い価格は信用しない（Amazon 3 倍ルールの一般化）。
+// 吊り上げが効くのは出品者が 1 人だけの日なので、そこだけを外す。物差しは usualCapOf と同じく今日の複数店の相場
+export const SOLO_MAX_RATIO = 2;
+export const SOLO_MAX_REVIEWS = 5;
+export interface DayInfo { offers: number; reviews: number }
+export function dropSolo(
+  hist: [number, number][], days: Map<number, DayInfo>, marketMedian: number | undefined, offersN: number,
+  fallback: DayInfo, k = SOLO_MAX_RATIO
+): { hist: [number, number][]; dropped: number } {
+  if (!marketMedian || marketMedian <= 0 || offersN < USUAL_CAP_MIN_OFFERS) return { hist, dropped: 0 };
+  const cap = marketMedian * k;
+  const kept = hist.filter(([d, p]) => {
+    if (p <= cap) return true;
+    const info = days.get(d) ?? fallback; // 自前の記録が無い日（Keepa で埋めた日など）は 1 店だけの記録
+    return !(info.offers <= 1 && info.reviews <= SOLO_MAX_REVIEWS);
+  });
+  return { hist: kept, dropped: hist.length - kept.length };
+}
+
+// offers_daily の 1 日分（売り手ごとの行）から、その日の出品数とレビュー数をまとめる
+export function dayInfoOf(rows: { day: string; offers_n: number | null; reviews: number | null }[], toIndex: (day: string) => number): Map<number, DayInfo> {
+  const m = new Map<number, DayInfo>();
+  for (const r of rows) {
+    const d = toIndex(r.day);
+    const cur = m.get(d) ?? { offers: 0, reviews: 0 };
+    m.set(d, { offers: cur.offers + (r.offers_n ?? 1), reviews: Math.max(cur.reviews, r.reviews ?? 0) });
+  }
+  return m;
 }

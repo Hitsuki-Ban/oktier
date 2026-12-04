@@ -362,7 +362,13 @@ function usualBasis(c) {
   const span = ub && ub.from != null ? `${md(ub.from)}〜${md(ub.to)}` : '';
   const kp = ub?.kp ? `。うち ${ub.kp} 日分は Amazon の価格履歴（Keepa）で補った値` : '';
   if (!ub) return c.us === 'history' ? { t: 'このサイトの価格記録の中央値', est: false } : { t: '他店の出品価格・ショップの通常価格から（履歴が足りないため）', est: true };
+  const cap = ub.cap === 'market' ? '。ただし今日の他店の相場の 1.5 倍までに抑えた' : ub.cap === 'list' ? '。ただし参考価格の 1.2 倍までに抑えた' : '';
+  const b = baseBasis(ub, span, kp);
+  return { t: b.t + cap, est: b.est };
+}
+function baseBasis(ub, span, kp) {
   switch (ub.how) {
+    case 'stable': return { t: `${span} の ${ub.n} 日、今とほぼ同じ値段（±3%）が続いているので、今の値段が普段の価格`, est: false };
     case 'win': return { t: `${span} の価格記録 ${ub.n} 日分の中央値${kp}`, est: false };
     case 'all': return { t: `${span} の価格記録 ${ub.n} 日分の中央値（直近 7 日を除く）${kp}`, est: false };
     case 'reg': return { t: 'ショップの通常価格（価格記録が足りないため）', est: true };

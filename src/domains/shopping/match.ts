@@ -1,6 +1,6 @@
 // 通販ドメイン：出品の突き合わせと集約（JAN で同じ商品をまとめ、エンジンの Collected にする）
 import { effective, type Collected, type Detail, type DetailKey, type SellerBest } from '../../engine/types';
-import type { Offer, ShopKey } from './adapters/types';
+import { PAST, type Offer, type PastDay, type ShopKey } from './adapters/types';
 import { packQty } from './pack';
 import { pickSize } from './unit';
 
@@ -76,7 +76,7 @@ export function scalePast(offers: Offer[], sellers: SellerBest[]): [number, numb
   const recent = median(src.past.slice(-90).map(([, p]) => p));
   const ref = Math.min(effective(own), recent ?? Infinity);
   const r = Math.min(1, effective(sellers[0]) / ref);
-  return r === 1 ? src.past : src.past.map(([t, p]) => [t, Math.round(p * r)]);
+  return src.past.map(([t, p]) => [t, r === 1 ? p : Math.round(p * r)]);
 }
 
 /** 項目ごとに、どのショップの値を優先するか（Amazon は型番・特徴が構造化されている。Yahoo! はジャンルの階層と説明が日本語で揃う） */
@@ -109,7 +109,15 @@ export function aggregate(all: Offer[]): Collected {
   // 部品・付属品などの外れ値を落とす
   const inBand = center ? offers.filter((o) => o.price >= center * 0.45 && o.price <= center * 2.5) : [];
   // 個数が商品名から読めないまとめ売り：価格が「安い塊の 2〜6 倍ちょうど」の塊に分かれていれば、高い塊を落とす
-  const ok = dropMultiples(inBand);
+  const ok0 = dropMultiples(inBand);
+  // 相場の中央値は、同じ入数の出品だけで出す（値段が近いので足した、入数の違う・読み違いの出品は入れない）
+  const same = ok0.filter((o) => qtyOf(o) === qty);
+  const otherMedian = median(same.filter((o) => o.shop !== 'a').map((o) => o.price + o.ship));
+  // 今の Amazon の価格が出品者価格だけで裏付けが無いとき：Yahoo! などの相場の 1.2 倍以内でなければ比べない（カードにも出さない）
+  const trusted = (o: Offer) => !o.weak || (!!otherMedian && o.price + o.ship <= otherMedian * WEAK_OK_RATIO);
+  const ok = ok0.filter(trusted);
+  const weakNowDropped = ok.length < ok0.length;
+  const { past: pastOk, stats } = resolvePast(ok, otherMedian);
   const byShop = new Map<ShopKey, Offer[]>();
   for (const o of ok) byShop.set(o.shop, [...(byShop.get(o.shop) ?? []), o]);
 
@@ -142,9 +150,9 @@ export function aggregate(all: Offer[]): Collected {
   const rep = ok.find((o) => o.shop === 'y') ?? ok[0];
   return {
     sellers: shops,
-    marketMedian: median(ok.map((o) => o.price + o.ship)),
+    marketMedian: median(same.filter(trusted).map((o) => o.price + o.ship)),
     // Amazon 以外（Yahoo! など）の出品の中央値。Amazon の価格を信用するかの物差し（Amazon 自身が入ると、出品が少ないとき引っぱられる）
-    otherMedian: median(ok.filter((o) => o.shop !== 'a').map((o) => o.price + o.ship)),
+    otherMedian,
     regular: median(regulars),
     listPrice: lists.length ? Math.max(...lists) : undefined,
     rating: reviews ? rated.reduce((s, o) => s + (o.rating ?? 0) * (o.reviews ?? 0), 0) / reviews : undefined,
@@ -155,11 +163,40 @@ export function aggregate(all: Offer[]): Collected {
     rootGenre: ok.find((o) => o.rootGenreName)?.rootGenreName,
     description: ok.find((o) => o.description)?.description,
     periods: ok.filter((o) => o.period).map((o) => ({ source: o.shop, ...o.period! })),
-    past: scalePast(offers, shops),
+    past: scalePast(pastOk, shops),
+    ...(() => { const k = all.find((o) => o.past?.length); return k?.past?.length ? { pastFrom: k.past[0][0] } : {}; })(),
+    ...(() => { const a = all.find((o) => o.shop === 'a')?.url.match(/\/dp\/([A-Z0-9]{10})/); return a ? { asin: a[1] } : {}; })(),
+    guard: { ...stats, ...(weakNowDropped ? { weakNowDropped: true as const } : {}) },
     detail: mergeDetail(ok),
     ...(qty > 1 ? { packQty: qty } : {}),
     ...(content ? { content } : {})
   };
+}
+
+const qtyOf = (o: Offer) => (o.qty && o.qty > 1 ? o.qty : packQty(o.title));
+
+/** 出品者価格（裏付けなし）を使う幅：同じ入数の Yahoo! などの相場の中央値のこの倍まで */
+export const WEAK_OK_RATIO = 1.2;
+
+/**
+ * 履歴を持つ出品（Keepa）の過去の価格を、出どころで選り分ける。本体と裏付けのある出品者価格は使い、
+ * 裏付けの無い出品者価格は今日の相場（同じ入数・Amazon 以外）の 1.2 倍以内のときだけ使う。PAST.drop は使わない
+ */
+export function resolvePast(offers: Offer[], otherMedian: number | undefined) {
+  const stats = { own: 0, sellerOk: 0, sellerWeakKept: 0, dropped: 0, sellerDays: [] as number[] };
+  const out = offers.map((o) => {
+    if (!o.past?.length) return o;
+    const past: [number, number][] = [];
+    for (const [t, p, src = PAST.own] of o.past as PastDay[]) {
+      const keep = src === PAST.own || src === PAST.sellerOk || (src === PAST.sellerWeak && !!otherMedian && p <= otherMedian * WEAK_OK_RATIO);
+      if (!keep) { stats.dropped++; continue; }
+      if (src === PAST.own) stats.own++;
+      else { if (src === PAST.sellerOk) stats.sellerOk++; else stats.sellerWeakKept++; stats.sellerDays.push(t); }
+      past.push([t, p]);
+    }
+    return { ...o, past };
+  });
+  return { past: out, stats };
 }
 
 /** 何個分かで出品を分け、比べる組を選ぶ */

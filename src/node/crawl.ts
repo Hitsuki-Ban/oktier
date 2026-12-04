@@ -7,12 +7,12 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Env } from '../env';
 import type { Job } from '../jobs';
-import { jstDay, nowSec } from '../engine';
+import { dayIndexOfDay, jstDay, nowSec } from '../engine';
 import { redact } from '../lib/http';
 import { aiUsage, buildInput, enrich, PROMPT_VERSION, type AiInfo, type Effort, type Route } from '../ai';
 import { domainFrom } from '../domain';
-import { aiRoutes, buildAndStore, buildRows, factsOf, runJob, scheduleCrawl } from '../pipeline';
-import { computeMetrics, dropUntrusted, finalize, recLabel, recordOf, recBonus, trustCap, yenBonus, scoringConfig, type Metrics, type ScoringConfig } from '../engine/scoring';
+import { aiRoutes, assess, buildAndStore, buildRows, factsOf, runJob, scheduleCrawl, type ProductRow } from '../pipeline';
+import { computeMetrics, dayInfoOf, dropSolo, dropUntrusted, listCapOf, usualCapOf, finalize, recLabel, recordOf, recBonus, trustCap, yenBonus, scoringConfig, type Metrics, type ScoringConfig } from '../engine/scoring';
 import { windows } from '../engine/sale';
 import { dayIndex } from '../engine/time';
 import { scoringOf } from '../domain';
@@ -29,7 +29,8 @@ export function tomlVars(toml: string): Record<string, string> {
   return out;
 }
 
-/** 書き戻しの前に読む範囲（offers_daily は書くだけなので読まない） */
+/** 書き戻しの前に読む範囲（offers_daily は、出品者 1 人の日を見分けるのに直近 30 日だけ読む） */
+export const SOLO_DAYS = 30;
 export function loadPlan(now: number): [string, string][] {
   const d3 = jstDay(now - 3 * 86400);
   return [
@@ -42,7 +43,8 @@ export function loadPlan(now: number): [string, string][] {
     ['votes', '1'],
     ['rank_daily', `day >= '${d3}'`],
     ['sale_signals', `day >= '${d3}'`],
-    ['market_daily', `day >= '${jstDay(now - 40 * 86400)}'`]
+    ['market_daily', `day >= '${jstDay(now - 40 * 86400)}'`],
+    ['offers_daily', `day >= '${jstDay(now - SOLO_DAYS * 86400)}'`]
   ];
 }
 
@@ -139,7 +141,7 @@ async function main() {
   if (mode === 'scores') {
     // 確かめる用（書かない）：前の採点と今の採点で Tier を比べる。最安の記録は、保存してある価格履歴から計算し直す
     const cur = scoringOf(domainFrom(env));
-    const old: ScoringConfig = scoringConfig({ ...cur, weights: { D: 0.4, Q: 0.2, P: 0.15, V: 0.25 }, bonus: { ...cur.bonus, recAll: 0, rec90: 0, recMin: 0, yenMax: 0 }, tier: { ...cur.tier, minReviews: 0 } });
+    const old: ScoringConfig = scoringConfig({ ...cur, weights: { D: 0.4, Q: 0.2, P: 0.15, V: 0.25 }, bonus: { ...cur.bonus, recAll: 0, rec90: 0, recMin: 0, yenMax: 0 }, tier: { ...cur.tier, minReviews: 0, minReal: 0 } });
     const rows = await buildRows(env, now);
     const hist = new Map((db.db.prepare('SELECT id, hist FROM products').all() as { id: number; hist: string }[]).map((r) => [r.id, JSON.parse(r.hist) as [number, number][]]));
     const items = rows.map((r) => {
@@ -149,49 +151,137 @@ async function main() {
       if (last && m.usualSrc === 'history' && m.real >= cur.bonus.recMinReal) m.rec = recordOf(h.slice(0, -1), last[0], last[1], cur.bonus.recMinDays);
       return { id: r.id, genre: r.genre, m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, name: (r.ai && (JSON.parse(r.ai) as { name?: string }).name) || r.title };
     });
-    // 相場の 3 倍を超える Amazon の価格：直近の offers_daily の相場で判定し、履歴から外して採点し直した場合（refresh と同じ）
-    const od = (await d1ReadAll(cf, 'offers_daily', `day >= '${jstDay(now - 2 * 86400)}'`)) as { product_id: number; day: string; seller: string; price: number; ship: number; regular_price: number | null; list_price: number | null; market_median: number | null }[];
+    // 価格の守り。① 保存してあるデータで全件（Amazon 3 倍・出品者 1 人の日・相場 1.5 倍・参考価格 1.2 倍・続いている値段）、
+    // ② 点検パターン（A〜E）に当たる品と見張りの品は、出品と Keepa を取り直して refresh と同じ計算（assess）で採点し直す（書かない）
+    const od = (await d1ReadAll(cf, 'offers_daily', `day >= '${jstDay(now - 200 * 86400)}'`)) as { product_id: number; day: string; seller: string; price: number; ship: number; regular_price: number | null; list_price: number | null; market_median: number | null; offers_n: number | null; reviews: number | null }[];
+    console.log(`SCORES|offers_daily 200 日分 ${od.length} 行（30 日分 ${od.filter((o) => o.day >= jstDay(now - 30 * 86400)).length} 行）`);
+    const byId = new Map<number, typeof od>();
+    for (const o of od) byId.set(o.product_id, [...(byId.get(o.product_id) ?? []), o]);
     const lastDay = new Map<number, string>();
     for (const o of od) if ((lastDay.get(o.product_id) ?? '') < o.day) lastDay.set(o.product_id, o.day);
     const latest = new Map<number, typeof od>();
     for (const o of od) if (lastDay.get(o.product_id) === o.day) latest.set(o.product_id, [...(latest.get(o.product_id) ?? []), o]);
     const saleKv = await kvGet(cf, 'sale');
     const sale = saleKv ? JSON.parse(saleKv) : null;
-    let flagToday = 0, flagItems = 0, flagDays = 0;
-    const fixed = items.map((it) => {
-      const rows = latest.get(it.id);
-      // Amazon の行の market_median は Amazon だけの値のことがあるので、Amazon 以外の行の相場を物差しにする
-      const mm = rows?.find((o) => o.seller !== 'a' && o.market_median)?.market_median ?? undefined;
-      const cap = trustCap(mm);
-      if (rows?.some((o) => o.seller === 'a' && o.price > cap)) flagToday++;
-      const h = hist.get(it.id) ?? [];
-      if (!h.length || !Number.isFinite(cap)) return it;
-      const { hist: kept, dropped } = dropUntrusted(h.slice(0, -1), cap);
-      if (!dropped) return it;
-      flagItems++; flagDays += dropped;
+    type It = (typeof items)[number];
+    // 点検パターン：A 安値が 14 日以上続いているのに 30% 以上の割引、B 普段 > 参考価格 × 1.5、C 相場 > Yahoo! の最安 × 2、
+    // D Amazon と Yahoo! の差が 3 倍超、E 普段 > 今日の相場 × 1.5
+    const patterns = (it: It, h: [number, number][], rows: typeof od, mm: number | undefined, amz?: number, yah?: number) => {
+      const out: string[] = [];
       const last = h[h.length - 1];
-      const regs = rows!.map((o) => o.regular_price).filter((x): x is number => !!x && x <= cap).sort((p, q) => p - q);
-      const lists = rows!.map((o) => o.list_price).filter((x): x is number => !!x && x <= cap);
+      const run = last ? h.slice(0, -1).filter(([d]) => d >= last[0] - 14) : [];
+      if (last && run.length >= 14 && run.every(([, p]) => Math.abs(p / last[1] - 1) <= 0.03) && it.m.real >= 0.3) out.push('A');
+      const list = rows.find((o) => o.seller === 'a')?.list_price;
+      if (list && it.m.usual > list * 1.5) out.push('B');
+      if (mm && yah && mm > yah * 2) out.push('C');
+      if (amz && yah && Math.max(amz / yah, yah / amz) > 3) out.push('D');
+      if (mm && it.m.usual > mm * 1.5) out.push('E');
+      return out;
+    };
+    const ymin = (rows: typeof od) => { const y = rows.filter((o) => o.seller === 'y'); return y.length ? Math.min(...y.map((o) => o.price + o.ship)) : undefined; };
+    const amzOf = (rows: typeof od) => { const x = rows.find((o) => o.seller === 'a'); return x ? x.price + x.ship : undefined; };
+    const mmOf = (rows: typeof od) => rows.find((o) => o.seller !== 'a' && o.market_median)?.market_median ?? rows.find((o) => o.market_median)?.market_median ?? undefined;
+    const patBefore = new Map<number, string[]>();
+    for (const it of items) { const rows = latest.get(it.id) ?? []; patBefore.set(it.id, patterns(it, hist.get(it.id) ?? [], rows, mmOf(rows), amzOf(rows), ymin(rows))); }
+
+    // ① 保存データで全件
+    const cnt = { trustItems: 0, trustDays: 0, soloItems: 0, soloDays: 0 };
+    const stored = items.map((it) => {
+      const rows = latest.get(it.id);
+      const h = hist.get(it.id) ?? [];
+      if (!rows?.length || !h.length) return it;
+      const last = h[h.length - 1];
+      const other = rows.find((o) => o.seller !== 'a' && o.market_median)?.market_median ?? undefined;
+      const cap = trustCap(other);
+      const t1 = dropUntrusted(h.slice(0, -1), cap);
+      if (t1.dropped) { cnt.trustItems++; cnt.trustDays += t1.dropped; }
+      const mm = mmOf(rows);
+      const offersN = rows.reduce((n, o) => n + (o.offers_n ?? 1), 0);
+      const reviewsNow = rows.reduce((n, o) => Math.max(n, o.reviews ?? 0), 0);
+      const t2 = dropSolo(t1.hist, dayInfoOf((byId.get(it.id) ?? []).filter((o) => o.day >= jstDay(now - 30 * 86400)), dayIndexOfDay), mm, offersN, { offers: 1, reviews: reviewsNow });
+      if (t2.dropped) { cnt.soloItems++; cnt.soloDays += t2.dropped; }
+      const amzList = rows.find((o) => o.seller === 'a')?.list_price ?? undefined;
+      const regs = rows.map((o) => o.regular_price).filter((x): x is number => !!x && x <= cap).sort((p, q) => p - q);
+      const lists = rows.map((o) => o.list_price).filter((x): x is number => !!x && x <= cap);
       const m2 = computeMetrics({
-        hist: [...kept, last], today: last[0], now: last[1], nowBody: last[1], marketMedian: mm,
+        hist: [...t2.hist, last], today: last[0], now: last[1], nowBody: last[1], marketMedian: mm,
+        usualCap: usualCapOf(mm, offersN), listCap: listCapOf(amzList && amzList <= cap ? amzList : undefined),
         regular: regs.length ? regs[Math.floor(regs.length / 2)] : undefined, listPrice: lists.length ? Math.max(...lists) : undefined,
         reviews: it.reviews, windows: windows(sale, last[0], sale ? dayIndex(sale.start) : undefined)
       }, cur);
-      // 品質 Q・人気 P は価格と関係ないので今のまま
-      const m = { ...m2, Q: it.m.Q, P: it.m.P };
-      if (m.usualSrc === 'history' && m.real >= cur.bonus.recMinReal) m.rec = recordOf(kept, last[0], last[1], cur.bonus.recMinDays);
-      return { ...it, m };
+      if (!t1.dropped && !t2.dropped && !m2.usualCapped && !m2.usualStable) return it;
+      return { ...it, m: { ...m2, Q: it.m.Q, P: it.m.P }, hist2: [...t2.hist, last] };
     });
+
+    // ② 取り直し（Keepa・Yahoo! を呼ぶ。Keepa は 1 件おおむね 1 トークン）
+    const watchTrust = (e.SCORES_TRUST ?? '678,64,105,58').split(',').map(Number);
+    const liveIds = [...new Set([...watchTrust, ...items.filter((it) => patBefore.get(it.id)!.length).map((it) => it.id)])].slice(0, Number(e.SCORES_LIVE_MAX ?? 120));
+    const dom = domainFrom(env);
+    const live = new Map<number, { m: Metrics; mm?: number; amz?: number; yah?: number; g?: NonNullable<Awaited<ReturnType<typeof dom.collect>>['guard']>; a: Awaited<ReturnType<typeof assess>>['guard'] }>();
+    for (const id of liveIds) {
+      const p = db.db.prepare('SELECT id, item_key, title, image, root_genre, leaf_genre, first_seen, hist, ai FROM products WHERE id = ?').get(id) as ProductRow | undefined;
+      if (!p) continue;
+      try {
+        const col = await dom.collect(p.item_key);
+        if (!col.sellers.length) continue;
+        const r = await assess(env, dom, p, col, now);
+        const eff = (k: string) => { const s = col.sellers.find((x) => x.seller === k); return s ? s.price + s.ship : undefined; };
+        live.set(id, { m: r.m, mm: col.marketMedian, amz: eff('a'), yah: eff('y'), g: col.guard, a: r.guard });
+      } catch (err) { log(`取り直し #${id}: ${redact(String(err))}`); }
+    }
+    const fixed = stored.map((it) => { const l = live.get(it.id); return l ? { ...it, m: l.m } : it; });
+    console.log(`SCORES|取り直しの外部 API: ${JSON.stringify(dom.usage?.() ?? {})}`);
+    const patAfter = new Map<number, string[]>();
+    for (const it of fixed) {
+      const l = live.get(it.id);
+      const rows = latest.get(it.id) ?? [];
+      const h = (it as { hist2?: [number, number][] }).hist2 ?? hist.get(it.id) ?? [];
+      patAfter.set(it.id, l ? patterns(it, h, rows, l.mm, l.amz, l.yah) : patterns(it, h, rows, mmOf(rows), amzOf(rows), ymin(rows)));
+    }
+    const pc = (m: Map<number, string[]>) => Object.fromEntries('ABCDE'.split('').map((k) => [k, [...m.values()].filter((v) => v.includes(k)).length]));
+    console.log(`SCORES|点検パターン 前 ${JSON.stringify(pc(patBefore))} 当たる品 ${[...patBefore.values()].filter((v) => v.length).length}`);
+    console.log(`SCORES|点検パターン 後 ${JSON.stringify(pc(patAfter))} 当たる品 ${[...patAfter.values()].filter((v) => v.length).length}`);
+    const ls = [...live.values()];
+    const sumG = (k: 'own' | 'sellerOk' | 'sellerWeakKept' | 'dropped') => ls.reduce((n, l) => n + (l.g?.[k] ?? 0), 0);
+    console.log(`SCORES|取り直し ${live.size} / ${liveIds.length} 件（Keepa・Yahoo! を呼んだ品）`);
+    console.log(`SCORES|Amazon 3 倍ルール（保存データ）：${cnt.trustItems} 品 ${cnt.trustDays} 日を外す`);
+    console.log(`SCORES|追加2-2 出品者 1 人の日：保存データ ${cnt.soloItems} 品 ${cnt.soloDays} 日、取り直し ${ls.filter((l) => l.a.solo).length} 品 ${ls.reduce((n, l) => n + l.a.solo, 0)} 日`);
+    const rule = (f: (m: Metrics) => boolean) => `${items.filter((it) => f(it.m)).length}→${fixed.filter((it) => f(it.m)).length}`;
+    console.log(`SCORES|追加3-1 続いている値段を普段に（前→後）：${rule((m) => !!m.usualStable)}`);
+    console.log(`SCORES|追加3-2 参考価格 1.2 倍で抑えた：${rule((m) => m.usualCapped === 'list')}`);
+    console.log(`SCORES|追加3-5（追加2-1）相場 1.5 倍で抑えた：${rule((m) => m.usualCapped === 'market')}`);
+    console.log(`SCORES|追加3-3・追加4 Keepa の過去の日（取り直し分）：本体 ${sumG('own')}・出品者 裏付けあり ${sumG('sellerOk')}・裏付けなしで相場が裏付け ${sumG('sellerWeakKept')}・外した ${sumG('dropped')} 日（外した品 ${ls.filter((l) => l.g?.dropped).length}）`);
+    console.log(`SCORES|追加4-3 今の Amazon の出品者価格を比べなかった品 ${ls.filter((l) => l.g?.weakNowDropped).length}`);
+    console.log(`SCORES|追加3-4 同じ入数だけの相場で中央値が 5% 以上変わった品 ${liveIds.filter((id) => { const l = live.get(id); const o = mmOf(latest.get(id) ?? []); return l?.mm && o && Math.abs(l.mm / o - 1) >= 0.05; }).length}（取り直し分）`);
+    // 普段の価格の出どころ（後）：本体 → 出品者の裏付けあり → 相場
+    const srcOf = (id: number, m: Metrics) => {
+      if (m.usualSrc === 'market') return '相場';
+      const l = live.get(id);
+      if (!l?.g) return '本体・自前（取り直していない）';
+      const base = windows(sale, dayIndex(now), sale ? dayIndex(sale.start) : undefined).baseline;
+      const sd = l.g.sellerDays.map((t) => dayIndex(t)).filter((d) => d >= base[0] && d < base[1]).length;
+      return sd * 2 > base[1] - base[0] ? '出品者（裏付けあり）' : '本体・自前';
+    };
+    const tally = (xs: string[]) => xs.reduce((o: Record<string, number>, k) => { o[k] = (o[k] ?? 0) + 1; return o; }, {});
+    console.log(`SCORES|普段の出どころ 前 ${JSON.stringify(tally(items.map((it) => it.m.usualSrc === 'market' ? '相場' : '履歴')))}`);
+    console.log(`SCORES|普段の出どころ 後 ${JSON.stringify(tally(fixed.map((it) => srcOf(it.id, it.m))))}`);
+    console.log(`SCORES|普段の出どころが変わった（取り直し分）${JSON.stringify(tally(liveIds.filter((id) => live.has(id)).map((id) => `${items.find((i) => i.id === id)!.m.usualSrc === 'market' ? '相場' : '履歴'}→${srcOf(id, live.get(id)!.m)}`)))}`);
     const a = finalize(items, old), b0 = finalize(items, cur), b = finalize(fixed, cur);
-    console.log(`SCORES|相場の 3 倍を超える Amazon の価格：今日 ${flagToday} 件、履歴から外す品 ${flagItems} 件（${flagDays} 日分）`);
-    for (const id of (e.SCORES_TRUST ?? '64,105,58').split(',').map(Number)) {
+    console.log(`SCORES|追加2-3 盛り（TRAP hike）：前 ${items.filter((it) => it.m.trap?.kind === 'hike').length} → 後 ${fixed.filter((it) => it.m.trap?.kind === 'hike').length}（TRAP 全体 ${items.filter((it) => it.m.trap).length} → ${fixed.filter((it) => it.m.trap).length}）`);
+    for (const k of 'ABCDE') {
+      const xs = items.filter((it) => patBefore.get(it.id)!.includes(k)).slice(0, 5);
+      console.log(`SCORES|パターン ${k} の例`);
+      for (const x of xs) {
+        const y = fixed.find((i) => i.id === x.id)!;
+        console.log(`SCORES|  #${x.id} 普段 ${x.m.usual}→${y.m.usual}円 割引 ${(x.m.real * 100).toFixed(0)}%→${(y.m.real * 100).toFixed(0)}% Tier ${b0.get(x.id)!.tier}→${b.get(x.id)!.tier} 後のパターン ${patAfter.get(x.id)!.join('') || '-'}${live.has(x.id) ? '' : '（取り直していない）'} | ${String(x.name).slice(0, 28)}`);
+      }
+    }
+    for (const id of watchTrust) {
       const x = items.find((i) => i.id === id), y = fixed.find((i) => i.id === id);
       if (!x || !y) { console.log(`SCORES|  #${id} 読み込んだ行に無い`); continue; }
-      const hh = hist.get(id) ?? [];
-      console.log(`SCORES|    offers ${lastDay.get(id)} ${JSON.stringify((latest.get(id) ?? []).map((o) => [o.seller, o.price, o.market_median]))} hist ${hh.length} 日 最大 ${Math.max(...hh.map((p) => p[1]))} 最後 ${JSON.stringify(hh.slice(-3))}`);
-      console.log(`SCORES|  #${id} ${a.get(id)!.tier}（今の本番の採点）→ ${b0.get(id)!.tier}（この PR・外す前）→ ${b.get(id)!.tier}（外した後） 割引 ${(x.m.real * 100).toFixed(0)}%→${(y.m.real * 100).toFixed(0)}% 普段 ${x.m.usual}→${y.m.usual}円 基準 ${y.m.usualSrc} 傾向 ${x.m.trend}→${y.m.trend} | ${String(x.name).slice(0, 30)}`);
+      console.log(`SCORES|  #${id} ${a.get(id)!.tier}（今の本番の採点）→ ${b0.get(id)!.tier}（この PR・守りの前）→ ${b.get(id)!.tier}（守りの後） 割引 ${(x.m.real * 100).toFixed(0)}%→${(y.m.real * 100).toFixed(0)}% 普段 ${x.m.usual}→${y.m.usual}円 基準 ${y.m.usualSrc} 傾向 ${x.m.trend}→${y.m.trend} | ${String(x.name).slice(0, 30)}`);
     }
-    console.log(`SCORES|後（外す前） ${JSON.stringify((() => { const c: Record<string, number> = { S: 0, A: 0, B: 0, C: 0, T: 0 }; for (const v of b0.values()) c[v.tier]++; return c; })())}`);
+    console.log(`SCORES|後（守りの前） ${JSON.stringify((() => { const c: Record<string, number> = { S: 0, A: 0, B: 0, C: 0, T: 0 }; for (const v of b0.values()) c[v.tier]++; return c; })())}`);
     items.splice(0, items.length, ...fixed);
     const dist = (f: typeof a) => { const c: Record<string, number> = { S: 0, A: 0, B: 0, C: 0, T: 0 }; for (const v of f.values()) c[v.tier]++; return c; };
     console.log(`SCORES|件数 ${items.length}（今日 ${dayIndex(now)}）`);

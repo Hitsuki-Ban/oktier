@@ -130,8 +130,8 @@ describe('カードの短い理由', () => {
 });
 
 describe('最安の記録と加点', () => {
-  it('Tier の足切り（SminD・minD）は加点前の D で見る：割引 7% に +9 しても S にしない', () => {
-    const m = { D: 76, Q: 80, trap: null, usualSrc: 'history' as const, real: 0.07 };
+  it('Tier の足切り（SminD・minD）は加点前の D で見る：割引 12% に +9 しても S にしない', () => {
+    const m = { D: 76, Q: 80, trap: null, usualSrc: 'history' as const, real: 0.12 };
     expect(tierOf(m, 85)).toBe('S');           // 加点後の D だけで見ると S
     expect(tierOf(m, 85, undefined, 67)).toBe('A'); // 加点前 67 < SminD 75
     expect(tierOf(m, 85, undefined, 40)).toBe('C'); // 加点前 40 < minD 45
@@ -236,5 +236,82 @@ describe('普段の価格の出し方（詳細の「価格の計算」）', () =
     expect(computeMetrics(base({ hist: flat(10000, 5), regular: 12000 })).ub).toEqual({ how: 'reg', n: 0 });
     expect(computeMetrics(base({ hist: [], marketMedian: 11000 })).ub).toEqual({ how: 'mkt', n: 0 });
     expect(computeMetrics(base({ hist: [] })).ub).toEqual({ how: 'now', n: 0 });
+  });
+});
+
+import { dayInfoOf, dropSolo, usualCapOf } from '../src/engine/scoring';
+import { dayIndexOfDay } from '../src/engine/time';
+
+describe('価格の守り（吊り上げ）', () => {
+  it('普段の価格は出品 3 件以上のとき相場の 1.5 倍まで', () => {
+    expect(usualCapOf(1000, 3)).toBe(1500);
+    expect(usualCapOf(1000, 2)).toBeUndefined();
+    expect(usualCapOf(undefined, 5)).toBeUndefined();
+    // 1 店だけの高い履歴（3000 円）でも、普段は 1500 円に抑えられ、大きな割引にならない
+    const hist: [number, number][] = Array.from({ length: 30 }, (_, i) => [70 + i, 3000] as [number, number]);
+    hist.push([100, 1000]);
+    const m = computeMetrics(base({ hist, today: 100, now: 1000, nowBody: 1000, usualCap: 1500 }));
+    expect(m.usual).toBe(1500);
+    expect(m.usualCapped).toBe('market');
+    expect(m.real).toBeCloseTo(1 / 3);
+    expect(computeMetrics(base({ hist, today: 100, now: 1000, nowBody: 1000 })).usualCapped).toBeUndefined();
+  });
+  it('出品者 1 人・レビュー少・相場の 2 倍超の日だけを外す', () => {
+    const hist: [number, number][] = [[1, 5000], [2, 5000], [3, 5000], [4, 1100]];
+    const days = new Map([[1, { offers: 1, reviews: 0 }], [2, { offers: 4, reviews: 0 }], [3, { offers: 1, reviews: 50 }]]);
+    const r = dropSolo(hist, days, 1000, 3, { offers: 1, reviews: 0 });
+    expect(r.hist).toEqual([[2, 5000], [3, 5000], [4, 1100]]); // 複数店の日・レビューの多い日・相場並みの日は残す
+    expect(r.dropped).toBe(1);
+    // 記録の無い日は 1 店だけの記録として扱う
+    expect(dropSolo([[9, 5000]], new Map(), 1000, 3, { offers: 1, reviews: 0 }).dropped).toBe(1);
+    // 今日の出品が少なく相場が当てにならないときは外さない
+    expect(dropSolo(hist, days, 1000, 2, { offers: 1, reviews: 0 }).dropped).toBe(0);
+  });
+  it('offers_daily の行を日ごとにまとめる', () => {
+    const m = dayInfoOf([{ day: '2020-01-02', offers_n: 1, reviews: 3 }, { day: '2020-01-02', offers_n: 2, reviews: 10 }], dayIndexOfDay);
+    expect(m.get(1)).toEqual({ offers: 3, reviews: 10 });
+  });
+});
+
+import { listCapOf } from '../src/engine/scoring';
+describe('普段の価格（続いている値段・参考価格）', () => {
+  it('±3% で 21 日以上続いている値段は普段の価格（割引にしない）', () => {
+    const hist: [number, number][] = [...Array.from({ length: 40 }, (_, i) => [40 + i, 1300] as [number, number]), ...Array.from({ length: 21 }, (_, i) => [80 + i, 500 + (i % 2) * 5] as [number, number])];
+    hist.push([101, 495]);
+    const m = computeMetrics(base({ hist, today: 101, now: 495, nowBody: 495 }));
+    expect(m.usualStable).toBe(true);
+    expect(m.real).toBeLessThan(0.03);
+    // 20 日だけなら普段は前の高値のまま（プレセールの値下げを消さない）
+    const m2 = computeMetrics(base({ hist: hist.filter(([d]) => d !== 80), today: 101, now: 495, nowBody: 495 }));
+    expect(m2.usualStable).toBeUndefined();
+  });
+  it('普段の価格は参考価格の 1.2 倍まで', () => {
+    expect(listCapOf(698)).toBeCloseTo(837.6);
+    const hist: [number, number][] = Array.from({ length: 30 }, (_, i) => [70 + i, 1282] as [number, number]);
+    hist.push([100, 490]);
+    const m = computeMetrics(base({ hist, today: 100, now: 490, nowBody: 490, listCap: listCapOf(698) }));
+    expect(m.usualCapped).toBe('list');
+    expect(m.usual).toBe(838);
+  });
+});
+
+describe('普段の価格の上限の安全弁', () => {
+  it('参考価格が今の半分未満なら使わない。上限は今の価格より下げない', () => {
+    const hist: [number, number][] = Array.from({ length: 30 }, (_, i) => [70 + i, 13088] as [number, number]);
+    hist.push([100, 12000]);
+    expect(computeMetrics(base({ hist, today: 100, now: 12000, nowBody: 12000, listCap: listCapOf(100) })).usualCapped).toBeUndefined();
+    const m = computeMetrics(base({ hist, today: 100, now: 12000, nowBody: 12000, usualCap: 9000 }));
+    expect(m.usual).toBe(12000);
+    expect(m.real).toBe(0);
+  });
+});
+
+describe('S・A に要る実質割引', () => {
+  it('実質割引 10% 未満は、点が高くても B まで（#678 のように割引の無い定番）', () => {
+    const m = { D: 80, Q: 90, trap: null, usualSrc: 'history' as const, real: 0 };
+    expect(tierOf(m, 90)).toBe('B');
+    expect(tierOf({ ...m, real: 0.09 }, 70)).toBe('B');
+    expect(tierOf({ ...m, real: 0.1 }, 90)).toBe('S');
+    expect(tierOf({ ...m, real: 0.12 }, 70)).toBe('A');
   });
 });

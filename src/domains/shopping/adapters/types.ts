@@ -4,6 +4,10 @@ import type { Detail } from '../../../engine/types';
 
 export type ShopKey = 'r' | 'y' | 'a';
 
+/** 過去の 1 日の価格の出どころ（Offer.past を参照） */
+export const PAST = { own: 0, sellerOk: 1, sellerWeak: 2, drop: 3 } as const;
+export type PastDay = [number, number] | [number, number, number];
+
 /** ある出品 1 件 */
 export interface Offer {
   shop: ShopKey;
@@ -26,8 +30,13 @@ export interface Offer {
   description?: string;
   /** セール価格・ポイント倍率の有効期間（UNIX 秒）。セール期間の判定に使う */
   period?: { start: number; end: number };
-  /** 過去の日ごとの価格 [日の始まりの UNIX 秒, 円]（Keepa のように履歴を持つデータ源だけ） */
-  past?: [number, number][];
+  /**
+   * 過去の日ごとの価格 [日の始まりの UNIX 秒, 円, 出どころ]（Keepa のように履歴を持つデータ源だけ）。
+   * 出どころ：0・省略 = 本体、1 = 出品者価格（裏付けあり）、2 = 出品者価格（裏付けなし：Yahoo! の相場で確かめる）、3 = 使わない
+   */
+  past?: PastDay[];
+  /** 今の価格が出品者価格だけで、裏付けが無い（Yahoo! の相場で確かめられなければ比べない） */
+  weak?: boolean;
   /** 商品の事実（ブランド・型番・特徴など。出どころ付き） */
   detail?: Detail;
   /** 何個分か（データ源が数を持つとき。無ければ商品名から読む） */
