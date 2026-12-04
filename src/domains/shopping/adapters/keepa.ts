@@ -37,6 +37,8 @@ interface KeepaProduct {
   /** 入数（まとめ売り・ケースのとき 2 以上） */
   numberOfItems?: number;
   packageQuantity?: number;
+  /** Keepa がこの商品の情報を最後に更新した時刻（Keepa の分） */
+  lastUpdate?: number;
 }
 
 const clean = (s: string | undefined, n: number) => (s ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -282,6 +284,7 @@ export class KeepaAdapter implements ShopAdapter {
       past,
       amz: { ...keepaEvidence(p), ...(own ? { body: true } : {}) },
       // 入数が 2 以上なら、まとめ売りとして別に比べる（-1 や 0 は不明）
+      ...(p.lastUpdate && p.lastUpdate > 0 ? { at: keepaMinToUnix(p.lastUpdate) } : {}),
       qty: Math.max(p.numberOfItems ?? 0, p.packageQuantity ?? 0) > 1 ? Math.max(p.numberOfItems ?? 0, p.packageQuantity ?? 0) : undefined
     }];
   }

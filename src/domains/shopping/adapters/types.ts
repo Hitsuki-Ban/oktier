@@ -32,6 +32,8 @@ export interface Offer {
   description?: string;
   /** セール価格・ポイント倍率の有効期間（UNIX 秒）。セール期間の判定に使う */
   period?: { start: number; end: number };
+  /** この価格のもとになったデータの時刻（UNIX 秒）。Amazon は Keepa の最終更新。無ければ取得時刻 */
+  at?: number;
   /**
    * 過去の日ごとの価格 [日の始まりの UNIX 秒, 円, 出どころ]（Keepa のように履歴を持つデータ源だけ）。
    * 出どころ：0・省略 = 本体、1 = 出品者価格（裏付けあり）、2 = 出品者価格（裏付けなし：Yahoo! の相場で確かめる）、3 = 使わない

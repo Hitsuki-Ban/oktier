@@ -24,7 +24,7 @@ describe('別ドメインの例：ゲームセール（評価は「好評率 %�
   const store = (seller: string, label: string, price: number): SellerBest => ({ seller, label, price, points: 0, ship: 0, shipKnown: true, url: `https://example.com/${seller}`, offersN: 1 });
 
   it('同じ関数で D/Q/Tier が出る', () => {
-    const sellers = [store('s1', 'ストアA', 3490), store('s2', 'ストアB', 3980)];
+    const sellers = [{ ...store('s1', 'ストアA', 3490), at: 1_700_000_000 }, store('s2', 'ストアB', 3980)];
     const m = computeMetrics({ hist: [...hist, [today, 3490]], today, now: 3490, nowBody: 3490, rating: 93, reviews: 20000, windows: w }, cfg);
     expect(m.real).toBeCloseTo(0.5);
     expect(m.Q).toBeGreaterThan(80);
@@ -34,6 +34,7 @@ describe('別ドメインの例：ゲームセール（評価は「好評率 %�
     expect(out.items[0].t).toMatch(/[SAB]/);
     expect(out.items[0].why).toContain('旧版（完全版あり）');
     expect(out.items[0].c.sh.map((s: { nm: string }) => s.nm)).toEqual(['ストアA', 'ストアB']);
+    expect(out.items[0].c.sh.map((s: { at?: number }) => s.at)).toEqual([1_700_000_000, undefined]);   // 価格のもとのデータの時刻
   });
 
   it('セール名の付け方はドメインが渡す', () => {

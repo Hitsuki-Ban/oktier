@@ -195,3 +195,20 @@ describe('優先度つきの取り直し', () => {
   });
 });
 
+
+describe('毎時枠の順番（表示価格がいちばん安い店が Amazon の S/A を先に）', () => {
+  it('Amazon が最安の S/A を先に、あとは古い順', async () => {
+    const d = new LocalD1(schema());
+    const now = 100_000;
+    const ago = (m: number) => now - m * 60;
+    const card = (k: string) => JSON.stringify({ sh: [{ k }, { k: k === 'a' ? 'y' : 'a' }] });
+    // 1 = S・Yahoo! 最安・いちばん古い、2 = A・Amazon 最安、3 = S・Amazon 最安、4 = 境の B・Amazon 最安（S/A ではない）
+    const rows: [number, number, string][] = [[1, ago(300), 'y'], [2, ago(70), 'a'], [3, ago(60), 'a'], [4, ago(400), 'a']];
+    d.load('products', rows.map(([id, t, k]) => ({ id, item_key: `49000000000${id}`, title: 't', first_seen: 1, last_refresh: t, metrics: '{"real":0.1}', card: card(k) })));
+    d.load('crawl_state', [{ key: 'priority', value: JSON.stringify({ S: [1, 3], A: [2], border: [4] }) }]);
+    const env = { DB: d, REFRESH_PER_RUN: '10', PRIORITY_SLOT: '10', REFRESH_MODE: 'priority' } as unknown as Env;
+    const p = await refreshPlan(env, now);
+    expect(p.all.slice(0, 4)).toEqual([2, 3, 4, 1]);
+    expect(p.amzHot).toBe(2);
+  });
+});
