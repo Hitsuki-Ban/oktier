@@ -1,6 +1,7 @@
 // OpenAI で、カードの詳細に出す短い名前・種類・タグ・説明・スペックと、新旧モデルの見当を作る（enrich v2）。
 // 入力は商品名だけでなく、Keepa・Yahoo から集めた事実（ブランド・メーカー・型番・カテゴリ・特徴・説明）を項目ごとに出典つきで渡す。
 // 1 商品 1 回だけ作って D1 に保存する。再生成は 30 日ごと・モデルを替えたとき・PROMPT_VERSION を上げたとき。
+import { estimateTokens, type AiBudget } from './aiBudget';
 import { getJson, redact } from './lib/http';
 import type { Detail } from './engine/types';
 
@@ -283,11 +284,12 @@ export interface EnrichOptions {
   hard?: Route;
   /** 商品名・ジャンルからの性質の見当。AI の判定と食い違えば作り直す */
   guess?: { virtual: boolean; accessory: boolean };
-  /** そのモデルを今日まだ使えるか（1 日のトークン上限） */
-  allow?: (model: string) => boolean | Promise<boolean>;
-  /** 使ったトークンを記録する */
-  record?: (model: string, input: number, output: number) => void | Promise<void>;
+  /** 1 日の枠（src/aiBudget.ts）。呼ぶ前に見込みを予約し、呼んだ後に実績で確定する。予約が通らなければ呼ばない */
+  budget?: Pick<AiBudget, 'reserve' | 'settle'>;
 }
+
+/** 出力の上限（推論のトークンも含む）。予約の見込みにもこの数を使う */
+export const MAX_OUT = 2000;
 
 type Asked = { info: AiInfo | null; input: number; output: number };
 
@@ -311,7 +313,7 @@ async function ask(apiKey: string, route: Route, input: string): Promise<Asked> 
         // 同じ指示を使う呼び出しを同じキャッシュに寄せる
         prompt_cache_key: `oktier-enrich-${PROMPT_VERSION}`,
         // 推論モデルは考える分も上限に数えるので、少なすぎると本文が空で返る
-        max_completion_tokens: 2000
+        max_completion_tokens: MAX_OUT
       })
     },
     { timeoutMs: 45000 }
@@ -347,32 +349,45 @@ export function escalationReasons(info: AiInfo | null, issues: string[], o: Enri
  * 名前は空（＝カードは元の商品名のまま）にして confidence を low にする。bulk が今日の上限を超えていれば作らない（null）。
  */
 export async function enrich(apiKey: string, bulk: Route, f: Facts, o: EnrichOptions = {}): Promise<AiInfo | null> {
-  const allow = async (m: string) => (o.allow ? await o.allow(m) : true);
-  const run = async (route: Route): Promise<{ info: AiInfo | null; issues: string[] }> => {
-    const a = await ask(apiKey, route, input);
-    await o.record?.(route.model, a.input, a.output);
+  const input = buildInput(f);
+  // 見込み＝送る文（指示・事実・出力の形）の見積もり＋出力の上限
+  const est = estimateTokens(SYSTEM + input + JSON.stringify(AI_SCHEMA)) + MAX_OUT;
+  /** 1 回呼ぶ。枠の予約が通らなければ null（呼ばない）。失敗・例外でも予約は必ず戻す */
+  const run = async (route: Route): Promise<{ info: AiInfo | null; issues: string[] } | null> => {
+    const t = o.budget ? await o.budget.reserve(route.model, est) : null;
+    if (o.budget && !t) return null;
+    let a: Asked;
+    try {
+      a = await ask(apiKey, route, input);
+    } catch (err) {
+      if (t) await o.budget!.settle(t, 0, 0);
+      throw err;
+    }
+    if (t) await o.budget!.settle(t, a.input, a.output);
     return { info: a.info, issues: a.info ? validate(a.info, f) : ['応答なし'] };
   };
-  if (!(await allow(bulk.model))) { aiUsage.skipped++; return null; }
-  const input = buildInput(f);
+  const first = await run(bulk);
+  if (!first) { aiUsage.skipped++; return null; }
   aiUsage.items++;
-  let { info, issues } = await run(bulk);
+  let { info, issues } = first;
   let used: Route = bulk;
   const reasons = escalationReasons(info, issues, o);
   for (const i of issues) { const k = i.replace(/（.*$/, ''); aiUsage.issues[k] = (aiUsage.issues[k] ?? 0) + 1; }
   let escalated: string[] | undefined;
-  if (reasons.length && o.hard && o.hard.model !== bulk.model && (await allow(o.hard.model))) {
-    aiUsage.escalations++;
-    for (const r of reasons) aiUsage.reasons[r] = (aiUsage.reasons[r] ?? 0) + 1;
-    escalated = reasons;
-    // 作り直しが失敗しても、1 回目の結果は捨てない
-    const again = await run(o.hard).catch((err) => { console.warn(`OpenAI の作り直しに失敗: ${redact(String(err))}`); return null; });
-    if (again?.info && (!again.issues.length || !info)) { ({ info, issues } = again); used = o.hard; }
+  if (reasons.length && o.hard && o.hard.model !== bulk.model) {
+    // 作り直しが失敗しても、1 回目の結果は捨てない。枠が無ければ（null）作り直さない
+    const again = await run(o.hard).catch((err) => { console.warn(`OpenAI の作り直しに失敗: ${redact(String(err))}`); return undefined; });
+    if (again !== null) {
+      aiUsage.escalations++;
+      for (const r of reasons) aiUsage.reasons[r] = (aiUsage.reasons[r] ?? 0) + 1;
+      escalated = reasons;
+      if (again?.info && (!again.issues.length || !info)) { ({ info, issues } = again); used = o.hard; }
+    }
   }
   // まだ検査に通らなければ（作り直しが使えない・作り直しも通らない）、bulk を medium で 1 回やり直す
   if (issues.length && bulk.effort !== 'medium') {
-    aiUsage.retries++;
-    const again = await run({ ...bulk, effort: 'medium' }).catch((err) => { console.warn(`OpenAI のやり直しに失敗: ${redact(String(err))}`); return null; });
+    const again = await run({ ...bulk, effort: 'medium' }).catch((err) => { console.warn(`OpenAI のやり直しに失敗: ${redact(String(err))}`); return undefined; });
+    if (again !== null) aiUsage.retries++;
     if (again?.info && (!again.issues.length || !info)) { ({ info, issues } = again); used = { ...bulk, effort: 'medium' }; }
   }
   if (!info) return null;

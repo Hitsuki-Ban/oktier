@@ -171,36 +171,6 @@ describe('D1 の書き込みを減らす', () => {
   });
 });
 
-describe('OpenAI の使用量（ai_usage）の書き戻し', () => {
-  const rec = (d: LocalD1, i: number, o: number) => d.prepare(
-    'INSERT INTO ai_usage (day, model, calls, input, output) VALUES (?, ?, 1, ?, ?) ON CONFLICT(day, model) DO UPDATE SET calls = calls + 1, input = input + excluded.input, output = output + excluded.output'
-  ).bind('2026-12-04', 'm', i, o).run();
-  const row = (d: LocalD1) => d.db.prepare('SELECT calls, input, output FROM ai_usage').all();
-  it('この回に増えたぶんだけを本番に足す（途中で他から書かれても数え落とさない・2 回送っても二重に数えない）', async () => {
-    const remote = new LocalD1(schema());
-    await rec(remote, 100, 10);
-    const d = new LocalD1(schema());
-    d.load('ai_usage', remote.db.prepare('SELECT * FROM ai_usage').all() as Record<string, unknown>[]);
-    d.track();
-    await rec(d, 50, 5);
-    await rec(remote, 7, 1); // この回の途中で、他（Worker など）が本番に書いた
-    for (const sql of packSql(d.takeChanges().map((c) => c.sql))) remote.db.exec(sql);
-    expect(row(remote)).toEqual([{ calls: 3, input: 157, output: 16 }]);
-    expect(d.takeChanges()).toEqual([]);
-    await rec(d, 20, 2); // 次の書き戻し（途中の組み立てのあと）
-    for (const sql of packSql(d.takeChanges().map((c) => c.sql))) remote.db.exec(sql);
-    expect(row(remote)).toEqual([{ calls: 4, input: 177, output: 18 }]);
-  });
-  it('本番に行が無い日は、そのまま入る', async () => {
-    const remote = new LocalD1(schema());
-    const d = new LocalD1(schema());
-    d.track();
-    await rec(d, 30, 3);
-    for (const sql of packSql(d.takeChanges().map((c) => c.sql))) remote.db.exec(sql);
-    expect(row(remote)).toEqual([{ calls: 1, input: 30, output: 3 }]);
-  });
-});
-
 import { refreshPlan } from '../src/pipeline';
 describe('優先度つきの取り直し', () => {
   it('優先枠（S → アリ付き → 境の B → A）を 55 分で、残りの A を 3 時間で、そのほかを 6 時間で', async () => {
@@ -225,27 +195,3 @@ describe('優先度つきの取り直し', () => {
   });
 });
 
-import { aiRoutes } from '../src/pipeline';
-describe('OpenAI の 1 日の上限（sol と gpt-6-luna は 1 つの枠）', () => {
-  const day = new Date().toISOString().slice(0, 10);
-  const setup = (rows: [string, number][], over: Record<string, string> = {}) => {
-    const db = new LocalD1(schema());
-    for (const [m, n] of rows) db.db.prepare('INSERT INTO ai_usage (day, model, calls, input, output) VALUES (?, ?, 1, ?, 0)').run(day, m, n);
-    const vars = tomlVars(readFileSync('wrangler.toml', 'utf8'));
-    return aiRoutes({ ...vars, OPENAI_MODEL_HARD: 'gpt-6.1-sol', ...over, DB: db } as unknown as Env);
-  };
-  it('sol と gpt-6-luna の合計が 800,000 に達したら、どちらも止める。gpt-5.6-luna は別の枠', async () => {
-    let r = setup([['gpt-6.1-sol', 500_000], ['gpt-6-luna', 299_999]]);
-    expect(await r.budget.allow!('gpt-6.1-sol')).toBe(true);
-    r = setup([['gpt-6.1-sol', 500_000], ['gpt-6-luna', 300_000]]);
-    expect(await r.budget.allow!('gpt-6.1-sol')).toBe(false);
-    expect(await r.budget.allow!('gpt-6-luna')).toBe(false);
-    expect(await r.budget.allow!('gpt-5.6-luna')).toBe(true);
-    expect(r.limits).toEqual({ 'gpt-5.6-luna': 9_000_000, 'gpt-6.1-sol+gpt-6-luna': 800_000 });
-  });
-  it('格上げのモデルが空なら hard は無い（設定の既定）', () => {
-    const vars = tomlVars(readFileSync('wrangler.toml', 'utf8'));
-    expect(vars.OPENAI_MODEL_HARD).toBe('');
-    expect(aiRoutes({ ...vars, DB: new LocalD1(schema()) } as unknown as Env).hard).toBeUndefined();
-  });
-});
