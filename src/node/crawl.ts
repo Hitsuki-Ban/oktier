@@ -153,6 +153,12 @@ async function main() {
     console.log(`SCORES|件数 ${items.length}（今日 ${dayIndex(now)}）`);
     console.log(`SCORES|前 ${JSON.stringify(dist(a))}`);
     console.log(`SCORES|後 ${JSON.stringify(dist(b))}`);
+    // レビュー 0 件の上限（B 止まり）だけの効き目：上限なしの今の採点と比べる
+    const nr = finalize(items, scoringConfig({ ...cur, tier: { ...cur.tier, minReviews: 0 } }));
+    const capped = items.filter((it) => it.reviews === 0 && ['S', 'A'].includes(nr.get(it.id)!.tier) && b.get(it.id)!.tier === 'B');
+    console.log(`SCORES|後（レビュー0件の上限なし） ${JSON.stringify(dist(nr))}`);
+    console.log(`SCORES|レビュー0件: ${items.filter((it) => it.reviews === 0).length} 件、うち上限で B に止めた ${capped.length} 件 ${JSON.stringify(capped.reduce((o, it) => { const k = nr.get(it.id)!.tier; o[k] = (o[k] ?? 0) + 1; return o; }, {} as Record<string, number>))}`);
+    for (const it of capped.slice(0, 15)) console.log(`SCORES|  #${it.id} ${nr.get(it.id)!.tier}→B ${it.name.slice(0, 36)}`);
     const recs = items.filter((x) => x.m.rec);
     console.log(`SCORES|最安の記録 ${recs.length} 件: ${JSON.stringify(recs.reduce((o: Record<string, number>, x) => { const l = recLabel(x.m.rec)!.replace(/^\d+日ぶり/, 'N日ぶり'); o[l] = (o[l] ?? 0) + 1; return o; }, {}))}`);
     const ord = 'SABCT';
