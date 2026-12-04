@@ -237,7 +237,7 @@ function cardHtml(it) {
       <span class="ttl"><span class="nm">${esc(qname(it))}</span></span>
     </a>
     ${kindBtn(it, ' kb')}
-    <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${ariLabel(n)}" data-tip="巣に保存"><span class="ab">${ANT}<span class="at">アリ</span><span class="an num">${n || ''}</span></span></button>
+    <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${ariLabel(n, it.t === 'T')}" data-tip="巣に保存"><span class="ab">${ANT}<span class="at">${ariWord(it.t === 'T')}</span><span class="an num">${n || ''}</span></span></button>
     <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p></div>
     <div class="pw${st.sv.has(c.id) ? ' saved' : ''}" style="--pl:${[...yen(best.eff)].length}">
       <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}${off(c) >= 1 ? `、実質${off(c)}%安い` : ''}。店舗別の価格と詳しい情報を${open ? '閉じる' : '開く'}">
@@ -592,7 +592,9 @@ function antlion(btn) {
 // 今のデータに無い商品や TRAP の id は数えない
 // render() の巣チップと同じ数え方（実体なしの切り替え・予算の軸を効かせる）
 const nestCount = () => st.data.items.filter((it) => (st.virt || !it.vr) && it.t !== 'T' && capOk(it) && st.voted.has(it.c.id)).length;
-const ariLabel = (n) => `アリ（巣に保存）${n}件`;
+// TRAP の品は「アリ？」（押したときの動き・数え方は同じ）
+const ariWord = (trap) => (trap ? 'アリ？' : 'アリ');
+const ariLabel = (n, trap) => `${ariWord(trap)}（巣に保存）${n}件`;
 function vote(btn, id) {
   const on = !st.voted.has(id);
   if (on) st.voted.add(id);
@@ -601,7 +603,7 @@ function vote(btn, id) {
   const it = st.data.items.find((x) => x.c.id === id);
   const n = it ? votes(it) : 0;
   btn.setAttribute('aria-pressed', String(on));
-  btn.setAttribute('aria-label', ariLabel(n));
+  btn.setAttribute('aria-label', ariLabel(n, !!btn.closest('.card.tT')));
   rollCount(btn.querySelector('.an'), n, on);
   btn.classList.remove('carry', 'undo');
   void btn.offsetWidth; // 動きをやり直す
