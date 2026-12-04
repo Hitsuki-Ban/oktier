@@ -537,7 +537,7 @@ async function main() {
     }
     const cell = (x: unknown) => String(x ?? '').replace(/\|/g, '／').replace(/\s+/g, ' ').trim() || '—';
     // 比べるモデル（単体）と、本番の振り分け（bulk → 必要なら hard で 1 回作り直す）
-    const { bulk, hard } = aiRoutes(env);
+    const { bulk, hard, budget } = aiRoutes(env);
     const solo: Route[] = (e.EVAL_MODELS ?? 'gpt-5.6-luna').split(',').map((m: string) => ({ model: m.trim(), effort }));
     // 今の Tier（比べる商品を Tier ごとに選ぶのに使う）
     const tiersNow = await kvGet(cf, 'tiers');
@@ -562,13 +562,14 @@ async function main() {
       for (const route of solo) {
         const t = Date.now();
         // 単体の比較：作り直しはせず、そのモデルの 1 回目（検査に通らなければ medium で 1 回）
-        const a = await enrich(key, route, facts).catch((err) => { log(`  #${r.id} ${route.model} エラー: ${redact(String(err))}`); return null; });
+        // 評価も 1 日の上限で数える（上限なら飛ばす）。使ったぶんは最後に本番の ai_usage に足す
+        const a = (await budget.allow!(route.model)) ? await enrich(key, route, facts, budget).catch((err) => { log(`  #${r.id} ${route.model} エラー: ${redact(String(err))}`); return null; }) : (log(`  #${r.id} ${route.model} は今日の上限なので飛ばす`), null);
         const s2 = (stat[route.model] ??= { ok: 0, ms: 0, low: 0, fb: 0 });
         s2.ms += Date.now() - t; if (a) s2.ok++; if (a?.confidence === 'low') s2.low++; if (a?.issues) s2.fb++;
         res.push(a);
       }
       const guess = d.classify?.({ title: r.title, leaf: r.leaf_genre, ai: null });
-      const routed = await enrich(key, bulk, facts, { hard, guess }).catch((err) => { log(`  #${r.id} 振り分け エラー: ${redact(String(err))}`); return null; });
+      const routed = await enrich(key, bulk, facts, { hard, guess, ...budget }).catch((err) => { log(`  #${r.id} 振り分け エラー: ${redact(String(err))}`); return null; });
       if (routed?.esc) { esc++; for (const w of routed.esc) escWhy[w] = (escWhy[w] ?? 0) + 1; if (routed.model === hard?.model) escHard++; }
       out.push(`| ${i + 1} | ${g} | ${cell(r.title.slice(0, 40))} | ${cell(old.name)} ／ ${cell(old.kind)} | ${res.map(fmt).join(' | ')} | ${fmt(routed)}${routed?.esc ? `（${routed.model === hard?.model ? '作り直し' : '作り直し不採用'}: ${routed.esc.join('・')}）` : ''} |`);
       descs.push(`| ${i + 1} | ${cell(old.desc)} | ${res.map((a) => cell(a?.desc)).join(' | ')} |`);
@@ -588,6 +589,9 @@ async function main() {
       '', '## 名前・種類', '', ...out, '', '## 説明', '', ...descs, '', '## 入力（事実）と出力', ...detailOut
     ];
     for (const l of lines.join('\n').split('\n')) console.log(`EVAL|${l}`);
+    // 評価で使った OpenAI のトークンを本番の ai_usage に足す（ほかの表は書かない）
+    const use = db.takeChanges().filter((c) => c.table === 'ai_usage').map((c) => c.sql);
+    if (use.length) { for (const sql of packSql(use)) await d1Query(cf, sql); log(`OpenAI の使用量を本番に足した: ${use.length} 行`); }
     const u = d.usage?.();
     if (u) log(`外部 API: ${JSON.stringify(u)}`);
     return;

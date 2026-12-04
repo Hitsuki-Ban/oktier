@@ -354,15 +354,18 @@ export function aiRoutes(env: Env): { bulk: Route; hard?: Route; budget: Pick<En
   const bulk: Route = { model: env.OPENAI_MODEL, effort };
   // 強いモデルは none を受け付けないことがあるので、作り直しは少なくとも low
   const hard: Route | undefined = env.OPENAI_MODEL_HARD ? { model: env.OPENAI_MODEL_HARD, effort: effort === 'none' ? 'low' : effort } : undefined;
-  const limits: Record<string, number> = { [bulk.model]: num(env.OPENAI_DAILY_BUDGET, 9_000_000) };
-  if (hard) limits[hard.model] = num(env.OPENAI_DAILY_BUDGET_HARD, 900_000);
+  // 同じ 1 日の無料枠を分け合うモデル（sol と gpt-6-luna は合わせて 1M/日）。合計を OPENAI_DAILY_BUDGET_HARD で 1 つの枠として数える
+  const shared = [...new Set([...(env.OPENAI_SHARED_MODELS ?? 'gpt-6.1-sol,gpt-6-luna').split(','), ...(hard ? [hard.model] : [])].map((m) => m.trim()).filter(Boolean))];
+  const sharedLimit = num(env.OPENAI_DAILY_BUDGET_HARD, 800_000);
+  const limits: Record<string, number> = { [bulk.model]: num(env.OPENAI_DAILY_BUDGET, 9_000_000), [shared.join('+')]: sharedLimit };
   return {
     bulk, hard, limits,
     budget: {
       allow: async (model) => {
-        const r = await env.DB.prepare('SELECT input + output AS n FROM ai_usage WHERE day = ? AND model = ?')
-          .bind(utcDay(nowSec()), model).first<{ n: number }>();
-        return (r?.n ?? 0) < (limits[model] ?? Infinity);
+        const group = shared.includes(model) ? shared : [model];
+        const r = await env.DB.prepare(`SELECT SUM(input + output) AS n FROM ai_usage WHERE day = ? AND model IN (${group.map(() => '?').join(',')})`)
+          .bind(utcDay(nowSec()), ...group).first<{ n: number | null }>();
+        return (r?.n ?? 0) < (shared.includes(model) ? sharedLimit : limits[model] ?? Infinity);
       },
       record: async (model, input, output) => {
         await env.DB.prepare(

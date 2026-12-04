@@ -224,3 +224,28 @@ describe('優先度つきの取り直し', () => {
     expect(old.mode).toBe('legacy');
   });
 });
+
+import { aiRoutes } from '../src/pipeline';
+describe('OpenAI の 1 日の上限（sol と gpt-6-luna は 1 つの枠）', () => {
+  const day = new Date().toISOString().slice(0, 10);
+  const setup = (rows: [string, number][], over: Record<string, string> = {}) => {
+    const db = new LocalD1(schema());
+    for (const [m, n] of rows) db.db.prepare('INSERT INTO ai_usage (day, model, calls, input, output) VALUES (?, ?, 1, ?, 0)').run(day, m, n);
+    const vars = tomlVars(readFileSync('wrangler.toml', 'utf8'));
+    return aiRoutes({ ...vars, OPENAI_MODEL_HARD: 'gpt-6.1-sol', ...over, DB: db } as unknown as Env);
+  };
+  it('sol と gpt-6-luna の合計が 800,000 に達したら、どちらも止める。gpt-5.6-luna は別の枠', async () => {
+    let r = setup([['gpt-6.1-sol', 500_000], ['gpt-6-luna', 299_999]]);
+    expect(await r.budget.allow!('gpt-6.1-sol')).toBe(true);
+    r = setup([['gpt-6.1-sol', 500_000], ['gpt-6-luna', 300_000]]);
+    expect(await r.budget.allow!('gpt-6.1-sol')).toBe(false);
+    expect(await r.budget.allow!('gpt-6-luna')).toBe(false);
+    expect(await r.budget.allow!('gpt-5.6-luna')).toBe(true);
+    expect(r.limits).toEqual({ 'gpt-5.6-luna': 9_000_000, 'gpt-6.1-sol+gpt-6-luna': 800_000 });
+  });
+  it('格上げのモデルが空なら hard は無い（設定の既定）', () => {
+    const vars = tomlVars(readFileSync('wrangler.toml', 'utf8'));
+    expect(vars.OPENAI_MODEL_HARD).toBe('');
+    expect(aiRoutes({ ...vars, DB: new LocalD1(schema()) } as unknown as Env).hard).toBeUndefined();
+  });
+});
