@@ -13,6 +13,11 @@ export interface Env {
   OPENAI_MODEL: string;
   /** reasoning_effort（none / low / medium / high / xhigh / max） */
   OPENAI_EFFORT?: string;
+  /** 難しい物を作り直すモデル（空なら作り直さない） */
+  OPENAI_MODEL_HARD?: string;
+  /** 1 日（UTC）のトークン上限（入力＋出力）。OPENAI_MODEL / OPENAI_MODEL_HARD */
+  OPENAI_DAILY_BUDGET?: string;
+  OPENAI_DAILY_BUDGET_HARD?: string;
   REFRESH_PER_RUN: string;
   DISCOVER_GENRES_PER_RUN: string;
   ENRICH_PER_RUN: string;

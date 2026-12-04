@@ -55,8 +55,13 @@ SITE_URL = "https://oktier.hitsuki.space"
 RAKUTEN_SEARCH_URL = "https://openapi.rakuten.co.jp/ichibams/api/IchibaItem/Search/20260701"
 RAKUTEN_RANKING_URL = "https://openapi.rakuten.co.jp/ichibaranking/api/IchibaItem/Ranking/20220601"
 YAHOO_SEARCH_URL = "https://shopping.yahooapis.jp/ShoppingWebService/V3/itemSearch"
-OPENAI_MODEL = "gpt-6-luna"
+# AI 補足：ふだんは安い OPENAI_MODEL、難しい物（検査に通らない・確信が低い・TRAP や S/A 候補・性質の判定が揺れる）は
+# OPENAI_MODEL_HARD で 1 回だけ作り直す。各モデルの 1 日（UTC）のトークン上限を超えたら、その段は 00:00 UTC まで飛ばす
+OPENAI_MODEL = "gpt-5.6-luna"
+OPENAI_MODEL_HARD = "gpt-6.1-sol"
 OPENAI_EFFORT = "low"
+OPENAI_DAILY_BUDGET = "9000000"
+OPENAI_DAILY_BUDGET_HARD = "900000"
 # Worker の cron・Queue で巡回するか（ふだんは "false"。巡回は GitHub Actions）
 CRAWL_IN_WORKER = "false"
 # 以下は Worker で巡回するときの値。Actions の巡回は crawl.yml の CRAWL_* で上書きする
