@@ -24,6 +24,13 @@ export interface ScoringConfig {
   marketOnlyMinReal: number;
   /** 履歴が無いのに相場よりこれ以上安いのは、セット違い・別の型などのデータの食い違いとみなす */
   marketOnlyMaxReal: number;
+  /**
+   * 普段の価格の根拠が弱い品（割引率を出さず、採点でも割引 0 として扱う）。
+   * spread：普段が履歴から・1 店だけ・レビュー 0 で、記録の最高値÷最安値がこれ以上（服・靴などの色・サイズ違いや値札の上げ下げ）
+   * marketSoloMaxReal：普段が相場から・1 店だけで、相場よりこれ以上安い（容量・入数違いの相場の疑い）
+   * 2 店以上でも、相場から marketOnlyMaxReal より安い物は同じく根拠が弱いとみなす
+   */
+  weak: { on: boolean; spread: number; marketSoloMaxReal: number };
   /** この振れ幅（普段価格比）より値動きが小さい品目は「過去の中での位置」を軽く扱う */
   flatSpread: number;
   labels: { old: string; new: string };
@@ -38,6 +45,7 @@ export const DEFAULT_SCORING: ScoringConfig = {
   trap: { hikeRatio: 1.1, hikeMinDays: 3, hikeMaxShare: 0.6, revertRatio: 0.97, listShown: 0.3, listReal: 0.05 },
   marketOnlyMinReal: 0.15,
   marketOnlyMaxReal: 0.5,
+  weak: { on: true, spread: 2.5, marketSoloMaxReal: 0.3 },
   flatSpread: 0.15,
   labels: { old: '旧モデル（後継機あり）', new: '最新モデル' }
 };
@@ -52,6 +60,7 @@ export function scoringConfig(over: Partial<ScoringConfig> = {}): ScoringConfig 
     quality: { ...d.quality, ...over.quality },
     trap: { ...d.trap, ...over.trap },
     bonus: { ...d.bonus, ...over.bonus },
+    weak: { ...d.weak, ...over.weak },
     labels: { ...d.labels, ...over.labels }
   };
 }
@@ -87,7 +96,7 @@ export interface Metrics {
   usualSrc: 'history' | 'market';
   ub?: UsualBasis;
   usualCapped?: 'market' | 'list'; // 普段の価格を上限で抑えた（相場の 1.5 倍・参考価格の 1.2 倍）
-  usualStable?: true;        // 直近 28 日のうち 21 日以上、今の価格の近く（0.95〜1.06 倍）だったので、その中央値を普段の価格にした
+  usualStable?: true;        // 直近 28 日のうち 21 日以上、今の価格の 1.06 倍以下だったので、その中央値を普段の価格にした
   low: number;
   high: number;
   histDays: number;
@@ -198,9 +207,10 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
     usual = x.regular ?? x.marketMedian ?? x.now;
     ub = { how: x.regular != null ? 'reg' : x.marketMedian != null ? 'mkt' : 'now', n: 0 };
   }
-  // 直近 28 日のうち 21 日以上、今の価格の 0.95〜1.06 倍に入っていれば、その日たちの中央値が普段の価格（割引ではない）。
-  // 続いているかは日数で数えるので、1 日だけの外れ値（一度だけの安値・高値）では切れない。21 日はプレセールの値下げを消さない長さ
-  const near = past.filter(([d, p]) => d >= x.today - STABLE_WINDOW && p >= x.now * STABLE_LO && p <= x.now * STABLE_HI);
+  // 直近 28 日のうち 21 日以上、今の価格の 1.06 倍以下だったら、その日たちの中央値が普段の価格（割引ではない）。
+  // 今より安い日が多いのは「今がセール」ではない一番強い証拠なので、下側では切らない。
+  // 日数で数えるので、1 日だけの外れ値（一度だけの高値）では切れない。21 日はプレセールの値下げを消さない長さ
+  const near = past.filter(([d, p]) => d >= x.today - STABLE_WINDOW && p <= x.now * STABLE_HI);
   // （普段の価格が今と ±3% 以内なら、もともと割引ではないので出し方は変えない）
   const usualStable = near.length >= STABLE_DAYS && Math.abs(usual / x.now - 1) > STABLE_BAND;
   if (usualStable) {
@@ -338,7 +348,24 @@ export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'sho
   if (t === 'S' && (it.m.usualSrc !== 'history' || (it.shops ?? 1) < 2)) return 'A';
   return t;
 }
-export interface Final { V: number; S: number; /** 最安の記録を足したお得 D */ D: number; tier: Tier; reason: string; short: string }
+export interface Final {
+  V: number; S: number; /** 最安の記録を足したお得 D */ D: number; tier: Tier; reason: string; short: string;
+  /** 普段の価格の根拠が弱い（割引率を出さない）。どの条件に当たったか */
+  weak?: WeakKind;
+}
+
+export type WeakKind = 'spread' | 'marketSolo' | 'marketFar';
+export const WEAK_REASON = '比べた元の価格が怪しい';
+/** 普段の価格の根拠が弱いか（TRAP は除く。TRAP は TRAP として出す） */
+export function weakEvidence(it: Pick<Scored, 'm' | 'reviews' | 'shops'>, cfg: ScoringConfig = DEFAULT_SCORING): WeakKind | null {
+  const m = it.m, w = cfg.weak;
+  if (!w.on || m.trap || m.real <= 0) return null;
+  const solo = (it.shops ?? 1) <= 1;
+  if (m.usualSrc === 'history' && solo && it.reviews === 0 && m.low > 0 && m.high / m.low >= w.spread) return 'spread';
+  if (m.usualSrc === 'market' && solo && m.real > w.marketSoloMaxReal) return 'marketSolo';
+  if (m.usualSrc === 'market' && m.real > cfg.marketOnlyMaxReal) return 'marketFar';
+  return null;
+}
 
 /** カードに出す短い理由の上限（全角）。幅 320px の 2 列でも 2 行に収まる長さ */
 export const SHORT_MAX = 16;
@@ -364,7 +391,16 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
   const byGenre = new Map<string, number[]>();
   const base = (s: Scored) => 0.5 * s.m.D + 0.5 * s.m.Q;
   // 最安の記録はお得 D に足す（総合点と同類比 V に効く）。Tier の足切りと理由文は加点前の D で見る
-  const boosted = items.map((it) => ({ ...it, raw: it.m, m: { ...it.m, D: clamp(it.m.D + recBonus(it.m, cfg)) } }));
+  // 普段の価格の根拠が弱い品は、割引 0（お得 D 0・最安の記録なし）として採点する
+  const weakOf = new Map<number, WeakKind>();
+  const plain = items.map((it) => {
+    const k = weakEvidence(it, cfg);
+    if (!k) return it;
+    weakOf.set(it.id, k);
+    const { rec: _rec, ...rest } = it.m;
+    return { ...it, m: { ...rest, real: 0, D: 0 } };
+  });
+  const boosted = plain.map((it) => ({ ...it, raw: it.m, m: { ...it.m, D: clamp(it.m.D + recBonus(it.m, cfg)) } }));
   for (const it of boosted) byGenre.set(it.genre, [...(byGenre.get(it.genre) ?? []), base(it)]);
 
   const w = cfg.weights;
@@ -398,10 +434,12 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
   const aSet = new Set(byS.filter((x) => okA(x) && !sSet.has(x.it.id)).slice(0, Math.max(0, aSlots - sSet.size)).map((x) => x.it.id));
   for (const { it, V, S, t0 } of pre) {
     const tier: Tier = t0 === 'T' || t0 === 'C' ? t0 : sSet.has(it.id) ? 'S' : aSet.has(it.id) ? 'A' : t0 === 'S' || t0 === 'A' ? 'B' : t0;
-    const reason = tier !== 'T' && it.virtual ? 'サービス・チャージ類（物の値下げではない）'
+    const weak = weakOf.get(it.id);
+    const reason = weak ? WEAK_REASON
+      : tier !== 'T' && it.virtual ? 'サービス・チャージ類（物の値下げではない）'
       : tier !== 'T' && it.accessory ? '特定の製品向けの付属品'
       : reasonOf(it.raw, it.ser, tier, it.reviews, cfg);
-    out.set(it.id, { V, S, D: it.m.D, tier, reason, short: shortReason(reason) });
+    out.set(it.id, { V, S, D: it.m.D, tier, reason, short: shortReason(reason), ...(weak ? { weak } : {}) });
   }
   return out;
 }
@@ -421,28 +459,43 @@ export function dropUntrusted(hist: [number, number][], cap: number): { hist: [n
 
 export const STABLE_DAYS = 21;
 export const STABLE_WINDOW = 28;
-export const STABLE_LO = 0.95;
 export const STABLE_HI = 1.06;
 export const STABLE_BAND = 0.03;
 export const LIST_CAP_RATIO = 1.2;
-export const listCapOf = (amazonList: number | undefined) => (amazonList && amazonList > 0 ? amazonList * LIST_CAP_RATIO : undefined);
+/** 本と音楽 CD は定価で売るもの（再販売価格維持の対象）なので、普段の価格は定価まで。DVD・ゲームは対象外 */
+export const LIST_CAP_BOOK = 1.0;
+export function isBookGenre(rootGenre: string | null | undefined, leaf?: string | null, title?: string | null): boolean {
+  if (rootGenre === '本') return true;
+  const r = rootGenre ?? '', l = leaf ?? '', t = title ?? '';
+  if (r !== 'CD' && !(r === 'CD・DVD' && /CD|音楽/.test(l))) return false;
+  return !/DVD|Blu-?ray|ブルーレイ|\bBD\b|映像/i.test(`${l} ${t}`);
+}
+export const listCapOf = (list: number | undefined, ratio = LIST_CAP_RATIO) => (list && list > 0 ? list * ratio : undefined);
+/** 上限に使う参考価格：Amazon（Keepa）の参考価格。無ければ他店の参考価格の中央値（相場の 3 倍を超える物は除く） */
+export function listBaseOf(amazonList: number | undefined, others: (number | undefined | null)[], cap: number): number | undefined {
+  if (amazonList && amazonList <= cap) return amazonList;
+  const xs = others.filter((x): x is number => !!x && x > 0 && x <= cap).sort((a, b) => a - b);
+  return xs.length ? xs[Math.floor((xs.length - 1) / 2)] : undefined;
+}
 
 // 普段の価格の上限：今日の複数店の相場（出品 USUAL_CAP_MIN_OFFERS 件以上のときの中央値）の USUAL_CAP_RATIO 倍
 export const USUAL_CAP_RATIO = 1.5;
-export const USUAL_CAP_MIN_OFFERS = 3;
+export const USUAL_CAP_MIN_OFFERS = 2; // 出品 1 件の「相場」は 1 店の値段なので、上限には使わない
 export const usualCapOf = (marketMedian: number | undefined, offersN: number, k = USUAL_CAP_RATIO) =>
   marketMedian && marketMedian > 0 && offersN >= USUAL_CAP_MIN_OFFERS ? marketMedian * k : undefined;
 
 // 出品者 1 人・レビューが少ない日の、相場より大きく高い価格は信用しない（Amazon 3 倍ルールの一般化）。
 // 吊り上げが効くのは出品者が 1 人だけの日なので、そこだけを外す。物差しは usualCapOf と同じく今日の複数店の相場
 export const SOLO_MAX_RATIO = 2;
+/** 履歴の日を外すのは、今日の出品が 3 件以上で相場が当てになるときだけ（上限より慎重に） */
+export const SOLO_MIN_OFFERS = 3;
 export const SOLO_MAX_REVIEWS = 5;
 export interface DayInfo { offers: number; reviews: number }
 export function dropSolo(
   hist: [number, number][], days: Map<number, DayInfo>, marketMedian: number | undefined, offersN: number,
   fallback: DayInfo, k = SOLO_MAX_RATIO
 ): { hist: [number, number][]; dropped: number } {
-  if (!marketMedian || marketMedian <= 0 || offersN < USUAL_CAP_MIN_OFFERS) return { hist, dropped: 0 };
+  if (!marketMedian || marketMedian <= 0 || offersN < SOLO_MIN_OFFERS) return { hist, dropped: 0 };
   const cap = marketMedian * k;
   const kept = hist.filter(([d, p]) => {
     if (p <= cap) return true;
