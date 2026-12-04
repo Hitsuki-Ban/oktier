@@ -225,3 +225,37 @@ describe('相場の 3 倍を超える Amazon の価格は信用しない', () =>
     expect(dropUntrusted([[1, 12000], [2, 13155], [3, 13156]], trustCap(4385)).dropped).toBe(1);
   });
 });
+
+import { dayInfoOf, dropSolo, usualCapOf } from '../src/engine/scoring';
+import { dayIndexOfDay } from '../src/engine/time';
+
+describe('価格の守り（吊り上げ）', () => {
+  it('普段の価格は出品 3 件以上のとき相場の 1.5 倍まで', () => {
+    expect(usualCapOf(1000, 3)).toBe(1500);
+    expect(usualCapOf(1000, 2)).toBeUndefined();
+    expect(usualCapOf(undefined, 5)).toBeUndefined();
+    // 1 店だけの高い履歴（3000 円）でも、普段は 1500 円に抑えられ、大きな割引にならない
+    const hist: [number, number][] = Array.from({ length: 30 }, (_, i) => [70 + i, 3000] as [number, number]);
+    hist.push([100, 1000]);
+    const m = computeMetrics(base({ hist, today: 100, now: 1000, nowBody: 1000, usualCap: 1500 }));
+    expect(m.usual).toBe(1500);
+    expect(m.usualCapped).toBe(true);
+    expect(m.real).toBeCloseTo(1 / 3);
+    expect(computeMetrics(base({ hist, today: 100, now: 1000, nowBody: 1000 })).usualCapped).toBeUndefined();
+  });
+  it('出品者 1 人・レビュー少・相場の 2 倍超の日だけを外す', () => {
+    const hist: [number, number][] = [[1, 5000], [2, 5000], [3, 5000], [4, 1100]];
+    const days = new Map([[1, { offers: 1, reviews: 0 }], [2, { offers: 4, reviews: 0 }], [3, { offers: 1, reviews: 50 }]]);
+    const r = dropSolo(hist, days, 1000, 3, { offers: 1, reviews: 0 });
+    expect(r.hist).toEqual([[2, 5000], [3, 5000], [4, 1100]]); // 複数店の日・レビューの多い日・相場並みの日は残す
+    expect(r.dropped).toBe(1);
+    // 記録の無い日は 1 店だけの記録として扱う
+    expect(dropSolo([[9, 5000]], new Map(), 1000, 3, { offers: 1, reviews: 0 }).dropped).toBe(1);
+    // 今日の出品が少なく相場が当てにならないときは外さない
+    expect(dropSolo(hist, days, 1000, 2, { offers: 1, reviews: 0 }).dropped).toBe(0);
+  });
+  it('offers_daily の行を日ごとにまとめる', () => {
+    const m = dayInfoOf([{ day: '2020-01-02', offers_n: 1, reviews: 3 }, { day: '2020-01-02', offers_n: 2, reviews: 10 }], dayIndexOfDay);
+    expect(m.get(1)).toEqual({ offers: 3, reviews: 10 });
+  });
+});
