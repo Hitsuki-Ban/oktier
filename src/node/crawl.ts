@@ -179,7 +179,7 @@ async function main() {
       const h = hist.get(r.id) ?? [];
       const last = h[h.length - 1];
       if (last && m.usualSrc === 'history' && m.real >= cur.bonus.recMinReal) m.rec = recordOf(h.slice(0, -1), last[0], last[1], cur.bonus.recMinDays);
-      return { id: r.id, genre: r.genre, m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, name: (r.ai && (JSON.parse(r.ai) as { name?: string }).name) || r.title };
+      return { id: r.id, genre: r.genre, m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, name: (r.ai && (JSON.parse(r.ai) as { name?: string }).name) || r.title };
     });
     // 価格の守り。① 保存してあるデータで全件（Amazon 3 倍・出品者 1 人の日・相場 1.5 倍・参考価格 1.2 倍・続いている値段）、
     // ② 点検パターン（A〜E）に当たる品と見張りの品は、出品と Keepa を取り直して refresh と同じ計算（assess）で採点し直す（書かない）
@@ -402,6 +402,13 @@ async function main() {
       const bw = finalize(fixed, scoringConfig({ ...cur, weak: { ...cur.weak, on: false } }));
       // この PR 全体：今の本番（保存してある採点・weak なし）→ この PR（保存データで計算し直し・weak あり）
       const bp = finalize(items, scoringConfig({ ...cur, weak: { ...cur.weak, on: false } }));
+      // 案 A（相場基準・1 店は B まで、定価で売る品の相場の差は割引 0）の前後：今の本番（#43）→ 案 A
+      {
+        const pre = finalize(fixed.map((it) => ({ ...it, resale: false })), scoringConfig({ ...cur, weak: { ...cur.weak, marketSoloB: false } }));
+        const mvA = fixed.filter((it) => pre.get(it.id)!.tier !== b.get(it.id)!.tier);
+        console.log(`SCORES|案A ${JSON.stringify(dist(pre))} → ${JSON.stringify(dist(b))}、Tier が動いた ${mvA.length} 件 ${JSON.stringify(tally(mvA.map((it) => `${pre.get(it.id)!.tier}→${b.get(it.id)!.tier}`)))}、定価で割引 0 にした ${[...b.values()].filter((v) => v.resale).length} 件`);
+        for (const it of mvA.filter((x) => 'SA'.includes(pre.get(x.id)!.tier) || 'SA'.includes(b.get(x.id)!.tier)).slice(0, 25)) console.log(`SCORES|  案A #${it.id} ${pre.get(it.id)!.tier}→${b.get(it.id)!.tier}${b.get(it.id)!.resale ? ' 定価' : ''} 割引 ${pct(it.m.real)} ${it.m.usualSrc} 店 ${it.shops ?? '-'} | ${String(it.name).slice(0, 28)}`);
+      }
       const mv = fixed.filter((it) => bp.get(it.id)!.tier !== b.get(it.id)!.tier);
       console.log(`SCORES|PR 全体 本番 ${JSON.stringify(dist(bp))} → この PR ${JSON.stringify(dist(b))}、Tier が動いた ${mv.length} 件 ${JSON.stringify(tally(mv.map((it) => `${bp.get(it.id)!.tier}→${b.get(it.id)!.tier}`)))}`);
       const why = (it: (typeof fixed)[number]) => b.get(it.id)!.weak ? `weak:${b.get(it.id)!.weak}` : it.m.usualCapped ? `cap:${it.m.usualCapped}` : '枠の繰り上がり・その他';
