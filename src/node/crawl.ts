@@ -12,6 +12,7 @@ import { redact } from '../lib/http';
 import { aiUsage, buildInput, enrich, PROMPT_VERSION, type AiInfo, type Effort, type Route } from '../ai';
 import { domainFrom } from '../domain';
 import { aiRoutes, assess, buildAndStore, buildRows, factsOf, runJob, scheduleCrawl, type ProductRow } from '../pipeline';
+import { budgetReport } from '../aiBudget';
 import { contentShown } from '../engine/content';
 import { listBaseOf, isBookGenre, LIST_CAP_BOOK, LIST_CAP_RATIO } from '../engine/scoring';
 import { computeMetrics, dayInfoOf, dropSolo, dropUntrusted, listCapOf, usualCapOf, finalize, recLabel, recordOf, recBonus, trustCap, yenBonus, scoringConfig, type Metrics, type ScoringConfig } from '../engine/scoring';
@@ -40,7 +41,6 @@ export function loadPlan(now: number): [string, string][] {
     ['source_codes', '1'],
     ['crawl_state', '1'],
     ['keepa_miss', '1'],
-    ['ai_usage', `day >= '${new Date((now - 86400) * 1000).toISOString().slice(0, 10)}'`],
     ['sale_events', '1'],
     ['votes', '1'],
     ['rank_daily', `day >= '${d3}'`],
@@ -149,6 +149,8 @@ async function main() {
     OPENAI_API_KEY: e.OPENAI_API_KEY || undefined,
     // 格上げのモデル（空なら作り直さない）。Actions の env で上書きできる
     OPENAI_MODEL_HARD: over('OPENAI_MODEL_HARD'),
+    // OpenAI の枠は LocalD1 でなく本番 D1 に直接予約・確定する（並列の巡回・Worker と同じ枠を見る）。dry でも OpenAI は本当に呼ぶので同じ
+    AI_BUDGET_DB: { query: async (sql: string, params: unknown[]) => (await d1Query(cf, sql, params))[0]?.results ?? [] },
     KEEPA_API_KEY: e.KEEPA_API_KEY || undefined
   } as unknown as Env;
 
@@ -562,14 +564,14 @@ async function main() {
       for (const route of solo) {
         const t = Date.now();
         // 単体の比較：作り直しはせず、そのモデルの 1 回目（検査に通らなければ medium で 1 回）
-        // 評価も 1 日の上限で数える（上限なら飛ばす）。使ったぶんは最後に本番の ai_usage に足す
-        const a = (await budget.allow!(route.model)) ? await enrich(key, route, facts, budget).catch((err) => { log(`  #${r.id} ${route.model} エラー: ${redact(String(err))}`); return null; }) : (log(`  #${r.id} ${route.model} は今日の上限なので飛ばす`), null);
+        // 評価も本番の枠で予約・確定する（枠が無ければ null）
+        const a = await enrich(key, route, facts, { budget }).catch((err) => { log(`  #${r.id} ${route.model} エラー: ${redact(String(err))}`); return null; });
         const s2 = (stat[route.model] ??= { ok: 0, ms: 0, low: 0, fb: 0 });
         s2.ms += Date.now() - t; if (a) s2.ok++; if (a?.confidence === 'low') s2.low++; if (a?.issues) s2.fb++;
         res.push(a);
       }
       const guess = d.classify?.({ title: r.title, leaf: r.leaf_genre, ai: null });
-      const routed = await enrich(key, bulk, facts, { hard, guess, ...budget }).catch((err) => { log(`  #${r.id} 振り分け エラー: ${redact(String(err))}`); return null; });
+      const routed = await enrich(key, bulk, facts, { hard, guess, budget }).catch((err) => { log(`  #${r.id} 振り分け エラー: ${redact(String(err))}`); return null; });
       if (routed?.esc) { esc++; for (const w of routed.esc) escWhy[w] = (escWhy[w] ?? 0) + 1; if (routed.model === hard?.model) escHard++; }
       out.push(`| ${i + 1} | ${g} | ${cell(r.title.slice(0, 40))} | ${cell(old.name)} ／ ${cell(old.kind)} | ${res.map(fmt).join(' | ')} | ${fmt(routed)}${routed?.esc ? `（${routed.model === hard?.model ? '作り直し' : '作り直し不採用'}: ${routed.esc.join('・')}）` : ''} |`);
       descs.push(`| ${i + 1} | ${cell(old.desc)} | ${res.map((a) => cell(a?.desc)).join(' | ')} |`);
@@ -589,9 +591,7 @@ async function main() {
       '', '## 名前・種類', '', ...out, '', '## 説明', '', ...descs, '', '## 入力（事実）と出力', ...detailOut
     ];
     for (const l of lines.join('\n').split('\n')) console.log(`EVAL|${l}`);
-    // 評価で使った OpenAI のトークンを本番の ai_usage に足す（ほかの表は書かない）
-    const use = db.takeChanges().filter((c) => c.table === 'ai_usage').map((c) => c.sql);
-    if (use.length) { for (const sql of packSql(use)) await d1Query(cf, sql); log(`OpenAI の使用量を本番に足した: ${use.length} 行`); }
+    { const { budgetDb, limits } = aiRoutes(env); log(await budgetReport(budgetDb, limits)); }
     const u = d.usage?.();
     if (u) log(`外部 API: ${JSON.stringify(u)}`);
     return;
@@ -682,8 +682,8 @@ async function main() {
     log(`OpenAI（この回）: ${JSON.stringify(aiUsage)}`);
     // fallbacks = 検査に通らず、元の商品名に戻した件数
     log(`AI 補足の内訳: 作り直し ${aiUsage.escalations} 件 / ${aiUsage.items} 件、理由 ${JSON.stringify(aiUsage.reasons)}、1 回目の検査の問題 ${JSON.stringify(aiUsage.issues)}、元の名前に戻した ${aiUsage.fallbacks} 件`);
-    const today = db.db.prepare('SELECT model, calls, input, output FROM ai_usage WHERE day = ?').all(new Date().toISOString().slice(0, 10));
-    log(`OpenAI（今日の合計 / 上限）: ${JSON.stringify(today)} / ${JSON.stringify(aiRoutes(env).limits)}`);
+    const { budgetDb, limits } = aiRoutes(env);
+    log(await budgetReport(budgetDb, limits));
   }
   q.items.length = 0; // 組み立て直しで積まれた AI 補足は次の回に回す
   await flush('組み立て');

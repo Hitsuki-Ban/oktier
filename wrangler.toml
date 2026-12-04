@@ -61,8 +61,8 @@ OPENAI_MODEL = "gpt-5.6-luna"
 # 12/4：sol と gpt-6-luna は同じ 1M/日の無料枠。上限を本番の記録で判定するまで格上げを止める（空 = 作り直しなし）
 OPENAI_MODEL_HARD = ""
 OPENAI_EFFORT = "low"
-OPENAI_DAILY_BUDGET = "9000000"
-# sol と gpt-6-luna（同じ 1M/日の無料枠）の合計の上限
+OPENAI_DAILY_BUDGET = "8000000"
+# hard 枠：sol と gpt-6-luna（同じ 1M/日の無料枠）の合計の上限。bulk 枠（gpt-5.6-luna、無料 10M/日）は上の OPENAI_DAILY_BUDGET
 OPENAI_DAILY_BUDGET_HARD = "800000"
 # Worker の cron・Queue で巡回するか（ふだんは "false"。巡回は GitHub Actions）
 CRAWL_IN_WORKER = "false"
