@@ -476,8 +476,9 @@ export async function buildAndStore(env: Env) {
   let prio: PriorityLists | null = null;
   const tiersJson = results.length ? buildTiers(results, sale, now, { scoring: scoringOf(d), onPriority: (p) => { prio = p; } }) : null;
   if (tiersJson) await env.KV.put('tiers', tiersJson);
-  // 次の巡回で優先して取り直す品（S・A・A のすぐ下の B）。値段が同じなら書き込みは増えないよう、中身が変わったときだけ書く
-  if (prio && env.REFRESH_MODE === 'priority') {
+  // 次の巡回で優先して取り直す品（S・A・A のすぐ下の B）。値段が同じなら書き込みは増えないよう、中身が変わったときだけ書く。
+  // 画面の Tier と食い違わないよう、取り直しのやり方（REFRESH_MODE）や組み立ての出どころ（巡回・管理用の組み立て）にかかわらず毎回そろえる
+  if (prio) {
     const p = prio as PriorityLists;
     const v = JSON.stringify({ S: p.S, A: p.A, border: p.border });
     if ((await getState(env, PRIORITY_KEY)) !== v) await setState(env, PRIORITY_KEY, v);

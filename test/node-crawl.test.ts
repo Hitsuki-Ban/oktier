@@ -112,6 +112,11 @@ describe('Node での巡回（Worker と同じパイプライン）', () => {
     const built = await buildAndStore(env);
     expect(built.items).toBeGreaterThan(0);
     expect(kv.puts.has('tiers')).toBe(true);
+    // 取り直しのやり方（REFRESH_MODE）が無い組み立て（管理用の組み立てなど）でも、優先の並びを画面の Tier とそろえる
+    const prio = (db.db.prepare("SELECT value FROM crawl_state WHERE key = 'priority'").get() as { value: string } | undefined)?.value;
+    expect(prio).toBeTruthy();
+    const tiers = JSON.parse(kv.puts.get('tiers')!) as { items: { t: string; c: { id: number } }[] };
+    expect(new Set(JSON.parse(prio!).S)).toEqual(new Set(tiers.items.filter((x) => x.t === 'S').map((x) => x.c.id)));
 
     for (const sql of packSql(db.takeChanges().map((c) => c.sql))) remote.db.exec(sql);
     for (const t of ['products', 'source_codes', 'offers_daily', 'crawl_state', 'market_daily']) expect(dump(remote, t)).toEqual(dump(db, t));
