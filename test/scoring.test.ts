@@ -514,3 +514,35 @@ describe('十分な履歴（strongOf）', () => {
     expect(weakEvidence({ m: { ...m, ev: { ...ev, d90: 1 } }, reviews: 0, shops: 1 })).toBe('spread');
   });
 });
+
+import { isFashion, soloSOf } from '../src/engine/scoring';
+describe('1 店（Amazon だけ）のまま S に入れる条件（soloSOf）', () => {
+  const ev = { n: 62, own: 62, in: 50, d30: 4, d90: 8, d180: 12, rc: 40, r: 4.3 };
+  const m = { usual: 10000, usualSrc: 'history', ub: { how: 'win', n: 62, from: 1, to: 62 }, low: 5000, high: 12000, histDays: 120, real: 0.35, D: 95, Q: 80, P: 60, trap: null, trend: '', ev } as Metrics;
+  it('十分な履歴・レビュー 20 件以上・評価 4.0 以上・参考価格で抑えていなければ S の候補', () => {
+    expect(soloSOf({ m, shops: 1 })).toBe(true);
+    expect(capTier('S', { m, shops: 1, soloS: true })).toBe('S');
+    expect(capTier('S', { m, shops: 1, strong: true })).toBe('A');
+  });
+  it('どれか欠ければ A まで', () => {
+    expect(soloSOf({ m: { ...m, ev: { ...ev, rc: 19 } }, shops: 1 })).toBe(false);
+    expect(soloSOf({ m: { ...m, ev: { ...ev, r: 3.9 } }, shops: 1 })).toBe(false);
+    expect(soloSOf({ m: { ...m, ev: { ...ev, r: undefined } }, shops: 1 })).toBe(false);
+    expect(soloSOf({ m: { ...m, usualCapped: 'list' }, shops: 1 })).toBe(false);
+    expect(soloSOf({ m: { ...m, ev: { ...ev, d90: 4 } }, shops: 1 })).toBe(false);   // 十分な履歴に届かない
+  });
+  it('服・バッグ・靴で 60% 超は、売れた形跡 10 回以上かつレビュー 100 件以上のときだけ', () => {
+    const big = { ...m, real: 0.7 };
+    expect(soloSOf({ m: big, shops: 1, fashion: true })).toBe(false);
+    expect(soloSOf({ m: { ...big, ev: { ...ev, d90: 10, rc: 100 } }, shops: 1, fashion: true })).toBe(true);
+    expect(soloSOf({ m: { ...big, ev: { ...ev, d90: 10, rc: 99 } }, shops: 1, fashion: true })).toBe(false);
+    expect(soloSOf({ m: big, shops: 1 })).toBe(true);                                   // 服など以外は 60% 超でもよい
+    expect(soloSOf({ m: { ...m, real: 0.6 }, shops: 1, fashion: true })).toBe(true);    // ちょうど 60% は超えていない
+  });
+  it('服・バッグ・靴の見分け', () => {
+    expect(isFashion('その他', null, 'PAMPA HI SEEKER LITE+ WP+', '靴')).toBe(true);
+    expect(isFashion('その他', null, '65973803_teamADDITIONS フーディー パーカー')).toBe(true);
+    expect(isFashion('バッグ', null, 'A5 口金')).toBe(true);
+    expect(isFashion('家電', 'イヤホン', 'ノイズキャンセリング イヤホン', 'イヤホン')).toBe(false);
+  });
+});

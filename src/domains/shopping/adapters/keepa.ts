@@ -146,10 +146,13 @@ export function keepaDaily(p: KeepaProduct, now: number, days = HISTORY_DAYS): P
 export function keepaEvidence(p: KeepaProduct): AmzStats {
   const s = p.stats ?? {};
   const n = (v: number | undefined) => (typeof v === 'number' && v >= 0 ? v : undefined);
-  const rc = p.csv?.[17];
+  const rc = p.csv?.[17], rt = p.csv?.[16];
+  const r = lastValue(rt);
   return {
     d30: n(s.salesRankDrops30), d90: n(s.salesRankDrops90), d180: n(s.salesRankDrops180),
-    ...(rc?.length ? { rc: lastValue(rc) ?? 0 } : {})
+    ...(rc?.length ? { rc: lastValue(rc) ?? 0 } : {}),
+    // 評価は 10 倍の整数（45 = 4.5）
+    ...(r ? { r: r / 10 } : {})
   };
 }
 
