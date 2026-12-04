@@ -330,6 +330,12 @@ button.off:active{transform:scale(.96);transition:transform 80ms var(--e-out)}
 @container (max-width:180px){.rec .rl{display:none}.rec .rs{display:inline}}
 .w{margin:0;font-size:12px;font-weight:700;line-height:1.45;color:var(--sub);font-feature-settings:"palt";line-break:strict;word-break:auto-phrase;text-wrap:pretty}
 .w.warn{color:#B42A12}
+/* 狭いカード（3 列の狭い画面など）：ホバーの店舗リストは、店名を省略しないよう 1 店を 2 段（上に店名、下に価格）にする */
+@container (max-width:200px){
+  .hov .row{grid-template-columns:minmax(0,1fr);row-gap:0;padding:4px 6px}
+  .hov .rs{overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere}
+  .hov .rp{justify-self:end}
+}
 /* 狭いカード（2 列のスマホ）：カードの高さを幅の 2 倍以内に。理由は 1 行（全文は詳細）、余白を詰める */
 @container (max-width:200px){
   .go{gap:6px;padding:6px 6px 4px}
