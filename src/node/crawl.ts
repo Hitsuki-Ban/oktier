@@ -147,6 +147,8 @@ async function main() {
     RAKUTEN_ACCESS_KEY: e.RAKUTEN_ACCESS_KEY || undefined,
     YAHOO_CLIENT_ID: e.YAHOO_CLIENT_ID || undefined,
     OPENAI_API_KEY: e.OPENAI_API_KEY || undefined,
+    // 格上げのモデル（空なら作り直さない）。Actions の env で上書きできる
+    OPENAI_MODEL_HARD: over('OPENAI_MODEL_HARD'),
     KEEPA_API_KEY: e.KEEPA_API_KEY || undefined
   } as unknown as Env;
 
@@ -536,7 +538,7 @@ async function main() {
     const cell = (x: unknown) => String(x ?? '').replace(/\|/g, '／').replace(/\s+/g, ' ').trim() || '—';
     // 比べるモデル（単体）と、本番の振り分け（bulk → 必要なら hard で 1 回作り直す）
     const { bulk, hard } = aiRoutes(env);
-    const solo: Route[] = (e.EVAL_MODELS ?? 'gpt-5.6-luna,gpt-6-luna,gpt-6.1-sol').split(',').map((m: string) => ({ model: m.trim(), effort }));
+    const solo: Route[] = (e.EVAL_MODELS ?? 'gpt-5.6-luna').split(',').map((m: string) => ({ model: m.trim(), effort }));
     // 今の Tier（比べる商品を Tier ごとに選ぶのに使う）
     const tiersNow = await kvGet(cf, 'tiers');
     const tierOf = new Map<number, string>(tiersNow ? (JSON.parse(tiersNow) as { items: { t: string; c: { id: number } }[] }).items.map((x) => [x.c.id, x.t]) : []);
