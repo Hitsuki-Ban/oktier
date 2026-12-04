@@ -3,7 +3,7 @@
 import { enrich, PROMPT_VERSION, type Effort, type EnrichOptions, type Facts, type Route } from './ai';
 import { domainFrom, scoringOf } from './domain';
 import {
-  buildTiers, computeMetrics, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
+  buildTiers, computeMetrics, dropUntrusted, trustCap, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
   mergeEvent, nowSec, windows, type BuildRow, type Candidate, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
@@ -45,8 +45,13 @@ export async function scheduleCrawl(env: Env) {
   }
   if (d.deals && Number(env.DEALS_PER_RUN ?? 0) > 0) jobs.push({ type: 'deals' });
   if (d.canCollect) {
-    const { results } = await env.DB.prepare('SELECT id FROM products WHERE last_refresh < ? ORDER BY last_refresh LIMIT ?')
-      .bind(nowSec() - 6 * 3600, num(env.REFRESH_PER_RUN, 200))
+    // 6 時間より前に更新した物を古い順に。割引 60% 以上を履歴から出している物は、1 時間たてば先に取り直す
+    // （当てにならない Amazon の価格が普段の価格に入っていれば、取り直しで外れる）
+    const { results } = await env.DB.prepare(
+      `SELECT id FROM products
+        WHERE last_refresh < ? OR (last_refresh < ? AND json_extract(metrics, '$.real') >= 0.6 AND json_extract(metrics, '$.usualSrc') = 'history')
+        ORDER BY (json_extract(metrics, '$.real') >= 0.6 AND json_extract(metrics, '$.usualSrc') = 'history') DESC, last_refresh LIMIT ?`)
+      .bind(nowSec() - 6 * 3600, nowSec() - 3300, num(env.REFRESH_PER_RUN, 200))
       .all<{ id: number }>();
     for (const ids of chunk(results.map((r) => r.id), num(env.JOB_BATCH, 4))) jobs.push({ type: 'refresh', productIds: ids });
   }
@@ -196,6 +201,12 @@ export async function refresh(env: Env, d: Domain, productId: number) {
     hist.sort((a, b) => a[0] - b[0]);
   }
   hist.push([today, bestEff]);
+  // 相場（Amazon 以外の出品があるとき）の 3 倍を超える価格は信用しない：履歴から外し（保存する履歴も掃除される）、
+  // 通常価格・参考価格にも使わない。外して履歴が足りなくなれば、computeMetrics が相場基準に戻す
+  const cap = col.sellers.some((s) => s.seller !== 'a') ? trustCap(col.marketMedian) : Infinity;
+  hist = [...dropUntrusted(hist.slice(0, -1), cap).hist, hist[hist.length - 1]]; // 今日の価格（いちばん安い出品）は残す
+  const regular = col.regular && col.regular <= cap ? col.regular : undefined;
+  const listPrice = col.listPrice && col.listPrice <= cap ? col.listPrice : undefined;
 
   const ranks = await env.DB.prepare('SELECT day, MIN(rank) AS rank FROM rank_daily WHERE product_id = ? AND day >= ? GROUP BY day ORDER BY day DESC LIMIT 2')
     .bind(p.id, jstDay(now - 3 * 86400)).all<{ day: string; rank: number }>();
@@ -205,7 +216,7 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   const sale = await saleState(env);
   const m = computeMetrics({
     hist, today, now: bestEff, nowBody: best.price,
-    marketMedian: col.marketMedian, regular: col.regular, listPrice: col.listPrice,
+    marketMedian: col.marketMedian, regular, listPrice,
     rating: col.rating, reviews: col.reviews, rank, rankPrev,
     windows: windows(sale, today, sale ? dayIndex(sale.start) : undefined)
   }, scoringOf(d));
@@ -214,7 +225,7 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   const card = makeCard({
     id: p.id, key: p.item_key, title: ai?.name || p.title, originalTitle: p.title, image: col.image ?? p.image ?? undefined, rootGenre,
     leafGenre: col.leafGenre ?? p.leaf_genre ?? undefined, firstSeen: p.first_seen, now,
-    rating: col.rating, reviews: col.reviews, rank, sellers: col.sellers, links: col.links, hist, m, listPrice: col.listPrice,
+    rating: col.rating, reviews: col.reviews, rank, sellers: col.sellers, links: col.links, hist, m, listPrice,
     description: ai?.desc || col.description?.slice(0, 120), packQty: col.packQty
   });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeMetrics, finalize, popularityScore, qualityScore, recBonus, recLabel, recordOf, tierOf, yenBonus, type MetricsInput } from '../src/engine/scoring';
+import { computeMetrics, dropUntrusted, finalize, trustCap, popularityScore, qualityScore, recBonus, recLabel, recordOf, tierOf, yenBonus, type MetricsInput } from '../src/engine/scoring';
 
 const today = 2500;
 const w = { baseline: [today - 90, today - 28] as const, pre: [today - 28, today] as const };
@@ -199,5 +199,29 @@ describe('最安の記録と加点', () => {
     const f = finalize([{ id: 1, genre: '美容', m, ser: null, reviews: 500, shops: 1 }]);
     expect(f.get(1)!.tier).toBe('C');
     expect(f.get(1)!.D).toBe(m.D);
+  });
+});
+
+describe('相場の 3 倍を超える Amazon の価格は信用しない', () => {
+  // #64 ナノックス：Amazon の 78,480 円（出品 1・レビュー 0）が 29 日続き、今日は Yahoo! の 3,567 円。Yahoo! の相場の中央値 4,385 円
+  const hist: [number, number][] = [...Array.from({ length: 29 }, (_, i) => [2500 + i, 78480] as [number, number]), [2529, 3567]];
+  it('上限は相場の 3 倍。相場が無ければ外さない', () => {
+    expect(trustCap(4385)).toBe(13155);
+    expect(trustCap(undefined)).toBe(Infinity);
+    expect(dropUntrusted(hist, Infinity)).toEqual({ hist, dropped: 0 });
+  });
+  it('外すと履歴が足りなくなり、相場基準に戻る。-95% も「最安値を更新」も出ない', () => {
+    const before = computeMetrics(base({ hist, today: 2529, now: 3567, nowBody: 3567, marketMedian: 4385, reviews: 0 }));
+    expect(before.real).toBeGreaterThan(0.9);
+    const { hist: kept, dropped } = dropUntrusted(hist.slice(0, -1), trustCap(4385));
+    expect(dropped).toBe(29);
+    const after = computeMetrics(base({ hist: [...kept, hist[hist.length - 1]], today: 2529, now: 3567, nowBody: 3567, marketMedian: 4385, reviews: 0 }));
+    expect(after.usualSrc).toBe('market');
+    expect(after.real).toBeLessThan(0.3);
+    expect(after.trend).not.toBe('最安値を更新');
+    expect(after.rec).toBeUndefined();
+  });
+  it('相場の 3 倍以内の値動きは外さない', () => {
+    expect(dropUntrusted([[1, 12000], [2, 13155], [3, 13156]], trustCap(4385)).dropped).toBe(1);
   });
 });

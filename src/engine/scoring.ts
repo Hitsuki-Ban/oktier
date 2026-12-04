@@ -343,3 +343,16 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
   }
   return out;
 }
+
+/**
+ * Amazon（Keepa）の価格の信用：同じ日の相場（Yahoo! などの出品の中央値）の TRUST_MAX_RATIO 倍を超える価格は、
+ * 包装違い・出品者の言い値などで当てにならないので、普段の価格・履歴・割引・記録の計算から外す（実データで 4.5〜17.9 倍の物があった）
+ */
+export const TRUST_MAX_RATIO = 3;
+export const trustCap = (marketMedian: number | undefined, k = TRUST_MAX_RATIO): number => (marketMedian && marketMedian > 0 ? marketMedian * k : Infinity);
+/** 履歴から、上限を超える日を外す。外した日数も返す */
+export function dropUntrusted(hist: [number, number][], cap: number): { hist: [number, number][]; dropped: number } {
+  if (!Number.isFinite(cap)) return { hist, dropped: 0 };
+  const kept = hist.filter(([, p]) => p <= cap);
+  return { hist: kept, dropped: hist.length - kept.length };
+}
