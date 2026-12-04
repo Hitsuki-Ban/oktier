@@ -63,6 +63,6 @@ describe('OpenAI の公式の使用量との照合', () => {
     db.db.exec("INSERT INTO ai_budget VALUES ('2026-12-04', 'bulk', 250000, 0, 60)");
     db.db.exec(readFileSync('migrations/0008_ai_seed_20261204.sql', 'utf8'));
     expect(get(db, "SELECT pool, used FROM ai_budget ORDER BY pool")).toEqual([{ pool: 'bulk', used: 4612024 }, { pool: 'hard', used: 1583112 }]);
-    expect(schema().some((s) => s.includes('1081439'))).toBe(false); // 手元の D1 には入れない
+    expect(schema().some((s) => s.includes('1081439') || s.includes('195496'))).toBe(false); // 手元の D1 には入れない
   });
 });
