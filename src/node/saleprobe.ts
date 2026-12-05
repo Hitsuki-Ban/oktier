@@ -18,6 +18,63 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const P = (s: string) => console.log(`SALE|${redact(s)}`);
 
 export async function saleProbe(env: Env, db: LocalD1, e: Record<string, string | undefined>, now: number) {
+  if ((e.SALE_PART ?? 'deals2') === 'deals2') return dealsProbe2(env, db, e, now);
+  return saleProbe1(env, db, e, now);
+}
+
+/** 2 回目：product.deals の内訳（30 件・約 35 トークン）と、#1831 などの本番の行の中身（読むだけ） */
+async function dealsProbe2(env: Env, db: LocalD1, e: Record<string, string | undefined>, now: number) {
+  const rows = await buildRows(env, now);
+  const fin = finalize(rows.map((r) => ({ id: r.id, genre: r.genre, m: JSON.parse(r.metrics), ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly })), scoringOf(domainFrom(env)));
+  const prod = new Map((db.db.prepare('SELECT id, item_key, title, last_refresh, metrics, card FROM products').all() as { id: number; item_key: string; title: string; last_refresh: number; metrics: string; card: string }[]).map((r) => [r.id, r]));
+  // 名指しの品の中身
+  for (const id of (e.SALE_SHOW ?? '1831,637,1545,873,2810').split(',').map(Number)) {
+    const r = rows.find((x) => x.id === id), pr = prod.get(id);
+    if (!pr) { P(`#${id} 行が無い`); continue; }
+    const f = fin.get(id);
+    const m = JSON.parse(pr.metrics ?? '{}');
+    const c = JSON.parse(pr.card ?? '{}');
+    P(`#${id} ${pr.item_key} 取り直し ${Math.round((now - pr.last_refresh) / 60)} 分前 | ${pr.title.slice(0, 70)}`);
+    P(`  組み立ての対象 ${r ? 'はい' : 'いいえ'}・判定 ${f ? `${f.tier}（S ${Math.round(f.S)}、${f.reason}${f.weak ? `、weak ${f.weak}` : ''}${f.strong ? '、十分な履歴' : ''}）` : '-'}・行 ${r ? JSON.stringify({ reviews: r.reviews, shops: r.shops, fashion: r.fashion, amzOnly: r.amzOnly, resale: r.resale, virtual: r.virtual, accessory: r.accessory }) : '-'}`);
+    P(`  metrics ${JSON.stringify({ real: m.real, shown: m.shown, usual: m.usual, usualSrc: m.usualSrc, ub: m.ub, histDays: m.histDays, trap: m.trap, ev: m.ev, Q: m.Q, D: m.D })}`.slice(0, 900));
+    P(`  card ${JSON.stringify({ n: c.n, q: c.q, ct: c.ct, rc: c.rc, r: c.r, sh: (c.sh ?? []).map((s: { k: string; p: number; u: string; at?: number }) => ({ k: s.k, p: s.p, u: s.u.replace(/\?.*$/, '').slice(-60), at: s.at ? Math.round((now - s.at) / 60) : undefined })) })}`.slice(0, 900));
+  }
+  const key = env.KEEPA_API_KEY;
+  if (!key) { P('Keepa のキーがありません'); return; }
+  const budget = Number(e.SALE_TOKENS ?? 40);
+  let used = 0, left: number | undefined;
+  type Sh = { k: string };
+  const amz = rows.filter((r) => 'SA'.includes(fin.get(r.id)!.tier) && (JSON.parse(r.card) as { sh: Sh[] }).sh[0]?.k === 'a').sort((a, b) => fin.get(b.id)!.S - fin.get(a.id)!.S);
+  const n = Number(e.SALE_PRODUCTS ?? 30);
+  const types: Record<string, number> = {};
+  const keys = new Set<string>();
+  const shown = new Set<string>();
+  let got = 0, withDeals = 0, ltd = 0;
+  for (const r of amz.slice(0, n)) {
+    if (used + 2 > budget) { P(`トークンの上限で ${got} 件で止めた`); break; }
+    const q = new URLSearchParams({ key, domain: '5', code: prod.get(r.id)!.item_key, stats: '1' });
+    const res = await fetch(`${KEEPA}/product?${q}`);
+    const j = (await res.json().catch(() => ({}))) as { products?: { asin?: string; deals?: Record<string, unknown>[] }[]; tokensConsumed?: number; tokensLeft?: number };
+    used += j.tokensConsumed ?? 0; left = j.tokensLeft ?? left;
+    const p = j.products?.[0];
+    if (!p?.asin) continue;
+    got++;
+    const ds = p.deals ?? [];
+    if (ds.length) withDeals++;
+    if (ds.some((d) => d.dealType === 'LIMITED_TIME_DEAL')) ltd++;
+    for (const d of ds) {
+      const t = String(d.dealType ?? '-');
+      types[t] = (types[t] ?? 0) + 1;
+      for (const k of Object.keys(d)) keys.add(k);
+      if (!shown.has(t) || (t === 'LIMITED_TIME_DEAL' && ltd <= 3)) { shown.add(t); P(`  #${r.id} ${p.asin} ${JSON.stringify(d).slice(0, 600)}`); }
+    }
+  }
+  P(`product.deals：${got} 件中 ${withDeals} 件にあり。dealType の内訳 ${JSON.stringify(types)}。LIMITED_TIME_DEAL のある品 ${ltd} 件`);
+  P(`  deals の項目（全部の品で出たもの）：${[...keys].join(', ')}`);
+  P(`Keepa ${used} トークン（上限 ${budget}）・残り ${left ?? '-'}`);
+}
+
+async function saleProbe1(env: Env, db: LocalD1, e: Record<string, string | undefined>, now: number) {
   const key = env.KEEPA_API_KEY;
   const budget = Number(e.SALE_TOKENS ?? 50);
   let used = 0, left: number | undefined;
