@@ -372,7 +372,14 @@ export interface Scored {
   fashion?: boolean;
   /** 売り手が Amazon 1 店だけ（比べた根拠が Amazon だけ） */
   amzOnly?: boolean;
+  /** 表示価格がいちばん安い店が Amazon で、その価格のもと（Keepa）が AMZ_STALE_SEC 以上古い。S に置かず A まで */
+  amzStale?: boolean;
+  /** 名前の本数で量を出した飲み物で、1 本あたりが安すぎる（本数の読み違い）。S/A に置かず B まで */
+  packOdd?: boolean;
 }
+
+/** Amazon の価格（Keepa の最終更新）がこれより古ければ、S に置かない（カードは「確認中」） */
+export const AMZ_STALE_SEC = 3 * 3600;
 
 /** 服・バッグ・靴か（AI の種類、大ジャンル、細かいジャンル・商品名の言葉で見る） */
 const FASHION_WORDS = /服|ウェア|ジャケット|コート|パーカー|フーディ|シャツ|ブラウス|ニット|セーター|カーディガン|パンツ|スカート|ワンピース|スーツ|ドレス|下着|ブラジャー|ショーツ|靴下|ソックス|バッグ|リュック|バックパック|財布|コインケース|ポーチ|靴|シューズ|スニーカー|パンプス|サンダル|ブーツ|ローファー|帽子|キャップ|サングラス|ベルト|マフラー|手袋/;
@@ -434,17 +441,21 @@ export function strongOf(it: Pick<Scored, 'm' | 'shops' | 'resale'>, cfg: Scorin
  *  - S は価格履歴があり、2 店以上で比べられた物だけ（それ以外は最高 A）
  *  - 普段の価格が相場基準で、1 店だけの物は最高 B（1 店の値段との差は値下げの裏付けにならない）
  */
-export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm' | 'strong' | 'soloS' | 'fashion' | 'amzOnly'> & { reviews?: number }, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
+export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm' | 'strong' | 'soloS' | 'fashion' | 'amzOnly' | 'amzStale' | 'packOdd'> & { reviews?: number }, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
   if (t === 'T' || t === 'C') return t;
   // 服・バッグ・靴で根拠が Amazon だけ・大きな割引：出品者の「参考価格」や一時的な高値で割引が膨らみやすいので、Amazon 本体が売る品でなければ B まで
   if (it.fashion && it.amzOnly && it.m.real >= cfg.strong.fashionAmzReal && !it.m.ev?.body && (t === 'S' || t === 'A')) return 'B';
   // 服・バッグ・靴で 1 店・大きな割引は、A にもレビュー fashionAReviews 件以上（カードと Keepa の多い方）
   if (it.fashion && (it.shops ?? 1) < 2 && it.m.real >= cfg.strong.fashionAmzReal && Math.max(it.reviews ?? 0, it.m.ev?.rc ?? 0) < cfg.strong.fashionAReviews && (t === 'S' || t === 'A')) return 'B';
   if ((it.virtual || it.accessory) && (t === 'S' || t === 'A')) return 'B';
+  // まとめ売り飲料で 1 本あたりが安すぎる：本数の読み違いの疑い（「48本」と書いて 24 本の値段など）
+  if (it.packOdd && (t === 'S' || t === 'A')) return 'B';
   if (it.reviews !== undefined && it.reviews < cfg.tier.minReviews && (t === 'S' || t === 'A')) return 'B';
   if (cfg.weak.marketSoloB !== false && it.m.usualSrc === 'market' && (it.shops ?? 1) <= 1 && (t === 'S' || t === 'A')) return 'B';
   // 1 店の品は A まで。ただし soloS（十分な履歴・売れていた値段・レビューと評価・服などの大きな割引の追加条件）を満たせば S の候補
   if (t === 'S' && (it.m.usualSrc !== 'history' || ((it.shops ?? 1) < 2 && !it.soloS))) return 'A';
+  // いちばん安い Amazon の価格が古い（Keepa の更新から 3 時間以上）：今もその値段か分からないので S に置かない
+  if (t === 'S' && it.amzStale) return 'A';
   return t;
 }
 export interface Final {

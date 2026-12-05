@@ -421,7 +421,7 @@ describe('大点検の 3 点', () => {
     for (const leaf of ['水筒', '水筒カバー、ケース', '電気ケトル', '電気ポット', '米びつ']) expect(contentShown(ml, { leaf })).toBe(false);
     for (const leaf of ['発泡水、炭酸水', '台所用洗剤', '緑茶、煎茶', 'カップ用ドリップバッグコーヒー', 'スポットクリーム']) expect(contentShown(ml, { leaf })).toBe(true);
     expect(contentShown(ml, { kind: 'スーツケース', leaf: 'x' })).toBe(false);
-    expect(contentShown({ n: 30, u: '枚' }, { kind: '水筒' })).toBe(true);
+    expect(contentShown({ n: 30, u: '枚' }, { kind: '水筒' })).toBe(false);   // 12/5：道具は枚・組などの数でも出さない
   });
   it('作った時のカードでも、今の決まりで量あたりを外す', () => {
     const card = { n: 'スーツケース', real: 10, leaf: 'カジュアルスーツケース', ct: { n: 83000, u: 'ml' }, sh: [{ nm: 'A' }] };
@@ -621,5 +621,50 @@ describe('PR #47 の最終：服などの A のレビュー 10 件、1 店で 70
     const r = fin2([{ id: 1, genre: 'g', m: big, ser: null, reviews: 300, shops: 1 }]);
     expect(r.get(1)!.weak).toBe('amzThin');
     expect(r.get(1)!.reason).toBe('比べた元の価格が怪しい');
+  });
+});
+
+import { dedupeRows } from '../src/engine/tiers';
+describe('12/5 の表示の誤り', () => {
+  const m = { usual: 1000, usualSrc: 'history', low: 900, high: 1100, histDays: 120, real: 0.3, D: 30, Q: 70, P: 50, trap: null, trend: '' } as unknown as Metrics;
+  it('いちばん安い Amazon の価格が 3 時間以上古ければ S に置かない（A まで）', () => {
+    expect(capTier('S', { m, shops: 2, amzStale: true })).toBe('A');
+    expect(capTier('A', { m, shops: 2, amzStale: true })).toBe('A');
+    expect(capTier('S', { m, shops: 2 })).toBe('S');
+  });
+  it('古い品のカードに「確認中」の印（stl）', () => {
+    const card = { n: 'x', real: 30, sh: [{ k: 'a', nm: 'Amazon', at: 1 }] };
+    const out = JSON.parse(bt([{ id: 1, genre: 'g', metrics: JSON.stringify(m), card: JSON.stringify(card), ai: null, ser: null, reviews: 10, votes: 0, shops: 2, amzStale: true }], null, 1));
+    expect(out.items[0].c.stl).toBe(1);
+  });
+  it('同じ Amazon の商品（ASIN）を指す 2 行は、レビューの多い方だけ残す（Tapo C200 / C210）', () => {
+    const row = (id: number, reviews: number, u: string) => ({ id, reviews, card: JSON.stringify({ sh: [{ k: 'a', u }] }) });
+    const r = dedupeRows([row(637, 3120, 'https://www.amazon.co.jp/dp/B07YG7RNF2'), row(1545, 977, 'https://www.amazon.co.jp/dp/B07YG7RNF2?tag=x'), row(1551, 280, 'https://www.amazon.co.jp/dp/B0BWCM6JFN')]);
+    expect(r.rows.map((x) => x.id)).toEqual([637, 1551]);
+    expect(r.dropped.map(([a, b]) => [a.id, b.id])).toEqual([[1545, 637]]);
+  });
+  it('カードのレビュー数は、ショップと Keepa の多い方', () => {
+    const mk = { ...m, ev: { n: 60, own: 60, in: 50, rc: 406 } };
+    const out = JSON.parse(bt([{ id: 1, genre: 'g', metrics: JSON.stringify(mk), card: JSON.stringify({ n: 'x', rc: 0, sh: [{ k: 'a' }] }), ai: null, ser: null, reviews: 0, votes: 0, shops: 1 }], null, 1));
+    expect(out.items[0].c.rc).toBe(406);
+  });
+  it('名前の個数が比べている個数と違えば、作った時のカードでも外す', () => {
+    const card = { n: 'グッドイヤー ICE NAVI 7 4本', on: '4本セット 155/65R13 グッドイヤー ICE NAVI 7', sh: [{ k: 'y' }] };
+    const out = JSON.parse(bt([{ id: 1, genre: 'g', metrics: JSON.stringify(m), card: JSON.stringify(card), ai: null, ser: null, reviews: 10, votes: 0, shops: 2 }], null, 1));
+    expect(out.items[0].c.n).toBe('グッドイヤー ICE NAVI 7');
+  });
+});
+
+describe('まとめ売り飲料の 1 本あたりが安すぎる品（12/5）', () => {
+  const m = { usual: 4000, usualSrc: 'history', low: 3500, high: 4500, histDays: 120, real: 0.3, D: 90, Q: 80, P: 60, trap: null, trend: '' } as unknown as Metrics;
+  it('S/A に置かず B、単価（量・個数）を出さず、名前の本数も外す', () => {
+    const card = { id: 1, n: 'アサヒ スーパードライ 48本', on: 'アサヒ スーパードライ 350ml 48本', ct: { n: 16800, u: 'ml' }, q: 2, sh: [{ k: 'a', p: 2000 }, { k: 'y', p: 2100 }] };
+    expect(capTier('S', { m, shops: 2, packOdd: true })).toBe('B');
+    const out = JSON.parse(bt([{ id: 1, genre: 'g', metrics: JSON.stringify(m), card: JSON.stringify(card), ai: JSON.stringify({ kind: 'お酒' }), ser: null, reviews: 100, votes: 0, shops: 2 }], null, 1));
+    const c = out.items[0].c;
+    expect('SA'.includes(out.items[0].t)).toBe(false);
+    expect(c.ct).toBeUndefined();
+    expect(c.q).toBeUndefined();
+    expect(c.n).toBe('アサヒ スーパードライ');
   });
 });
