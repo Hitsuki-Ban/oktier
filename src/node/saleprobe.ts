@@ -8,7 +8,7 @@ import type { Env } from '../env';
 import { redact } from '../lib/http';
 import { finalize } from '../engine/scoring';
 import { buildRows } from '../pipeline';
-import { buildTiers, dedupeRows } from '../engine/tiers';
+import { buildTiers, dedupeRows, packOddOf } from '../engine/tiers';
 import { addCodes } from '../i18n/tiers';
 import { contentOf } from '../domains/shopping/unit';
 import { scoringOf, domainFrom } from '../domain';
@@ -55,6 +55,9 @@ async function dealsProbe2(env: Env, db: LocalD1, e: Record<string, string | und
     P(`  量が 1 本分（次に取り直したとき 本数×量 に直る見込み）：${vol.length} 件、うち S/A ${vol.filter((x) => o.has(x.i.c.id)).length}。例 ${vol.slice(0, 5).map((x) => `#${x.i.c.id} ${x.i.c.ct.n}→${x.c!.n}`).join(' ')}`);
     const cases = [...allOld.values()].filter((i) => i.c.q > 1 && /\(\s*\d+\s*本\s*\)|\d+\s*本/.test(String(i.c.on ?? '')));
     P(`  まとめ売り（q 個の値段で比べている）で、元の商品名に別の本数：${cases.length} 件（単価に「q個・」を添える）`);
+    const odd = neu.items.filter((i) => { const r = rows.find((x) => x.id === i.c.id); return r && packOddOf(r.card, r.ai); });
+    const oddAll = rows.filter((r) => packOddOf(r.card, r.ai));
+    P(`  まとめ売り飲料で 1 本あたりが下限より安い（B まで・単価なし）：組み立ての対象 ${oddAll.length} 件、本番で S/A だった ${oddAll.filter((r) => o.has(r.id)).length} 件。例 ${oddAll.slice(0, 5).map((r) => `#${r.id}`).join(' ')}`);
     P(`  S の数 ${sNew}`);
   } catch (err) { P(`前後の比べ：失敗 ${String(err).slice(0, 200)}`); }
 
