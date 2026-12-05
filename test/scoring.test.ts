@@ -659,7 +659,7 @@ describe('12/5 の表示の誤り', () => {
     expect(out.items[0].c.rc).toBe(406);
   });
   it('名前の個数が比べている個数と違えば、作った時のカードでも外す', () => {
-    const card = { n: 'グッドイヤー ICE NAVI 7 4本', on: '4本セット 155/65R13 グッドイヤー ICE NAVI 7', sh: [{ k: 'y' }] };
+    const card = { n: 'グッドイヤー ICE NAVI 7 4本', on: '4本セット 155/65R13 グッドイヤー ICE NAVI 7 スタッドレスタイヤ', sh: [{ k: 'y' }] };
     const out = JSON.parse(bt([{ id: 1, genre: 'g', metrics: JSON.stringify(m), card: JSON.stringify(card), ai: null, ser: null, reviews: 10, votes: 0, shops: 2 }], null, 1));
     expect(out.items[0].c.n).toBe('グッドイヤー ICE NAVI 7');
   });

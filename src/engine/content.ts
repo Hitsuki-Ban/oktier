@@ -23,7 +23,7 @@ export function contentShown(c: { n: number; u: string } | undefined, p: { kind?
 }
 
 /** 名前に書かれたまとめ売りの個数（「4本」「(48本)」「6缶セット」）。無ければ undefined */
-const PACK_IN_NAME = /[（(]?\s*(\d{1,3})\s*(?:本|個|缶|袋|箱|パック|ケース)\s*(?:セット|組|入り?|まとめ)?\s*[)）]?/g;
+const PACK_IN_NAME = /(?:\s*[×xX*]\s*)?[（(]?\s*(\d{1,3})\s*(?:本|個|缶|袋|箱|パック|ケース)\s*(?:セット|組|入り?|まとめ)?\s*[)）]?/g;
 export function packInName(name: string): number | undefined {
   let n: number | undefined;
   for (const m of name.normalize('NFKC').matchAll(PACK_IN_NAME)) { const v = Number(m[1]); if (v >= 2) n = Math.max(n ?? 0, v); }
@@ -33,12 +33,14 @@ export function packInName(name: string): number | undefined {
 /**
  * 名前の個数が、比べている出品の個数（q、無ければ 1）と違えば、名前から個数を外す。
  * 例：「ICE NAVI 7 4本」で 1 本の値段を比べている、「綾鷹 48本」で 24 本の値段を比べている。
- * 元の商品名にセット・ケース・まとめの言葉があるときだけ（JAN そのものがまとめ売りの品の「6本」は残す）
+ * 外すのは、まとめ売りの別の個数で比べているとき（q が 2 以上で名前と違う）と、1 本ずつ売るタイヤで「4本セット」と書いて 1 本の値段のとき。
+ * q が無い（個数の読めない出品の値段）ほかの品は残す（「飲み比べ 12本」は 12 本の値段のことが多い）
  */
 export function fitPackName(name: string, q: number | undefined, title: string | undefined, force = false): string {
   const n = packInName(name);
   if (!n || (!force && n === (q ?? 1))) return name;
-  if (!force && !/セット|ケース|まとめ|[×x]\s*\d/.test(`${title ?? ''} ${name}`.normalize('NFKC'))) return name;
+  const t = `${title ?? ''} ${name}`.normalize('NFKC');
+  if (!force && !(q && q > 1) && !/タイヤ/.test(t)) return name;
   const out = name.normalize('NFKC').replace(PACK_IN_NAME, (m, d) => (Number(d) >= 2 ? '' : m)).replace(/\s*[×x]\s*\d+\s*(?:ケース|セット)?/g, '').replace(/\s{2,}/g, ' ').trim();
   return out || name;
 }

@@ -46,10 +46,12 @@ describe('量あたりの価格を出すか（ml・g が中身の量のときだ
   });
   it('名前の個数が比べている個数と違えば外す（ICE NAVI 7「4本」で 1 本の値段）', () => {
     expect(packInName('グッドイヤー ICE NAVI 7 4本')).toBe(4);
-    expect(fitPackName('グッドイヤー ICE NAVI 7 4本', undefined, '4本セット 2026年製 155/65R13 グッドイヤー ICE NAVI 7')).toBe('グッドイヤー ICE NAVI 7');
+    expect(fitPackName('グッドイヤー ICE NAVI 7 4本', undefined, '4本セット 2026年製 155/65R13 グッドイヤー ICE NAVI 7 スタッドレスタイヤ')).toBe('グッドイヤー ICE NAVI 7');
     expect(fitPackName('綾鷹 緑茶 525ml (48本)', 24, '綾鷹 緑茶 525ml 1セット(48本)')).toBe('綾鷹 緑茶 525ml');
     expect(fitPackName('綾鷹 緑茶 525ml 24本', 24, '綾鷹 525ml×24本')).toBe('綾鷹 緑茶 525ml 24本');           // 合っていれば残す
-    expect(fitPackName('ヘパリーゼ 6本', undefined, 'ヘパリーゼW 6本')).toBe('ヘパリーゼ 6本');                       // セット・ケースの言葉が無ければ残す
+    expect(fitPackName('ヘパリーゼ 6本', undefined, 'ヘパリーゼW 6本')).toBe('ヘパリーゼ 6本');                       // 個数の読めない値段なら残す
+    expect(fitPackName('ヱビスビール 4種飲み比べ12本', undefined, 'ヱビス 4種飲み比べ 12本セット')).toBe('ヱビスビール 4種飲み比べ12本');
+    expect(fitPackName('スーパードライ ビール 350ml×48本', 24, 'スーパードライ 350ml×2ケース/48本')).toBe('スーパードライ ビール 350ml');   // × を残さない
   });
 });
 
