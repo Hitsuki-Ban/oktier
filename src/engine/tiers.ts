@@ -3,7 +3,7 @@
 import { finalize, recLabel, DEFAULT_SCORING, type Metrics, type ScoringConfig, type Series, type Tier } from './scoring';
 import type { SaleState } from './sale';
 import type { SellerBest } from './types';
-import { contentShown } from './content';
+import { contentShown, fitPackName } from './content';
 
 export interface Card {
   id: number;
@@ -54,7 +54,7 @@ export function makeCard(p: {
   return {
     id: p.id,
     key: p.key,
-    n: p.title,
+    n: fitPackName(p.title, p.packQty && p.packQty > 1 ? p.packQty : undefined, p.originalTitle),
     ...(p.m.ub ? { ub: { ...p.m.ub, ...(p.filled?.size && p.m.ub.from != null ? { kp: p.hist.filter(([d]) => d >= p.m.ub!.from! && d <= p.m.ub!.to! && p.filled!.has(d)).length } : {}) } } : {}),
     on: p.originalTitle && p.originalTitle !== p.title ? p.originalTitle : undefined,
     img: p.image,
@@ -96,6 +96,7 @@ export interface BuildRow {
   resale?: boolean;
   fashion?: boolean;
   amzOnly?: boolean;
+  amzStale?: boolean;
 }
 
 const ORDER: Tier[] = ['S', 'A', 'B', 'C', 'T'];
@@ -121,12 +122,20 @@ export function priorityLists(xs: { id: number; tier: Tier; S: number }[], at: n
 /** 作った時のカードを、今の決まりに合わせて直す（取り直しを待たずに効かせる）
  *  - 普段の価格の根拠が弱い品（wk）：割引は出すが「?」付きの参考扱い。最安の記録・値動きの見出しは出さない
  *  - 量あたりの価格：入れ物の大きさ（スーツケースの 40L など）なら外す（contentShown） */
-function patchCard(x: { card: string; ai: string | null; weak?: string; resale?: boolean }): string {
+function patchCard(x: { card: string; ai: string | null; weak?: string; resale?: boolean; amzStale?: boolean; reviews?: number; m?: Metrics }): string {
   const ct = x.card.includes('"ct":');
-  if (!x.weak && !x.resale && !ct) return x.card;
+  const packName = /\d\s*(?:本|個|缶|袋|箱|パック|ケース)/.test(x.card.slice(0, 400));
+  const krc = x.m?.ev?.rc ?? 0;
+  const moreRc = krc > (x.reviews ?? 0);
+  if (!x.weak && !x.resale && !ct && !x.amzStale && !moreRc && !packName) return x.card;
   const c = JSON.parse(x.card) as Record<string, unknown> & { ct?: { n: number; u: string }; leaf?: string; on?: string; n?: string };
   if (x.weak) { c.wk = 1; delete c.rec; delete c.tr; }
   if (x.resale) { c.real = 0; delete c.rec; delete c.tr; }
+  if (x.amzStale) c.stl = 1;
+  // レビュー数はカード（ショップ）と Keepa（Amazon）の多い方
+  if (moreRc) c.rc = krc;
+  // 名前の個数が比べている出品の個数と違えば外す（「4本」で 1 本の値段など）
+  if (packName && typeof c.n === 'string') c.n = fitPackName(c.n, (c as { q?: number }).q, c.on);   // 「確認中」（いちばん安い Amazon の価格が古い）
   if (c.ct) {
     const kind = x.ai ? (JSON.parse(x.ai) as { kind?: string }).kind : undefined;
     if (!contentShown(c.ct, { kind, leaf: c.leaf, title: c.on ?? c.n })) delete c.ct;
@@ -137,14 +146,31 @@ function patchCard(x: { card: string; ai: string | null; weak?: string; resale?:
 /** 1 品の欄に足す JSON の断片。top は項目の上の段に（先頭の , 込み）、card は足した後のカード */
 export type TierCodes = (x: { reason: string; short: string; ai: string | null }, card: string) => { top: string; card: string };
 
+/** 売り手の URL（Amazon の ASIN・ショップの商品ページ）が同じ行は同じ品。レビューの多い方（同じなら総合の前の方）だけ残す */
+export function dedupeRows<T extends { card: string; reviews: number }>(rows: T[]): { rows: T[]; dropped: [T, T][] } {
+  const urls = (card: string) => [...card.matchAll(/"u":"([^"]+)"/g)].map((m) => { const a = m[1].match(/amazon\.co\.jp\/dp\/(\w{10})/); return a ? `asin:${a[1]}` : m[1].replace(/\?.*$/, ''); });
+  const seen = new Map<string, T>();
+  const keep: T[] = [];
+  const dropped: [T, T][] = [];
+  for (const r of [...rows].sort((a, b) => b.reviews - a.reviews)) {
+    const us = urls(r.card);
+    const dup = us.map((u) => seen.get(u)).find(Boolean);
+    if (dup) { dropped.push([r, dup]); continue; }
+    for (const u of us) seen.set(u, r);
+    keep.push(r);
+  }
+  const ok = new Set(keep);
+  return { rows: rows.filter((r) => ok.has(r)), dropped };
+}
+
 export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: number, opts: {
   demo?: boolean; scoring?: ScoringConfig; onPriority?: (p: PriorityLists) => void;
   /** 多言語のコードを足す（src/i18n/tiers.ts の addCodes）。エンジンはドメインの表を知らないので外から渡す */
   codes?: TierCodes;
 } = {}): string {
-  const parsed = rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics }));
+  const parsed = dedupeRows(rows).rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics }));
   const fin = finalize(parsed.map((r) => ({
-    id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly
+    id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly, amzStale: r.amzStale
   })), opts.scoring ?? DEFAULT_SCORING);
   const items = parsed.map((r) => ({ ...r, ...fin.get(r.id)! }));
   opts.onPriority?.(priorityLists(items, updatedAt));

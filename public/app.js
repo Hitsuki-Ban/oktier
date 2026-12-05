@@ -64,26 +64,17 @@ function kindBtn(it, cls = '') {
   const col = CATS[cat] ?? CATS['その他'];
   return `<button type="button" class="kind${cls}" data-flt="${esc(cat)}" style="--kb:${col.bg};--kf:${col.fg}" aria-label="${esc(kind)}（${esc(cat)}で絞り込む）">${esc(kind)}</button>`;
 }
-// ml・g が中身の量の種類だけ量あたりを出す（src/engine/content.ts の contentShown と同じ。古いカードもここで止める）
-const CONSUMABLE_KINDS = new Set([
-  '日用品', '洗剤', '食品', '飲料', 'お酒', 'サプリメント', '化粧品', 'ヘアケア', 'ボディケア', '医薬品', 'ベビー用品', 'ペット用品'
-]);
-const CONSUMABLE_WORDS = /食品|飲料|ドリンク|水|茶|コーヒー|ジュース|酒|ビール|ワイン|調味料|油|米|麺|菓子|スナック|洗剤|柔軟剤|漂白|シャンプー|コンディショナー|トリートメント|ボディ|ソープ|石けん|石鹸|化粧|スキンケア|乳液|ローション|美容液|クリーム|日焼け止め|サプリ|プロテイン|医薬|フード|おやつ|消臭|芳香|入浴剤|歯磨|洗口|殺虫|虫よけ/;
-const amountOk = (c, it) => {
-  const k = it?.ai?.kind;
-  if (k && k !== 'その他') return CONSUMABLE_KINDS.has(k) || CONSUMABLE_WORDS.test(k);
-  return CONSUMABLE_WORDS.test(c.leaf || c.n || '');
-};
+// 量あたりを出してよいか（家電・道具などは出さない）は、組み立てのときに src/engine/content.ts の contentShown で決め、出さない品のカードには ct が無い
 // 中身の量あたりの価格（src/domains/shopping/unit.ts の unitPrice と同じ決め方）。ml・g は 100 あたり、枚・錠などは 1 あたり
 function unitOf(c, price, it) {
   const ct = c.ct;
   if (!ct || !(ct.n > 0) || !(price > 0)) return '';
-  if ((ct.u === 'ml' || ct.u === 'g') && !amountOk(c, it)) return '';
   let base = ct.u === 'ml' || ct.u === 'g' ? 100 : 1;
   while ((price / ct.n) * base < 1 && base < 1000) base *= 10;
   if (ct.n < base / 10) return '';
   const v = (price / ct.n) * base;
-  return `${base}${ct.u}あたり ¥${v < 10 ? (Math.round(v * 10) / 10).toLocaleString('ja-JP') : Math.round(v).toLocaleString('ja-JP')}`;
+  // まとめ売り（q 個）の価格なら、何個分の量かが分かるように個数も出す（「24個・100mlあたり ¥7」）
+  return `${c.q > 1 ? `${c.q}個・` : ''}${base}${ct.u}あたり ¥${v < 10 ? (Math.round(v * 10) / 10).toLocaleString('ja-JP') : Math.round(v).toLocaleString('ja-JP')}`;
 }
 // カードの店名の横：中身の量が分かれば量あたり、まとめ売りなら 1 個あたり
 const perOf = (c, price, it) => unitOf(c, price, it) || (c.q ? `${c.q}個・1個 ¥${Math.round(price / c.q).toLocaleString('ja-JP')}` : '');
@@ -210,6 +201,9 @@ function saveOf(it, best) {
 const WK_TIP = '比べた元の価格が怪しいので参考程度に';
 /** 価格の確認時刻（もとのデータの時刻。Amazon は Keepa の最終更新、Yahoo! は取得時刻）。店が複数なら古い方 */
 function checkedAt(c) {
+  // いちばん安い Amazon の価格（Keepa）が 3 時間以上古い：今もその値段か確かめているところ
+  const s0 = (c.sh || [])[0];
+  if (c.stl || (s0 && s0.k === 'a' && s0.at > 0 && Date.now() / 1000 - s0.at >= 3 * 3600)) return '確認中';
   const ts = (c.sh || []).map((s) => s.at).filter((t) => t > 0);
   if (!ts.length) return '';
   const s = Math.max(0, Date.now() / 1000 - Math.min(...ts));
