@@ -265,7 +265,7 @@ async function varProbe(env: Env, db: LocalD1, e: Record<string, string | undefi
   V(`服・靴などで Amazon がある S/A：${fash.length} 件（S ${fash.filter((r) => fin.get(r.id)!.tier === 'S').length}）`);
   const named = (e.VAR_SHOW ?? '1831,1517').split(',').map(Number);
   const pick = [...rows.filter((r) => named.includes(r.id)), ...fash.filter((r) => !named.includes(r.id))].slice(0, Number(e.VAR_ITEMS ?? 8));
-  const parents: { id: number; asin: string; price: number; kids: string[]; dims: string }[] = [];
+  const parents: { id: number; asin: string; price: number; kids: string[]; dims: string; attr: Map<string, string> }[] = [];
   let withParent = 0;
   for (const r of pick) {
     if (used + 1 > budget) break;
@@ -278,7 +278,9 @@ async function varProbe(env: Env, db: LocalD1, e: Record<string, string | undefi
     if (p.parentAsin) withParent++;
     const card = JSON.parse(r.card) as { sh: { k: string; p: number }[] };
     V(`  #${r.id} ${fin.get(r.id)!.tier} JAN→${p.asin} 親 ${p.parentAsin ?? '-'}・子 ${kids.length} 個（${dims || '-'}）・この子の今の価格 本体 ${own}・出品 ${mp}・カードの Amazon ${card.sh.find((x) => x.k === 'a')?.p ?? '-'} | ${(p.title ?? '').slice(0, 40)}`);
-    if (kids.length > 1) parents.push({ id: r.id, asin: p.asin, price, kids, dims });
+    const attr = new Map((p.variations ?? []).filter((v) => v.asin).map((v) => [v.asin!, (v.attributes ?? []).map((a) => a.value).join('/')]));
+    if (kids.length > 1) parents.push({ id: r.id, asin: p.asin, price, kids, dims, attr });
+    else V(`    variations の欄：${JSON.stringify((p as Record<string, unknown>).variations ?? null).slice(0, 200)}・variationCSV ${String(p.variationCSV ?? '-').slice(0, 80)}`);
   }
   V(`親 ASIN あり ${withParent} / ${pick.length} 件（トークン ${used}）`);
   // 兄弟の値段：子 ASIN を 1 回に 10 個まで（1 個 1 トークン）
