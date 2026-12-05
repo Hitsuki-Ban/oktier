@@ -35,10 +35,48 @@ export function packInName(name: string): number | undefined {
  * 例：「ICE NAVI 7 4本」で 1 本の値段を比べている、「綾鷹 48本」で 24 本の値段を比べている。
  * 元の商品名にセット・ケース・まとめの言葉があるときだけ（JAN そのものがまとめ売りの品の「6本」は残す）
  */
-export function fitPackName(name: string, q: number | undefined, title: string | undefined): string {
+export function fitPackName(name: string, q: number | undefined, title: string | undefined, force = false): string {
   const n = packInName(name);
-  if (!n || n === (q ?? 1)) return name;
-  if (!/セット|ケース|まとめ|[×x]\s*\d/.test(`${title ?? ''} ${name}`.normalize('NFKC'))) return name;
+  if (!n || (!force && n === (q ?? 1))) return name;
+  if (!force && !/セット|ケース|まとめ|[×x]\s*\d/.test(`${title ?? ''} ${name}`.normalize('NFKC'))) return name;
   const out = name.normalize('NFKC').replace(PACK_IN_NAME, (m, d) => (Number(d) >= 2 ? '' : m)).replace(/\s*[×x]\s*\d+\s*(?:ケース|セット)?/g, '').replace(/\s{2,}/g, ' ').trim();
   return out || name;
+}
+
+/**
+ * まとめ売り飲料の 1 本あたりの値段の下限（円）。名前の本数（「48本」）で量を出したのに、実際は 24 本の値段、というときに
+ * 1 本あたりが安すぎて見えるのを見つける。お茶・水・炭酸・ジュースは 500ml あたりに直して比べる。
+ */
+export const PACK_FLOOR = {
+  /** 缶ビール・チューハイなど：1 本（缶）あたり */
+  alcohol: 50,
+  /** 炭酸・ジュース・スポーツドリンクなど：500ml あたり */
+  soft: 30,
+  /** お茶・水：500ml あたり */
+  tea: 30
+} as const;
+const ALCOHOL = /ビール|発泡酒|チューハイ|酎ハイ|サワー|ハイボール|焼酎|日本酒|ワイン|お酒|リキュール|カクテル/;
+const SOFT = /炭酸|ジュース|コーラ|サイダー|スポーツドリンク|アクエリアス|ポカリ|エナジー|ソーダ|ラムネ|乳酸菌飲料/;
+const TEA = /茶|水|ウォーター|ミネラル/;
+
+/**
+ * 名前の本数で量を出した飲み物で、1 本あたりの値段が PACK_FLOOR を下回る（本数の読み違い・実は半分の本数の値段）か。
+ * price はいちばん安い出品の値段、title は元の商品名と名前
+ */
+export function packTooCheap(ct: { n: number; u: string } | undefined, price: number, title: string, kind?: string | null): boolean {
+  if (!ct || ct.u !== 'ml' || !(price > 0)) return false;
+  const t = title.normalize('NFKC');
+  if (!packInName(t)) return false;
+  const k = `${kind ?? ''} ${t}`;
+  // 1 本の量：商品名の ml・L のうちいちばん小さいもの（「350ml×24本」の 350）
+  const vols = [...t.matchAll(/(\d+(?:\.\d+)?)\s*(ml|mL|ML|L|l|リットル)(?![a-zA-Z])/g)].map((m) => Number(m[1]) * (/^(L|l|リットル)$/.test(m[2]) ? 1000 : 1)).filter((v) => v > 0);
+  if (!vols.length) return false;
+  const one = Math.min(...vols);
+  const bottles = ct.n / one;
+  if (!(bottles >= 2)) return false;
+  const perBottle = price / bottles;
+  if (ALCOHOL.test(k)) return perBottle < PACK_FLOOR.alcohol;
+  if (SOFT.test(k)) return (perBottle * 500) / one < PACK_FLOOR.soft;
+  if (TEA.test(k) || kind === '飲料') return (perBottle * 500) / one < PACK_FLOOR.tea;
+  return false;
 }

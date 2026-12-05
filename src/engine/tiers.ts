@@ -3,7 +3,7 @@
 import { finalize, recLabel, DEFAULT_SCORING, type Metrics, type ScoringConfig, type Series, type Tier } from './scoring';
 import type { SaleState } from './sale';
 import type { SellerBest } from './types';
-import { contentShown, fitPackName } from './content';
+import { contentShown, fitPackName, packTooCheap } from './content';
 
 export interface Card {
   id: number;
@@ -97,6 +97,7 @@ export interface BuildRow {
   fashion?: boolean;
   amzOnly?: boolean;
   amzStale?: boolean;
+  packOdd?: boolean;
 }
 
 const ORDER: Tier[] = ['S', 'A', 'B', 'C', 'T'];
@@ -122,12 +123,12 @@ export function priorityLists(xs: { id: number; tier: Tier; S: number }[], at: n
 /** 作った時のカードを、今の決まりに合わせて直す（取り直しを待たずに効かせる）
  *  - 普段の価格の根拠が弱い品（wk）：割引は出すが「?」付きの参考扱い。最安の記録・値動きの見出しは出さない
  *  - 量あたりの価格：入れ物の大きさ（スーツケースの 40L など）なら外す（contentShown） */
-function patchCard(x: { card: string; ai: string | null; weak?: string; resale?: boolean; amzStale?: boolean; reviews?: number; m?: Metrics }): string {
+function patchCard(x: { card: string; ai: string | null; weak?: string; resale?: boolean; amzStale?: boolean; packOdd?: boolean; reviews?: number; m?: Metrics }): string {
   const ct = x.card.includes('"ct":');
   const packName = /\d\s*(?:本|個|缶|袋|箱|パック|ケース)/.test(x.card.slice(0, 400));
   const krc = x.m?.ev?.rc ?? 0;
   const moreRc = krc > (x.reviews ?? 0);
-  if (!x.weak && !x.resale && !ct && !x.amzStale && !moreRc && !packName) return x.card;
+  if (!x.weak && !x.resale && !ct && !x.amzStale && !moreRc && !packName && !x.packOdd) return x.card;
   const c = JSON.parse(x.card) as Record<string, unknown> & { ct?: { n: number; u: string }; leaf?: string; on?: string; n?: string };
   if (x.weak) { c.wk = 1; delete c.rec; delete c.tr; }
   if (x.resale) { c.real = 0; delete c.rec; delete c.tr; }
@@ -135,7 +136,9 @@ function patchCard(x: { card: string; ai: string | null; weak?: string; resale?:
   // レビュー数はカード（ショップ）と Keepa（Amazon）の多い方
   if (moreRc) c.rc = krc;
   // 名前の個数が比べている出品の個数と違えば外す（「4本」で 1 本の値段など）
-  if (packName && typeof c.n === 'string') c.n = fitPackName(c.n, (c as { q?: number }).q, c.on);   // 「確認中」（いちばん安い Amazon の価格が古い）
+  if (packName && typeof c.n === 'string') c.n = fitPackName(c.n, (c as { q?: number }).q, c.on, x.packOdd);
+  // 1 本あたりが安すぎるまとめ売り飲料：本数が当てにならないので、単価（量あたり・1 個あたり）を出さない
+  if (x.packOdd) { delete c.ct; delete (c as { q?: number }).q; }   // 「確認中」（いちばん安い Amazon の価格が古い）
   if (c.ct) {
     const kind = x.ai ? (JSON.parse(x.ai) as { kind?: string }).kind : undefined;
     if (!contentShown(c.ct, { kind, leaf: c.leaf, title: c.on ?? c.n })) delete c.ct;
@@ -163,14 +166,22 @@ export function dedupeRows<T extends { card: string; reviews: number }>(rows: T[
   return { rows: rows.filter((r) => ok.has(r)), dropped };
 }
 
+/** カードの量・名前・いちばん安い値段から、まとめ売り飲料の 1 本あたりが安すぎるか（ml の量があるカードだけ見る） */
+export function packOddOf(card: string, ai?: string | null): boolean {
+  if (!card.includes('"u":"ml"')) return false;
+  const kind = ai ? (JSON.parse(ai) as { kind?: string }).kind : undefined;
+  const c = JSON.parse(card) as { n?: string; on?: string; ct?: { n: number; u: string }; sh?: { p: number }[] };
+  return packTooCheap(c.ct, c.sh?.[0]?.p ?? 0, `${c.on ?? ''} ${c.n ?? ''}`, kind);
+}
+
 export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: number, opts: {
   demo?: boolean; scoring?: ScoringConfig; onPriority?: (p: PriorityLists) => void;
   /** 多言語のコードを足す（src/i18n/tiers.ts の addCodes）。エンジンはドメインの表を知らないので外から渡す */
   codes?: TierCodes;
 } = {}): string {
-  const parsed = dedupeRows(rows).rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics }));
+  const parsed = dedupeRows(rows).rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics, packOdd: r.packOdd ?? packOddOf(r.card, r.ai) }));
   const fin = finalize(parsed.map((r) => ({
-    id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly, amzStale: r.amzStale
+    id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly, amzStale: r.amzStale, packOdd: r.packOdd
   })), opts.scoring ?? DEFAULT_SCORING);
   const items = parsed.map((r) => ({ ...r, ...fin.get(r.id)! }));
   opts.onPriority?.(priorityLists(items, updatedAt));

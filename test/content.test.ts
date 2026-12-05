@@ -52,3 +52,25 @@ describe('量あたりの価格を出すか（ml・g が中身の量のときだ
     expect(fitPackName('ヘパリーゼ 6本', undefined, 'ヘパリーゼW 6本')).toBe('ヘパリーゼ 6本');                       // セット・ケースの言葉が無ければ残す
   });
 });
+
+import { packTooCheap, PACK_FLOOR } from '../src/engine/content';
+describe('まとめ売り飲料の 1 本あたりの下限（名前の本数で量を出したとき）', () => {
+  it('下限は定数にまとめてある', () => {
+    expect(PACK_FLOOR).toEqual({ alcohol: 50, soft: 30, tea: 30 });
+  });
+  it('「48本」と書いて 24 本の値段：1 本あたりが下限を下回れば当たる', () => {
+    // 缶ビール 350ml 48 本で ¥2,000（1 本 ¥42）→ 当たる。¥4,258（1 本 ¥89）は当たらない
+    expect(packTooCheap({ n: 16800, u: 'ml' }, 2000, 'アサヒ スーパードライ 350ml 48本', 'お酒')).toBe(true);
+    expect(packTooCheap({ n: 16800, u: 'ml' }, 4258, 'アサヒ スーパードライ 350ml 48本')).toBe(false);
+    // 水 500ml 48 本で ¥1,200（1 本 ¥25）→ 当たる。¥2,480（¥52）は当たらない
+    expect(packTooCheap({ n: 24000, u: 'ml' }, 1200, '天然水 500ml 48本')).toBe(true);
+    expect(packTooCheap({ n: 24000, u: 'ml' }, 2480, '天然水 500ml 48本')).toBe(false);
+    // 炭酸 500ml 48 本で ¥1,300（¥27）→ 当たる
+    expect(packTooCheap({ n: 24000, u: 'ml' }, 1300, '強炭酸水 500ml 48本')).toBe(true);
+  });
+  it('名前に本数が無い・ml でない・飲み物でないものは見ない', () => {
+    expect(packTooCheap({ n: 500, u: 'ml' }, 10, '天然水 500ml')).toBe(false);
+    expect(packTooCheap({ n: 30, u: '枚' }, 10, 'マスク 30枚 2箱')).toBe(false);
+    expect(packTooCheap({ n: 4000, u: 'ml' }, 100, 'シャンプー 1000ml 4本セット')).toBe(false);
+  });
+});
