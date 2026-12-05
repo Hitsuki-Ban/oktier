@@ -151,7 +151,10 @@ export type TierCodes = (x: { reason: string; short: string; ai: string | null }
 
 /** 売り手の URL（Amazon の ASIN・ショップの商品ページ）が同じ行は同じ品。レビューの多い方（同じなら総合の前の方）だけ残す */
 export function dedupeRows<T extends { card: string; reviews: number }>(rows: T[]): { rows: T[]; dropped: [T, T][] } {
-  const urls = (card: string) => [...card.matchAll(/"u":"([^"]+)"/g)].map((m) => { const a = m[1].match(/amazon\.co\.jp\/dp\/(\w{10})/); return a ? `asin:${a[1]}` : m[1].replace(/\?.*$/, ''); });
+  // 見るのは売り手（sh）の URL だけ。価格を取らない検索リンク（ex）は品が違っても同じ形なので見ない。
+  // Amazon は ASIN、ほかは URL そのまま（? の後ろを落とすと、楽天のアフィリエイトのように別の品が同じになる）
+  const urls = (card: string) => ((JSON.parse(card) as { sh?: { u?: string }[] }).sh ?? []).map((x) => x.u ?? '').filter(Boolean)
+    .map((u) => { const a = u.match(/amazon\.co\.jp\/dp\/(\w{10})/); return a ? `asin:${a[1]}` : u; });
   const seen = new Map<string, T>();
   const keep: T[] = [];
   const dropped: [T, T][] = [];

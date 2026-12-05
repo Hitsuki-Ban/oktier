@@ -643,6 +643,16 @@ describe('12/5 の表示の誤り', () => {
     expect(r.rows.map((x) => x.id)).toEqual([637, 1551]);
     expect(r.dropped.map(([a, b]) => [a.id, b.id])).toEqual([[1545, 637]]);
   });
+  it('検索リンク（ex）や ? の後ろだけ違う URL は、同じ品とみなさない（12/5 の事故：全部が 1 品に寄った）', () => {
+    const row = (id: number, reviews: number, sh: string, ex: string) => ({ id, reviews, card: JSON.stringify({ sh: [{ k: 'r', u: sh }], ex: [{ nm: 'メルカリ', u: ex }] }) });
+    const r = dedupeRows([
+      row(1, 10, 'https://hb.afl.rakuten.co.jp/hgc/x/?pc=AAA', 'https://jp.mercari.com/search?keyword=a'),
+      row(2, 9, 'https://hb.afl.rakuten.co.jp/hgc/x/?pc=BBB', 'https://jp.mercari.com/search?keyword=b'),
+      row(3, 8, 'https://store.shopping.yahoo.co.jp/s/1.html', 'https://jp.mercari.com/search?keyword=c')
+    ]);
+    expect(r.rows.map((x) => x.id)).toEqual([1, 2, 3]);
+    expect(r.dropped).toEqual([]);
+  });
   it('カードのレビュー数は、ショップと Keepa の多い方', () => {
     const mk = { ...m, ev: { n: 60, own: 60, in: 50, rc: 406 } };
     const out = JSON.parse(bt([{ id: 1, genre: 'g', metrics: JSON.stringify(mk), card: JSON.stringify({ n: 'x', rc: 0, sh: [{ k: 'a' }] }), ai: null, ser: null, reviews: 0, votes: 0, shops: 1 }], null, 1));
