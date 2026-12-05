@@ -21,7 +21,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const P = (s: string) => console.log(`SALE|${redact(s)}`);
 
 export async function saleProbe(env: Env, db: LocalD1, e: Record<string, string | undefined>, now: number) {
-  if ((e.SALE_PART ?? 'deals2') === 'deals2') return dealsProbe2(env, db, e, now);
+  if ((e.SALE_PART ?? 'deals2') === 'deals2') { await dealsProbe2(env, db, e, now); await varProbe(env, db, e, now); return; }
   return saleProbe1(env, db, e, now);
 }
 
@@ -241,4 +241,58 @@ async function saleProbe1(env: Env, db: LocalD1, e: Record<string, string | unde
     e1 += r1.hits.filter((h) => ((h.priceLabel ?? {}) as PL).periodEnd).length;
   }
   P(`is_discounted=true（${Math.min(dN, sample.length)} 品）：出品 付けない ${a0} → 付ける ${a1}、付けたときの discountedPrice ${d1}（${pc(d1, a1)}）・periodEnd ${e1}（${pc(e1, a1)}）`);
+}
+
+/** 3 回目：服・靴など色やサイズ違いのある S/A で、表示価格が子 ASIN の 1 つの値段か、兄弟のサイズ・色の値段はどうか（読むだけ・VAR_TOKENS まで） */
+async function varProbe(env: Env, db: LocalD1, e: Record<string, string | undefined>, now: number) {
+  const V = (s: string) => console.log(`VAR|${redact(s)}`);
+  const key = env.KEEPA_API_KEY;
+  if (!key) { V('Keepa のキーがありません'); return; }
+  const budget = Number(e.VAR_TOKENS ?? 48);
+  let used = 0, left: number | undefined;
+  type KP = { asin?: string; parentAsin?: string; variations?: { asin?: string; attributes?: { dimension?: string; value?: string }[] }[]; variationCSV?: string; stats?: { current?: number[] }; title?: string };
+  const call = async (params: Record<string, string>) => {
+    const q = new URLSearchParams({ key: key!, domain: '5', stats: '1', ...params });
+    const r = await fetch(`${KEEPA}/product?${q}`);
+    const j = (await r.json().catch(() => ({}))) as { products?: KP[]; tokensConsumed?: number; tokensLeft?: number };
+    used += j.tokensConsumed ?? 0; left = j.tokensLeft ?? left;
+    return j.products ?? [];
+  };
+  const rows = await buildRows(env, now);
+  const fin = finalize(rows.map((r) => ({ id: r.id, genre: r.genre, m: JSON.parse(r.metrics), ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly })), scoringOf(domainFrom(env)));
+  const keyOf = new Map((db.db.prepare('SELECT id, item_key FROM products').all() as { id: number; item_key: string }[]).map((r) => [r.id, r.item_key]));
+  const fash = rows.filter((r) => r.fashion && 'SA'.includes(fin.get(r.id)!.tier) && (JSON.parse(r.card) as { sh: { k: string }[] }).sh.some((x) => x.k === 'a'));
+  V(`服・靴などで Amazon がある S/A：${fash.length} 件（S ${fash.filter((r) => fin.get(r.id)!.tier === 'S').length}）`);
+  const named = (e.VAR_SHOW ?? '1831,1517').split(',').map(Number);
+  const pick = [...rows.filter((r) => named.includes(r.id)), ...fash.filter((r) => !named.includes(r.id))].slice(0, Number(e.VAR_ITEMS ?? 8));
+  const parents: { id: number; asin: string; price: number; kids: string[]; dims: string }[] = [];
+  let withParent = 0;
+  for (const r of pick) {
+    if (used + 1 > budget) break;
+    const [p] = await call({ code: keyOf.get(r.id)! });
+    if (!p?.asin) { V(`  #${r.id} 商品が無い`); continue; }
+    const own = p.stats?.current?.[0] ?? -1, mp = p.stats?.current?.[1] ?? -1;
+    const price = own > 0 ? own : mp;
+    const kids = (p.variations ?? []).map((v) => v.asin!).filter(Boolean);
+    const dims = [...new Set((p.variations ?? []).flatMap((v) => (v.attributes ?? []).map((a) => a.dimension)))].join('・');
+    if (p.parentAsin) withParent++;
+    const card = JSON.parse(r.card) as { sh: { k: string; p: number }[] };
+    V(`  #${r.id} ${fin.get(r.id)!.tier} JAN→${p.asin} 親 ${p.parentAsin ?? '-'}・子 ${kids.length} 個（${dims || '-'}）・この子の今の価格 本体 ${own}・出品 ${mp}・カードの Amazon ${card.sh.find((x) => x.k === 'a')?.p ?? '-'} | ${(p.title ?? '').slice(0, 40)}`);
+    if (kids.length > 1) parents.push({ id: r.id, asin: p.asin, price, kids, dims });
+  }
+  V(`親 ASIN あり ${withParent} / ${pick.length} 件（トークン ${used}）`);
+  // 兄弟の値段：子 ASIN を 1 回に 10 個まで（1 個 1 トークン）
+  for (const pa of parents) {
+    const room = budget - used;
+    if (room < 3) break;
+    const sib = pa.kids.filter((a) => a !== pa.asin).slice(0, Math.min(10, room));
+    const ps = await call({ asin: sib.join(',') });
+    const pr = ps.map((x) => { const o = x.stats?.current?.[0] ?? -1, m = x.stats?.current?.[1] ?? -1; return o > 0 ? o : m; });
+    const live = pr.filter((x) => x > 0).sort((a, b) => a - b);
+    const near = live.filter((x) => x <= pa.price * 1.1).length;
+    const attr = (a: string) => ps.find((x) => x.asin === a);
+    V(`  #${pa.id} 兄弟 ${sib.length} 個を見た：値段あり ${live.length}（在庫なし・値段なし ${pr.length - live.length}）・最安 ${live[0] ?? '-'}・中央 ${live[live.length >> 1] ?? '-'}・最高 ${live[live.length - 1] ?? '-'}・カードの子の値段 ${pa.price}・その 1.1 倍以内 ${near} 個`);
+    V(`    例 ${ps.slice(0, 6).map((x, i) => `${x.asin}:${pr[i]}`).join(' ')}${attr(sib[0]) ? '' : ''}`);
+  }
+  V(`Keepa ${used} トークン（上限 ${budget}）・残り ${left ?? '-'}`);
 }
