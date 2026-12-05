@@ -8,6 +8,9 @@ import type { Env } from '../env';
 import { redact } from '../lib/http';
 import { finalize } from '../engine/scoring';
 import { buildRows } from '../pipeline';
+import { buildTiers, dedupeRows } from '../engine/tiers';
+import { addCodes } from '../i18n/tiers';
+import { contentOf } from '../domains/shopping/unit';
 import { scoringOf, domainFrom } from '../domain';
 import type { LocalD1 } from './localD1';
 
@@ -26,6 +29,35 @@ export async function saleProbe(env: Env, db: LocalD1, e: Record<string, string 
 async function dealsProbe2(env: Env, db: LocalD1, e: Record<string, string | undefined>, now: number) {
   const rows = await buildRows(env, now);
   const fin = finalize(rows.map((r) => ({ id: r.id, genre: r.genre, m: JSON.parse(r.metrics), ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly })), scoringOf(domainFrom(env)));
+  // 直す前（本番の tiers.json）と直した後（このブランチで同じ行から組み立て）の比べ
+  try {
+    const old = (await (await fetch('https://oktier.hitsuki.space/api/tiers')).json()) as { updatedAt: number; items: { t: string; c: Record<string, any> }[] };
+    const neu = JSON.parse(buildTiers(rows, null, now, { scoring: scoringOf(domainFrom(env)), codes: addCodes })) as typeof old;
+    const cnt = (x: typeof old) => { const c: Record<string, number> = {}; for (const i of x.items) c[i.t] = (c[i.t] ?? 0) + 1; return c; };
+    const sa = (x: typeof old) => new Map(x.items.filter((i) => 'SA'.includes(i.t)).map((i) => [i.c.id as number, i]));
+    const o = sa(old), nn = sa(neu);
+    const allOld = new Map(old.items.map((i) => [i.c.id as number, i])), allNew = new Map(neu.items.map((i) => [i.c.id as number, i]));
+    P(`前後：本番 ${new Date(old.updatedAt * 1000).toISOString().slice(11, 16)}Z ${JSON.stringify(cnt(old))}（S/A ${o.size}）→ 直した後 ${JSON.stringify(cnt(neu))}（S/A ${nn.size}）`);
+    const sNew = neu.items.filter((i) => i.t === 'S').length;
+    const ex = (ids: number[]) => ids.slice(0, 6).map((id) => `#${id} ${String((allNew.get(id) ?? allOld.get(id))?.c.n ?? '').slice(0, 24)}`).join(' / ');
+    // 型ごと
+    const stale = neu.items.filter((i) => i.c.stl);
+    P(`  古い Amazon（3 時間以上・確認中）：一覧に ${stale.length} 件、うち A ${stale.filter((i) => i.t === 'A').length}（本番で S だった ${stale.filter((i) => o.get(i.c.id)?.t === 'S').length}）。例 ${ex(stale.map((i) => i.c.id))}`);
+    const dd = dedupeRows(rows).dropped;
+    P(`  二重（同じ ASIN・ショップのページ）：${dd.length} 組、外した品のうち本番で S/A ${dd.filter(([a]) => o.has(a.id)).length} 件。例 ${dd.slice(0, 6).map(([a, b]) => `#${a.id}→#${b.id}`).join(' ')}`);
+    const unit = [...allOld.values()].filter((i) => i.c.ct && allNew.get(i.c.id) && !allNew.get(i.c.id)!.c.ct);
+    P(`  単価を出さなくなった：${unit.length} 件、うち S/A ${unit.filter((i) => o.has(i.c.id)).length}。例 ${ex(unit.filter((i) => o.has(i.c.id)).map((i) => i.c.id))}`);
+    const names = [...allOld.values()].filter((i) => allNew.get(i.c.id) && allNew.get(i.c.id)!.c.n !== i.c.n);
+    P(`  名前の個数を外した：${names.length} 件、うち S/A ${names.filter((i) => o.has(i.c.id)).length}。例 ${names.slice(0, 6).map((i) => `#${i.c.id} ${i.c.n.slice(0, 22)}→${allNew.get(i.c.id)!.c.n.slice(0, 22)}`).join(' / ')}`);
+    const rc = [...allOld.values()].filter((i) => allNew.get(i.c.id) && (allNew.get(i.c.id)!.c.rc ?? 0) > (i.c.rc ?? 0));
+    P(`  レビュー数を Keepa の多い方に：${rc.length} 件、うち S/A ${rc.filter((i) => o.has(i.c.id)).length}（カードで 0 件だった S/A ${rc.filter((i) => o.has(i.c.id) && !i.c.rc).length}）。例 ${rc.filter((i) => o.has(i.c.id)).slice(0, 5).map((i) => `#${i.c.id} ${i.c.rc}→${allNew.get(i.c.id)!.c.rc}`).join(' ')}`);
+    const vol = [...allOld.values()].filter((i) => i.c.ct && ['ml', 'g'].includes(i.c.ct.u) && !i.c.q).map((i) => ({ i, c: contentOf(String(i.c.on ?? i.c.n)) })).filter((x) => x.c && x.c.u === x.i.c.ct.u && x.c.n >= x.i.c.ct.n * 1.9);
+    P(`  量が 1 本分（次に取り直したとき 本数×量 に直る見込み）：${vol.length} 件、うち S/A ${vol.filter((x) => o.has(x.i.c.id)).length}。例 ${vol.slice(0, 5).map((x) => `#${x.i.c.id} ${x.i.c.ct.n}→${x.c!.n}`).join(' ')}`);
+    const cases = [...allOld.values()].filter((i) => i.c.q > 1 && /\(\s*\d+\s*本\s*\)|\d+\s*本/.test(String(i.c.on ?? '')));
+    P(`  まとめ売り（q 個の値段で比べている）で、元の商品名に別の本数：${cases.length} 件（単価に「q個・」を添える）`);
+    P(`  S の数 ${sNew}`);
+  } catch (err) { P(`前後の比べ：失敗 ${String(err).slice(0, 200)}`); }
+
   const prod = new Map((db.db.prepare('SELECT id, item_key, title, last_refresh, metrics, card FROM products').all() as { id: number; item_key: string; title: string; last_refresh: number; metrics: string; card: string }[]).map((r) => [r.id, r]));
   // 名指しの品の中身
   for (const id of (e.SALE_SHOW ?? '1831,637,1545,873,2810').split(',').map(Number)) {
