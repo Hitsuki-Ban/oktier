@@ -21,7 +21,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const P = (s: string) => console.log(`SALE|${redact(s)}`);
 
 export async function saleProbe(env: Env, db: LocalD1, e: Record<string, string | undefined>, now: number) {
-  if ((e.SALE_PART ?? 'deals2') === 'deals2') { await dealsProbe2(env, db, e, now); await varProbe(env, db, e, now); return; }
+  if ((e.SALE_PART ?? 'diff') === 'diff') { await dealsProbe2(env, db, { ...e, SALE_TOKENS: '0' }, now); return; }
+  if (e.SALE_PART === 'deals2') { await dealsProbe2(env, db, e, now); await varProbe(env, db, e, now); return; }
   return saleProbe1(env, db, e, now);
 }
 
@@ -77,6 +78,7 @@ async function dealsProbe2(env: Env, db: LocalD1, e: Record<string, string | und
   const key = env.KEEPA_API_KEY;
   if (!key) { P('Keepa のキーがありません'); return; }
   const budget = Number(e.SALE_TOKENS ?? 40);
+  if (!budget) return;
   let used = 0, left: number | undefined;
   type Sh = { k: string };
   const amz = rows.filter((r) => 'SA'.includes(fin.get(r.id)!.tier) && (JSON.parse(r.card) as { sh: Sh[] }).sh[0]?.k === 'a').sort((a, b) => fin.get(b.id)!.S - fin.get(a.id)!.S);
