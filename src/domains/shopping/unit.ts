@@ -18,7 +18,7 @@ const RANK: ContentUnit[] = ['ml', 'g', '枚', '組', '錠', '粒', '包'];
 /**
  * 出品 1 つの中身の量（全部で）。読めなければ undefined。
  *  - 「350ml×24本」「18g×10袋」のように量のすぐ後ろに ×N があれば、量×N
- *  - そうでなく、商品名にまとめ売りの個数（2L 6本セット）があれば、量×個数
+ *  - そうでなく、商品名にまとめ売りの個数（2L 6本セット）や本数・缶数（500ml 48本）があれば、量×個数
  *  - 同じ単位が何度も出るときは、いちばん大きい量（「180g（18g×10袋）」は 180g。「合計 8.4L」も拾える）
  */
 export function contentOf(title: string): Content | undefined {
@@ -38,8 +38,18 @@ export function contentOf(title: string): Content | undefined {
   const u = RANK.find((x) => found.has(x));
   if (!u) return undefined;
   const { n, mul } = found.get(u)!;
-  const q = mul ? 1 : packQty(t);
+  const q = mul ? 1 : Math.max(packQty(t), u === 'ml' || u === 'g' ? bottles(t) : 1);
   return { n: Math.round(n * q * 100) / 100, u };
+}
+
+/** 「500ml 48本」「350ml 24缶」の本数（セット・ケースの言葉が無くても、量と並んだ本数・缶数は中身の個数）。2 以上でなければ 1 */
+function bottles(t: string): number {
+  let best = 1;
+  for (const m of t.matchAll(/(\d{1,3})\s*(?:本|缶)(?!\s*(?:用|あたり|当たり|分|まで|以上|目|指))/g)) {
+    const n = Number(m[1]);
+    if (n >= 2 && n <= 120) best = Math.max(best, n);
+  }
+  return best;
 }
 
 /**
