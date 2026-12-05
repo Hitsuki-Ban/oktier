@@ -654,3 +654,17 @@ describe('12/5 の表示の誤り', () => {
     expect(out.items[0].c.n).toBe('グッドイヤー ICE NAVI 7');
   });
 });
+
+describe('まとめ売り飲料の 1 本あたりが安すぎる品（12/5）', () => {
+  const m = { usual: 4000, usualSrc: 'history', low: 3500, high: 4500, histDays: 120, real: 0.3, D: 90, Q: 80, P: 60, trap: null, trend: '' } as unknown as Metrics;
+  it('S/A に置かず B、単価（量・個数）を出さず、名前の本数も外す', () => {
+    const card = { id: 1, n: 'アサヒ スーパードライ 48本', on: 'アサヒ スーパードライ 350ml 48本', ct: { n: 16800, u: 'ml' }, q: 2, sh: [{ k: 'a', p: 2000 }, { k: 'y', p: 2100 }] };
+    expect(capTier('S', { m, shops: 2, packOdd: true })).toBe('B');
+    const out = JSON.parse(bt([{ id: 1, genre: 'g', metrics: JSON.stringify(m), card: JSON.stringify(card), ai: JSON.stringify({ kind: 'お酒' }), ser: null, reviews: 100, votes: 0, shops: 2 }], null, 1));
+    const c = out.items[0].c;
+    expect('SA'.includes(out.items[0].t)).toBe(false);
+    expect(c.ct).toBeUndefined();
+    expect(c.q).toBeUndefined();
+    expect(c.n).toBe('アサヒ スーパードライ');
+  });
+});
