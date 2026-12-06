@@ -75,7 +75,7 @@ jobs:
           CRAWL_KEEPA_RATING: 'candidates'
           CRAWL_YAHOO_CALLS_PER_RUN: ${{ inputs.yahoo_calls || vars.CRAWL_YAHOO_CALLS_PER_RUN || '800' }}
           # 毎時取り直す優先枠（S 全部・アリ・A のすぐ下の B・A の上位）。275 で A まで全部。合計 650 は同じで、増えたぶんは「そのほか」から
-          CRAWL_PRIORITY_SLOT: '275'
+          CRAWL_PRIORITY_SLOT: '250'
           CRAWL_ENRICH_PER_RUN: '60'
           CRAWL_BUILD_LIMIT: '20000'
           D1_WRITES_PER_DAY: '85000'
