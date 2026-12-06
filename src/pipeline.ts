@@ -456,12 +456,15 @@ export async function buildRows(env: Env, now: number) {
   const d = domainFrom(env);
   const { results } = await env.DB.prepare(
     `SELECT p.id, COALESCE(p.root_genre, 'その他') AS genre, p.metrics, p.card, p.ai, p.ser, p.title, p.leaf_genre AS leaf,
-            COALESCE(json_extract(p.card, '$.rc'), 0) AS reviews, COALESCE(v.n, 0) AS votes, COALESCE(json_array_length(p.card, '$.sh'), 1) AS shops, json_extract(p.card, '$.sh[0].k') AS sh0, json_extract(p.card, '$.sh[0].at') AS sh0at
+            COALESCE(json_extract(p.card, '$.rc'), 0) AS reviews, COALESCE(v.n, 0) AS votes, COALESCE(json_array_length(p.card, '$.sh'), 1) AS shops, json_extract(p.card, '$.sh[0].k') AS sh0, json_extract(p.card, '$.sh[0].at') AS sh0at,
+            (SELECT o.market_median FROM offers_daily o WHERE o.product_id = p.id ORDER BY o.day DESC LIMIT 1) AS mkt,
+            (SELECT SUM(o.offers_n) FROM offers_daily o WHERE o.product_id = p.id AND o.day = (SELECT MAX(day) FROM offers_daily WHERE product_id = p.id)) AS mktN,
+            (SELECT COUNT(*) FROM offers_daily o WHERE o.product_id = p.id AND o.seller != 'a' AND o.day = (SELECT MAX(day) FROM offers_daily WHERE product_id = p.id)) AS mktOther
        FROM products p LEFT JOIN (SELECT product_id, COUNT(*) AS n FROM votes GROUP BY product_id) v ON v.product_id = p.id
       WHERE p.last_refresh > ? AND p.card IS NOT NULL AND p.metrics IS NOT NULL
       ORDER BY (json_extract(p.metrics, '$.trap') IS NOT NULL) DESC, json_extract(p.metrics, '$.D') DESC
       LIMIT ?`
-  ).bind(now - 3 * 86400, num(env.BUILD_LIMIT, 1500)).all<BuildRow & { title: string; leaf: string | null; sh0: string | null; sh0at: number | null }>();
+  ).bind(now - 3 * 86400, num(env.BUILD_LIMIT, 1500)).all<BuildRow & { title: string; leaf: string | null; sh0: string | null; sh0at: number | null; mktN: number | null; mktOther: number | null }>();
   // 実体のない物・付属品の見当（AI の判定があれば優先）
   for (const r of results) {
     const k = d.classify?.({ title: r.title, leaf: r.leaf, ai: r.ai ? JSON.parse(r.ai) : null });
@@ -470,6 +473,8 @@ export async function buildRows(env: Env, now: number) {
     if (isFashion(r.genre, r.leaf, r.title, r.ai ? (JSON.parse(r.ai) as { kind?: string }).kind : null)) r.fashion = true;
     if ((r.shops ?? 1) <= 1 && r.sh0 === 'a') r.amzOnly = true;
     if (r.sh0 === 'a' && r.sh0at && now - r.sh0at >= AMZ_STALE_SEC) r.amzStale = true;
+    // 他店の相場（その日の出品の中央値）。出品が 2 件以上で、Amazon 以外の店があるときだけ使う（1 件の「相場」はその店の値段）
+    if (!(r.mkt && (r.mktN ?? 0) >= 2 && (r.mktOther ?? 0) >= 1)) r.mkt = undefined;
   }
   return results;
 }

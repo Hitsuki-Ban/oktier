@@ -99,6 +99,8 @@ export interface BuildRow {
   amzStale?: boolean;
   packOdd?: boolean;
   mktFar?: boolean;
+  /** 他店の出品の中央値（offers_daily の最新の日の market_median。buildRows が付ける） */
+  mkt?: number | null;
 }
 
 const ORDER: Tier[] = ['S', 'A', 'B', 'C', 'T'];
@@ -196,7 +198,7 @@ export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: 
 } = {}): string {
   const parsed = dedupeRows(rows, { twins: !opts.before126 }).rows.map((r) => {
     // 普段の価格を他店の値段の中央値の 1.5 倍で頭打ち（3 倍超は B まで）
-    const mc = opts.before126 ? { m: JSON.parse(r.metrics) as Metrics, capped: false, far: false } : capUsualByMarket(JSON.parse(r.metrics) as Metrics, shopMedian(((JSON.parse(r.card) as { sh?: { p: number }[] }).sh ?? []).map((s) => s.p)), opts.scoring ?? DEFAULT_SCORING);
+    const mc = opts.before126 ? { m: JSON.parse(r.metrics) as Metrics, capped: false, far: false } : capUsualByMarket(JSON.parse(r.metrics) as Metrics, r.mkt ?? shopMedian(((JSON.parse(r.card) as { sh?: { p: number }[] }).sh ?? []).map((s) => s.p)), opts.scoring ?? DEFAULT_SCORING);
     return { ...r, m: mc.m, mcap: mc.capped, mktFar: r.mktFar ?? mc.far, packOdd: r.packOdd ?? packOddOf(r.card, r.ai) };
   });
   const fin = finalize(parsed.map((r) => ({

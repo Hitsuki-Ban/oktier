@@ -242,9 +242,20 @@ async function main() {
     const yen = (n: number) => `¥${Math.round(n).toLocaleString('ja-JP')}`;
     const capped = rows.map((r) => {
       const m = JSON.parse(r.metrics) as Metrics;
-      const med = shopMedian(((JSON.parse(r.card) as { sh?: { p: number }[] }).sh ?? []).map((s) => s.p));
+      const med = r.mkt ?? shopMedian(((JSON.parse(r.card) as { sh?: { p: number }[] }).sh ?? []).map((s) => s.p));
       return { r, m, med, mc: capUsualByMarket(m, med, sc) };
     }).filter((x) => x.mc.capped);
+    // 中央値の取り方ごとの数（前に S/A だった品で 1.5 倍超・3 倍超）
+    {
+      const sa = new Map(before.items.filter((i) => 'SA'.includes(i.t)).map((i) => [i.c.id as number, i.t]));
+      const raw = rows as unknown as { id: number; metrics: string; card: string; mkt?: number | null }[];
+      const tally = (f: (r: (typeof raw)[number]) => number | undefined) => {
+        const t = { S15: 0, A15: 0, S3: 0, A3: 0 };
+        for (const r of raw) { const tier = sa.get(r.id); const md = f(r); if (!tier || !md) continue; const u = (JSON.parse(r.metrics) as Metrics).usual; if (u > md * 1.5) t[`${tier}15` as 'S15']++; if (u > md * 3) t[`${tier}3` as 'S3']++; }
+        return JSON.stringify(t);
+      };
+      P(`中央値の取り方ごとの S/A（1.5 倍超・3 倍超）：出品の中央値（2 件以上・他店あり）${tally((r) => r.mkt ?? undefined)}／カードの店ごとの値段 ${tally((r) => shopMedian(((JSON.parse(r.card) as { sh?: { p: number }[] }).sh ?? []).map((s) => s.p)))}`);
+    }
     const wasSA = new Map(before.items.filter((i) => 'SA'.includes(i.t)).map((i) => [i.c.id as number, i]));
     P(`頭打ちにした品（組み立ての対象 ${rows.length} 件のうち）：${capped.length} 件、うち前に S ${capped.filter((x) => wasSA.get(x.r.id)?.t === 'S').length}・A ${capped.filter((x) => wasSA.get(x.r.id)?.t === 'A').length}。3 倍超 ${capped.filter((x) => x.mc.far).length} 件`);
     const twins = dedupeRows(rows).dropped.filter(([a]) => !dedupeRows(rows, { twins: false }).dropped.some(([b]) => b.id === a.id));
