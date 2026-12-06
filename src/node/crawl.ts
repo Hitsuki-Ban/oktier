@@ -805,7 +805,8 @@ async function main() {
     const packs = packSql(changes.map((c) => c.sql));
     if (dry) {
       const bytes = packs.reduce((a, p) => a + Buffer.byteLength(p), 0);
-      log(`書き戻し（${label}、dry なので送らない）: ${changes.length} 行 ${JSON.stringify(byTable)}${skip}、${packs.length} 回分 ${bytes} バイト`);
+      log(`違った列: ${JSON.stringify(Object.entries(db.diffs).sort((x, y) => y[1] - x[1]).slice(0, 40))}`);
+    log(`書き戻し（${label}、dry なので送らない）: ${changes.length} 行 ${JSON.stringify(byTable)}${skip}、${packs.length} 回分 ${bytes} バイト`);
       return;
     }
     for (const sql of packs) {
