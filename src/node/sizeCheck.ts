@@ -16,7 +16,9 @@ const AGAIN = 22 * 3600;
 /** 子の一覧は 7 日使い回す（その間は 1 品 10 トークン） */
 const KIDS_DAYS = 7;
 /** 服・バッグ・靴のうち、サイズ違いを見ない物 */
-const NOT_SIZED = /時計|アクセサリー|ジュエリー|サングラス|メガネ|眼鏡/;
+const NOT_SIZED = /時計|アクセサリー|ジュエリー|サングラス|メガネ|眼鏡|タイヤ/;
+/** サイズ違いを見る AI の種類 */
+const SIZED_KINDS = ['ファッション', 'バッグ', '靴'];
 
 export interface SizeRow {
   product_id: number; checked_at: number; price: number; asin: string | null; kids: string | null; kids_at: number | null;
@@ -37,7 +39,9 @@ export async function sizeCandidates(env: Env, now: number) {
     const f = fin.get(r.id);
     if (!r.fashion || !f || (f.tier !== 'S' && f.tier !== 'A')) continue;
     const kind = r.ai ? (JSON.parse(r.ai) as { kind?: string }).kind ?? '' : '';
-    if (NOT_SIZED.test(`${r.genre} ${(r as unknown as { leaf?: string }).leaf ?? ''} ${kind}`)) continue;
+    // 靴・服・バッグだけ（AI の種類があればそれで。タイヤ・楽器・カメラ・香水などが言葉で服などに入るのを外す）
+    if (kind && !SIZED_KINDS.includes(kind)) continue;
+    if (NOT_SIZED.test(`${r.genre} ${(r as unknown as { leaf?: string }).leaf ?? ''} ${kind} ${(r as unknown as { title?: string }).title ?? ''}`)) continue;
     const c = JSON.parse(r.card) as Card;
     const sh = c.sh ?? [];
     const a = sh.find((x) => x.k === 'a');
