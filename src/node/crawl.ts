@@ -69,6 +69,26 @@ export async function drain(env: Env, q: LocalQueue<Job>, deadline: number) {
 }
 
 const BUDGET_KEY = 'd1_writes';
+
+/**
+ * D1 の書き込みの日ごとの数（UTC の日。D1 の無料枠は UTC の 0 時に戻る）。
+ * 書き込みは書いた時点の日付に足す：日付をまたいだ回は、またいだ後の書き込みだけを新しい日に数える（前の日の分を持ち越さない）
+ */
+export class WriteCounter {
+  constructor(public day: string, public n: number) {}
+  /** day の日に n 行書いた。日付が変わっていれば、その日の 0 から数え直す */
+  add(day: string, n: number): { day: string; n: number; rolled: boolean } {
+    const rolled = day !== this.day;
+    if (rolled) { this.day = day; this.n = 0; }
+    this.n += n;
+    return { day: this.day, n: this.n, rolled };
+  }
+  /** 本番に置いた値（{ day, n }）から、今日（UTC）の数を読む。別の日の値なら 0 */
+  static fromStored(raw: string | undefined, today: string): WriteCounter {
+    const v = raw ? (JSON.parse(raw) as { day: string; n: number }) : null;
+    return new WriteCounter(today, v && v.day === today ? v.n : 0);
+  }
+}
 const MARKS_KEY = 'refresh_marks';
 /** 本番の last_refresh がこれより古くなったら、値段が変わらなくても商品の行を書く（Worker 側の「3 日以内」の判定がずれないように） */
 const MARK_MAX_AGE = 86400;
@@ -96,11 +116,8 @@ async function main() {
     db.load(t, rows);
     log(`読み込み ${t}: ${rows.length} 行`);
   }
-  const used = (() => {
-    const r = db.db.prepare('SELECT value FROM crawl_state WHERE key = ?').get(BUDGET_KEY) as { value: string } | undefined;
-    const v = r ? (JSON.parse(r.value) as { day: string; n: number }) : null;
-    return v && v.day === new Date().toISOString().slice(0, 10) ? v.n : 0; // UTC の日付
-  })();
+  const counter = WriteCounter.fromStored((db.db.prepare('SELECT value FROM crawl_state WHERE key = ?').get(BUDGET_KEY) as { value: string } | undefined)?.value, new Date().toISOString().slice(0, 10));
+  const used = counter.n;
   log(`今日（UTC）の D1 書き込み: ${used} / ${budget} 行`);
   // 戻すときの印（D1 Time Travel の bookmark）。この回が書き始める前の時点
   // bookmark は時点の印で秘密ではないが、長い英数字なので log の伏せ字に当たる。形を確かめてからそのまま出す
@@ -818,8 +835,10 @@ async function main() {
     };
     if (newMarks.size) await put(MARKS_KEY, JSON.stringify(Object.fromEntries(marks)));
     written += n;
-    await put(BUDGET_KEY, JSON.stringify({ day: today(), n: used + written }));
-    log(`書き戻し（${label}）: ${changes.length} 行 ${JSON.stringify(byTable)}${skip} → D1 書き込み ${n} 行（今日 ${used + written} 行）`);
+    const c = counter.add(today(), n);
+    if (c.rolled) log(`UTC の日付が変わったので、ここからの書き込みは ${c.day} に数える`);
+    await put(BUDGET_KEY, JSON.stringify({ day: c.day, n: c.n }));
+    log(`書き戻し（${label}）: ${changes.length} 行 ${JSON.stringify(byTable)}${skip} → D1 書き込み ${n} 行（今日 ${c.n} 行）`);
   };
 
   // 2. 巡回（10 分ごとに書き戻す。今日の書き込みが上限に近づいたら止める）
@@ -843,7 +862,7 @@ async function main() {
         const t = kv.puts.get('tiers');
         if (t && !dry) { await kvPut(cf, 'tiers', t); log(`KV tiers（途中）: ${t.length} バイト`); }
       }
-      if (used + written >= budget) { log('今日の D1 書き込みが上限に近いので巡回を止める'); break; }
+      if (counter.add(today(), 0).n >= budget) { log('今日の D1 書き込みが上限に近いので巡回を止める'); break; }
     }
     q.items.length = 0; // 時間切れで残った分は次の回が拾う
   } else if (mode === 'crawl') {
