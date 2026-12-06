@@ -720,3 +720,39 @@ describe('一部サイズのみ（服・バッグ・靴、12/6）', () => {
     expect(pickSiblings('X', [], 9)).toEqual([]);
   });
 });
+describe('普段の価格を他店の中央値の 1.5 倍で頭打ち（12/6）', () => {
+  const m = { usual: 30000, usualSrc: 'history', low: 9000, high: 31000, histDays: 120, pct: 0, real: 0.7, D: 95, Q: 80, P: 60, trap: null, trend: '' } as unknown as Metrics;
+  it('中央値と、1.5 倍・3 倍の判定', () => {
+    expect(shopMedian([9000])).toBeUndefined();
+    expect(shopMedian([9000, 11000])).toBe(10000);
+    expect(shopMedian([9000, 11000, 30000])).toBe(11000);
+    const r = capUsualByMarket(m, 10000);
+    expect(r.capped).toBe(true);
+    expect(r.far).toBe(false);
+    expect(r.m.usual).toBe(15000);
+    expect(r.m.real).toBeCloseTo(0.4, 5);
+    expect(r.m.D).toBeLessThanOrEqual(95);
+    expect(capUsualByMarket(m, 9000).far).toBe(true);
+    expect(capUsualByMarket(m, 25000).capped).toBe(false);
+    expect(capUsualByMarket(m, undefined).capped).toBe(false);
+    expect(capTier('S', { m, shops: 2, mktFar: true })).toBe('B');
+  });
+  it('組み立てでカードの普段の価格と割引も合わせ、3 倍超は S/A に出さない', () => {
+    const card = { id: 1, n: 'x', usual: 30000, real: 70, sh: [{ k: 'a', p: 9000 }, { k: 'y', p: 11000 }] };
+    const row = { id: 1, genre: 'g', metrics: JSON.stringify(m), card: JSON.stringify(card), ai: null, ser: null, reviews: 100, votes: 0, shops: 2 };
+    const it = JSON.parse(bt([row], null, 1)).items[0];
+    expect(it.c.usual).toBe(15000);
+    expect(it.c.real).toBe(40);
+    const far = { ...row, card: JSON.stringify({ ...card, sh: [{ k: 'a', p: 9000 }, { k: 'y', p: 9000 }] }) };
+    expect('SA'.includes(JSON.parse(bt([far], null, 1)).items[0].t)).toBe(false);
+  });
+  it('元の商品名と店ごとの値段が同じ別 ASIN は 1 枚（レビューの多い方）', () => {
+    const c = (id: number, asin: string, p = 5940) => JSON.stringify({ id, n: 'SUPERGA', on: '3750 LEGGERA', sh: [{ k: 'a', p, u: `https://www.amazon.co.jp/dp/${asin}` }] });
+    const rows = [{ id: 3025, card: c(3025, 'B0F1MBWFG6'), reviews: 5 }, { id: 3032, card: c(3032, 'B0F1MB82YY'), reviews: 9 }];
+    expect(dedupeRows(rows).rows.map((r) => r.id)).toEqual([3032]);
+    expect(dedupeRows(rows, { twins: false }).rows).toHaveLength(2);
+    // 値段が違えば別
+    expect(dedupeRows([rows[0], { id: 3032, card: c(3032, 'B0F1MB82YY', 6200), reviews: 9 }]).rows).toHaveLength(2);
+  });
+});
+import { capUsualByMarket, shopMedian } from '../src/engine/scoring';

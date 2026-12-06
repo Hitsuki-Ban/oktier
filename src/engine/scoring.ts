@@ -378,6 +378,8 @@ export interface Scored {
   packOdd?: boolean;
   /** 服・バッグ・靴で、表示の値段で買えるサイズ・色違いが、値段の分かる物の半分に満たない（一部サイズだけの値下げ）。S/A に置かず B まで */
   sizeOdd?: boolean;
+  /** 普段の価格が他店の値段の中央値の MARKET_FAR_RATIO 倍を超えていた（頭打ちにした後も S/A に置かず B まで） */
+  mktFar?: boolean;
 }
 
 // 一部サイズのみ（服・バッグ・靴のサイズ・色違いの値段。調べるのは src/node/sizeCheck.ts）
@@ -460,7 +462,7 @@ export function strongOf(it: Pick<Scored, 'm' | 'shops' | 'resale'>, cfg: Scorin
  *  - S は価格履歴があり、2 店以上で比べられた物だけ（それ以外は最高 A）
  *  - 普段の価格が相場基準で、1 店だけの物は最高 B（1 店の値段との差は値下げの裏付けにならない）
  */
-export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm' | 'strong' | 'soloS' | 'fashion' | 'amzOnly' | 'amzStale' | 'packOdd' | 'sizeOdd'> & { reviews?: number }, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
+export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm' | 'strong' | 'soloS' | 'fashion' | 'amzOnly' | 'amzStale' | 'packOdd' | 'sizeOdd' | 'mktFar'> & { reviews?: number }, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
   if (t === 'T' || t === 'C') return t;
   // 服・バッグ・靴で根拠が Amazon だけ・大きな割引：出品者の「参考価格」や一時的な高値で割引が膨らみやすいので、Amazon 本体が売る品でなければ B まで
   if (it.fashion && it.amzOnly && it.m.real >= cfg.strong.fashionAmzReal && !it.m.ev?.body && (t === 'S' || t === 'A')) return 'B';
@@ -471,6 +473,8 @@ export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'sho
   if (it.packOdd && (t === 'S' || t === 'A')) return 'B';
   // 一部のサイズ・色だけが安い（ほかの多くは高い・売っていない）：その品の値下げとは言いにくい
   if (it.sizeOdd && (t === 'S' || t === 'A')) return 'B';
+  // 普段の価格が他店の 3 倍を超えていた：普段の価格そのものが当てにならない
+  if (it.mktFar && (t === 'S' || t === 'A')) return 'B';
   if (it.reviews !== undefined && it.reviews < cfg.tier.minReviews && (t === 'S' || t === 'A')) return 'B';
   if (cfg.weak.marketSoloB !== false && it.m.usualSrc === 'market' && (it.shops ?? 1) <= 1 && (t === 'S' || t === 'A')) return 'B';
   // 1 店の品は A まで。ただし soloS（十分な履歴・売れていた値段・レビューと評価・服などの大きな割引の追加条件）を満たせば S の候補
@@ -633,6 +637,38 @@ export function listBaseOf(amazonList: number | undefined, others: (number | und
 
 // 普段の価格の上限：今日の複数店の相場（出品 USUAL_CAP_MIN_OFFERS 件以上のときの中央値）の USUAL_CAP_RATIO 倍
 export const USUAL_CAP_RATIO = 1.5;
+/** 普段の価格が他店の値段の中央値のこの倍を超える品は S/A に出さない（12/6） */
+export const MARKET_FAR_RATIO = 3;
+
+/** カードの店ごとの値段（2 店以上）の中央値。1 店なら undefined */
+export function shopMedian(prices: number[]): number | undefined {
+  const p = prices.filter((x) => x > 0).sort((a, b) => a - b);
+  if (p.length < 2) return undefined;
+  const h = p.length >> 1;
+  return p.length % 2 ? p[h] : (p[h - 1] + p[h]) / 2;
+}
+
+/**
+ * 組み立てのとき、普段の価格を他店の値段の中央値の USUAL_CAP_RATIO 倍で頭打ちにして、割引（real・D）を計算し直す（12/6）。
+ * 履歴からの普段の価格の出し方（120 日）は変えず、その後に上限だけをかける。今の価格は usual × (1 − real) から戻す
+ */
+export function capUsualByMarket(m: Metrics, median: number | undefined, cfg: ScoringConfig = DEFAULT_SCORING): { m: Metrics; capped: boolean; far: boolean } {
+  if (!median || !(m.usual > median * USUAL_CAP_RATIO)) return { m, capped: false, far: false };
+  const now = m.usual * (1 - m.real);
+  const usual = Math.max(median * USUAL_CAP_RATIO, now);
+  const real = usual > 0 ? 1 - now / usual : 0;
+  const discount = Math.min(100, Math.max(0, real) * 250);
+  let D: number;
+  if (m.pct !== undefined) {
+    const posW = Math.min(1, (usual > 0 ? (m.high - m.low) / usual : 0) / cfg.flatSpread);
+    D = clamp(0.6 * posW * (100 - m.pct) + (1 - 0.6 * posW) * discount);
+  } else D = clamp(0.85 * discount);
+  return {
+    m: { ...m, usual: Math.round(usual), real, D: Math.min(m.D, D), usualCapped: 'market', ub: m.ub ? { ...m.ub, cap: 'market' } : m.ub },
+    capped: true,
+    far: m.usual > median * MARKET_FAR_RATIO
+  };
+}
 export const USUAL_CAP_MIN_OFFERS = 2; // 出品 1 件の「相場」は 1 店の値段なので、上限には使わない
 export const usualCapOf = (marketMedian: number | undefined, offersN: number, k = USUAL_CAP_RATIO) =>
   marketMedian && marketMedian > 0 && offersN >= USUAL_CAP_MIN_OFFERS ? marketMedian * k : undefined;
