@@ -230,7 +230,7 @@ async function main() {
     // Keepa の残りが SIZE_FLOOR を割りそうなら補充を待つ（巡回の分を食わないように）
     const Z = (x: string) => console.log(`SIZE|${redact(x)}`);
     const floor = Number(e.SIZE_FLOOR ?? 300);
-    const r = await sizeCheck(env, { now, write: false, all: true, perDay: Number(e.SIZE_PROBE_TOKENS ?? 800), perRun: Number(e.SIZE_PROBE_TOKENS ?? 800), floor, log, waitUntil: started + Number(e.SIZE_PROBE_MINUTES ?? 100) * 60_000 });
+    const r = await sizeCheck(env, { now, write: false, all: true, perDay: Number(e.SIZE_PROBE_TOKENS ?? 800), perRun: Number(e.SIZE_PROBE_TOKENS ?? 800), floor, log, waitUntil: started + Number(e.SIZE_PROBE_MINUTES ?? 50) * 60_000 });
     const { rows, fin } = await sizeCandidates(env, now);
     Z(`候補（服・バッグ・靴の S/A、時計・アクセサリーを除く）${r.cands} 件、うち Amazon の売り手なし ${r.noAmz} 件（調べない・今のまま）。調べた ${r.results.length} 件${r.skipped ? `（${r.skipped}）` : ''}`);
     const odd = r.results.filter((x) => x.priced >= 2 && x.ok * 2 < x.priced);
