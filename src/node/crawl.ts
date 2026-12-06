@@ -819,6 +819,8 @@ async function main() {
     if (newMarks.size) await put(MARKS_KEY, JSON.stringify(Object.fromEntries(marks)));
     written += n;
     await put(BUDGET_KEY, JSON.stringify({ day: today(), n: used + written }));
+    // 本番と違った列（書き込みが増えた原因を見るための一時的な記録。この回の累計）
+    log(`違った列（累計）: ${JSON.stringify(Object.entries(db.diffs).sort((x, y) => y[1] - x[1]).slice(0, 40))}`);
     log(`書き戻し（${label}）: ${changes.length} 行 ${JSON.stringify(byTable)}${skip} → D1 書き込み ${n} 行（今日 ${used + written} 行）`);
   };
 
