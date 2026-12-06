@@ -39,7 +39,18 @@ interface KeepaProduct {
   packageQuantity?: number;
   /** Keepa がこの商品の情報を最後に更新した時刻（Keepa の分） */
   lastUpdate?: number;
+  /** サイズ・色違いの親（無ければ単品） */
+  parentAsin?: string;
+  /** サイズ・色違いの子の一覧（attributes は「サイズ: 25.5 cm」「カラー: ブラック」など） */
+  variations?: { asin?: string; attributes?: { dimension?: string; value?: string }[] }[];
 }
+
+/** サイズ・色違いの 1 つ（価格は新品の今の最安。Amazon 本体と出品者の安い方。売っていなければ 0） */
+export interface VarPrice { asin: string; price: number; attrs: string }
+/** サイズ・色違いの子 */
+export interface VarKid { asin: string; attrs: { dimension: string; value: string }[] }
+const nowPrice = (p: KeepaProduct) => Math.min(...[p.stats?.current?.[0], p.stats?.current?.[1]].map((x) => (x && x > 0 ? x : Infinity)));
+export const attrText = (a: VarKid['attrs']) => a.map((x) => `${x.dimension}: ${x.value}`).join(' / ');
 
 const clean = (s: string | undefined, n: number) => (s ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 
@@ -241,6 +252,30 @@ export class KeepaAdapter implements ShopAdapter {
       if (p.asin && jan) out.push({ asin: p.asin, jan, title: p.title ?? '' });
     }
     return out;
+  }
+
+  /** ASIN の商品の今の新品の最安と、そのサイズ・色違いの子の一覧（1 件 1 トークン。履歴は取らない）。トークンが floor を割りそうなら空 */
+  async variantFamily(asins: string[], floor: number): Promise<{ asin: string; price: number; parent?: string; kids: VarKid[] }[]> {
+    if (!asins.length || (await this.available()) < floor + asins.length) return [];
+    const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), asin: asins.slice(0, 10).join(','), stats: '1', history: '0' });
+    return ((await this.call<KeepaResp>(`${this.url}?${q}`)).products ?? []).filter((p) => p.asin).map((p) => {
+      const kids = (p.variations ?? []).filter((v) => v.asin).map((v) => ({ asin: v.asin!, attrs: (v.attributes ?? []).map((a) => ({ dimension: a.dimension ?? '', value: a.value ?? '' })) }));
+      const pr = nowPrice(p);
+      return { asin: p.asin!, price: Number.isFinite(pr) ? pr : 0, parent: p.parentAsin, kids };
+    });
+  }
+
+  /** ASIN ごとの今の新品の最安（1 件 1 トークン、1 回に 10 件まで）。トークンが floor を割りそうなら空 */
+  async variantPrices(asins: string[], floor: number): Promise<VarPrice[]> {
+    const list = asins.slice(0, 10);
+    if (!list.length || (await this.available()) < floor + list.length) return [];
+    const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), asin: list.join(','), stats: '1', history: '0' });
+    const data = await this.call<KeepaResp>(`${this.url}?${q}`);
+    return (data.products ?? []).filter((p) => p.asin).map((p) => {
+      const pr = nowPrice(p);
+      const me = (p.variations ?? []).find((v) => v.asin === p.asin);
+      return { asin: p.asin!, price: Number.isFinite(pr) ? pr : 0, attrs: attrText((me?.attributes ?? []).map((a) => ({ dimension: a.dimension ?? '', value: a.value ?? '' }))) };
+    });
   }
 
   private async product(jan: string, rating = false): Promise<KeepaProduct | undefined> {

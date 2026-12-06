@@ -22,6 +22,7 @@ import { dayIndex } from '../engine/time';
 import { scoringOf } from '../domain';
 import { d1Bookmark, d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
 import { LocalD1, LocalKV, LocalQueue, packSql } from './localD1';
+import { sizeCandidates, sizeCheck } from './sizeCheck';
 
 const log = (msg: string) => console.log(redact(msg));
 
@@ -42,6 +43,7 @@ export function loadPlan(now: number): [string, string][] {
     ['source_codes', '1'],
     ['crawl_state', '1'],
     ['keepa_miss', '1'],
+    ['size_check', '1'],
     ['sale_events', '1'],
     ['votes', '1'],
     ['rank_daily', `day >= '${d3}'`],
@@ -77,7 +79,7 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   const started = Date.now();
@@ -223,6 +225,36 @@ async function main() {
     return;
   }
 
+  if (mode === 'sizeprobe') {
+    // 確かめる用（書かない）：服・バッグ・靴の S/A 候補を全部、サイズ・色違いの値段で判定し、印が付く品と S/A から B に下がる品を出す。
+    // Keepa の残りが SIZE_FLOOR を割りそうなら補充を待つ（巡回の分を食わないように）
+    const Z = (x: string) => console.log(`SIZE|${redact(x)}`);
+    const floor = Number(e.SIZE_FLOOR ?? 300);
+    const r = await sizeCheck(env, { now, write: false, all: true, perDay: Number(e.SIZE_PROBE_TOKENS ?? 800), perRun: Number(e.SIZE_PROBE_TOKENS ?? 800), floor, log, waitUntil: started + Number(e.SIZE_PROBE_MINUTES ?? 100) * 60_000 });
+    const { rows, fin } = await sizeCandidates(env, now);
+    Z(`候補（服・バッグ・靴の S/A、時計・アクセサリーを除く）${r.cands} 件、うち Amazon の売り手なし ${r.noAmz} 件（調べない・今のまま）。調べた ${r.results.length} 件${r.skipped ? `（${r.skipped}）` : ''}`);
+    const odd = r.results.filter((x) => x.priced >= 2 && x.ok * 2 < x.priced);
+    const noSib = r.results.filter((x) => x.priced < 2).length;
+    Z(`一部サイズのみ ${odd.length} 件（S ${odd.filter((x) => x.tier === 'S').length}・A ${odd.filter((x) => x.tier === 'A').length}）／ 値段の分かる兄弟が無く今のまま ${noSib} 件 ／ 多くのサイズが同じ値段 ${r.results.length - odd.length - noSib} 件`);
+    // 判定を入れた後の Tier（組み立てと同じ finalize）
+    const flag = new Set(odd.map((x) => x.product_id));
+    const after = finalize(rows.map((x) => ({ id: x.id, genre: x.genre, m: JSON.parse(x.metrics) as Metrics, ser: x.ser, reviews: x.reviews, virtual: x.virtual, accessory: x.accessory, shops: x.shops, resale: x.resale, fashion: x.fashion, amzOnly: x.amzOnly, amzStale: x.amzStale, packOdd: x.packOdd, sizeOdd: flag.has(x.id) })), scoringOf(domainFrom(env)));
+    const cnt = (f: typeof fin) => { const c: Record<string, number> = {}; for (const v of f.values()) c[v.tier] = (c[v.tier] ?? 0) + 1; return c; };
+    Z(`Tier の数：前 ${JSON.stringify(cnt(fin))} → 後 ${JSON.stringify(cnt(after))}`);
+    const yen = (n: number) => n > 0 ? `¥${n.toLocaleString('ja-JP')}` : '在庫なし';
+    for (const x of odd.sort((a, b) => b.S - a.S)) {
+      const smp = JSON.parse(x.sample ?? '[]') as [string, number, string][];
+      Z(`  #${x.product_id} ${x.tier}→${after.get(x.product_id)?.tier ?? '?'} ${x.name.slice(0, 36)} 表示 ${yen(x.price)}｜同じ値段で買える ${x.ok}/${x.priced}｜${smp.map(([, p, a], i) => `${i === 0 ? '（この品）' : ''}${a ? `${a} ` : ''}${yen(p)}`).join('、')}`.slice(0, 1200));
+    }
+    // サイズの名前が取れるか（attributes の次元と値の例）
+    const dims: Record<string, number> = {};
+    for (const x of r.results) for (const [, , a] of JSON.parse(x.sample ?? '[]') as [string, number, string][]) for (const part of a.split(' / ').filter(Boolean)) { const d = part.split(': ')[0]; dims[d] = (dims[d] ?? 0) + 1; }
+    Z(`サイズ・色の名前（attributes の次元ごとの数）：${JSON.stringify(dims)}`);
+    const ex = r.results.flatMap((x) => (JSON.parse(x.sample ?? '[]') as [string, number, string][]).map((s) => s[2])).filter(Boolean).slice(0, 8);
+    Z(`  例 ${ex.join(' ｜ ') || '（名前なし）'}`);
+    Z(`Keepa ${r.used} トークン（1 品あたり ${r.results.length ? (r.used / r.results.length).toFixed(1) : '-'}）・残り ${r.left ?? '-'}`);
+    return;
+  }
   if (mode === 'strongprobe') {
     // 確かめる用（書かない）：「十分な履歴」の候補（1 店・履歴基準・Amazon あり・割引 10% 以上・本と CD 以外）を Keepa（rating=1）と Yahoo! で
     // 取り直し、売れた形跡・Amazon 本体の日・レビュー数を付けて、境界ごとに S/A がどう動くかを数える
@@ -821,6 +853,16 @@ async function main() {
     await put(BUDGET_KEY, JSON.stringify({ day: today(), n: used + written }));
     log(`書き戻し（${label}）: ${changes.length} 行 ${JSON.stringify(byTable)}${skip} → D1 書き込み ${n} 行（今日 ${used + written} 行）`);
   };
+
+  // 1b. 一部サイズのみ（巡回の前、Keepa の残りが多いうちに）：服・バッグ・靴の S/A 候補のサイズ・色違いを 1 日 1 回（1 日 SIZE_TOKENS_PER_DAY トークンまで、Keepa の残りが SIZE_FLOOR を割りそうなら飛ばす）
+  if (mode === 'crawl' && e.SIZE_CHECK !== '0') {
+    const r = await sizeCheck(env, { now, write: true, perDay: Number(e.SIZE_TOKENS_PER_DAY ?? 610), perRun: Number(e.SIZE_TOKENS_PER_RUN ?? 120), floor: Number(e.SIZE_FLOOR ?? 300), log }).catch((err) => { log(`サイズ違い：失敗 ${redact(String(err)).slice(0, 200)}`); return null; });
+    if (r) {
+      const odd = r.results.filter((x) => x.priced >= 2 && x.ok * 2 < x.priced);
+      log(`サイズ違い：候補 ${r.cands} 件、この回に調べた ${r.results.length} 件、うち一部サイズのみ ${odd.length} 件${odd.length ? `（${odd.slice(0, 8).map((x) => `#${x.product_id}`).join(' ')}）` : ''}・Keepa ${r.used} トークン${r.skipped ? `・${r.skipped}` : ''}`);
+    }
+    await flush('サイズ違い');
+  }
 
   // 2. 巡回（10 分ごとに書き戻す。今日の書き込みが上限に近づいたら止める）
   if ((mode === 'crawl' || dry) && used < budget) {

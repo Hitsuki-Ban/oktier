@@ -35,7 +35,7 @@ class Stmt {
 
 /** 書き戻しの対象にするテーブル（Worker だけが書く votes は対象外） */
 // OpenAI の使用量は書き戻さない：枠（ai_budget）は呼ぶたびに本番 D1 へ直接予約・確定する（src/aiBudget.ts）
-export const SYNC_TABLES = ['products', 'source_codes', 'rank_daily', 'offers_daily', 'sale_signals', 'sale_events', 'market_daily', 'crawl_state', 'keepa_miss'] as const;
+export const SYNC_TABLES = ['products', 'source_codes', 'rank_daily', 'offers_daily', 'sale_signals', 'sale_events', 'market_daily', 'crawl_state', 'keepa_miss', 'size_check'] as const;
 
 export class LocalD1 {
   readonly db: DatabaseSync;
