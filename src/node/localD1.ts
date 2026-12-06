@@ -102,6 +102,8 @@ export class LocalD1 {
    * 本番の last_refresh が markMaxAge 秒より新しければ送らず、marks（id → last_refresh）として返す（呼ぶ側がまとめて 1 行に覚える）
    */
   lastTake: { same: number; marks: Map<number, number> } = { same: 0, marks: new Map() };
+  /** 本番と違った行の、違った列（JSON の列は違ったキー）の数（書き込みが増えた原因を見る） */
+  diffs: Record<string, number> = {};
   takeChanges(opts: { markMaxAge?: number; keepAll?: boolean } = {}): { table: string; sql: string }[] {
     const out: { table: string; sql: string }[] = [];
     const marks = new Map<number, number>();
@@ -114,6 +116,7 @@ export class LocalD1 {
       const key = this.keyOf(tbl, r);
       const prev = this.synced.get(key);
       if (!opts.keepAll && prev && sameRow(prev, r)) { same++; continue; }
+      if (prev) diffNote(this.diffs, tbl, prev, r);
       if (prev && tbl === 'products' && opts.markMaxAge && sameRow(prev, r, 'last_refresh')
           && Number(r.last_refresh) - Number(prev.last_refresh) < opts.markMaxAge) {
         marks.set(Number(r.id), Number(r.last_refresh));
@@ -184,4 +187,29 @@ export class LocalKV {
     return v !== null && type === 'json' ? JSON.parse(v) : v;
   }
   async put(key: string, value: string) { this.puts.set(key, value); }
+}
+
+/** 違った列を数える。card・metrics などの JSON は 1 段目のキー、card.sh は売り手ごとのキーまで */
+function diffNote(acc: Record<string, number>, tbl: string, a: Record<string, unknown>, b: Record<string, unknown>) {
+  for (const k of Object.keys(b)) {
+    if (norm(a[k]) === norm(b[k])) continue;
+    let sub: string[] = [];
+    try {
+      const x = JSON.parse(String(a[k])), y = JSON.parse(String(b[k]));
+      if (x && y && typeof x === 'object' && !Array.isArray(x)) {
+        for (const kk of new Set([...Object.keys(x), ...Object.keys(y)])) {
+          if (JSON.stringify(x[kk]) === JSON.stringify(y[kk])) continue;
+          if (kk === 'sh' && Array.isArray(x.sh) && Array.isArray(y.sh)) {
+            for (let i = 0; i < Math.max(x.sh.length, y.sh.length); i++) for (const q of new Set([...Object.keys(x.sh[i] ?? {}), ...Object.keys(y.sh[i] ?? {})])) if (JSON.stringify(x.sh[i]?.[q]) !== JSON.stringify(y.sh[i]?.[q])) sub.push(`sh.${q}`);
+          } else if (kk === 'ev' && x.ev && y.ev) {
+            for (const q of new Set([...Object.keys(x.ev), ...Object.keys(y.ev)])) if (JSON.stringify(x.ev[q]) !== JSON.stringify(y.ev[q])) sub.push(`ev.${q}`);
+          } else sub.push(kk);
+        }
+      }
+    } catch { /* JSON でない列 */ }
+    sub = [...new Set(sub)];
+    if (!sub.length) acc[`${tbl}.${k}`] = (acc[`${tbl}.${k}`] ?? 0) + 1;
+    for (const q of sub) acc[`${tbl}.${k}.${q}`] = (acc[`${tbl}.${k}.${q}`] ?? 0) + 1;
+  }
+  acc[`${tbl}#rows`] = (acc[`${tbl}#rows`] ?? 0) + 1;
 }
