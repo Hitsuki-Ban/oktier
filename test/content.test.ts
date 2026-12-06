@@ -31,6 +31,9 @@ describe('量あたりの価格を出すか（ml・g が中身の量のときだ
     // 消耗品の混ざる種類は言葉で：おむつ・ゴミ袋は出す
     expect(contentShown({ n: 76, u: '枚' }, { kind: 'ベビー用品', leaf: '紙おむつ', title: 'パンパース テープ M 76枚' })).toBe(true);
     expect(contentShown({ n: 50, u: '枚' }, { kind: '日用品', title: 'ゴミ袋 45L 50枚' })).toBe(true);
+    // 使い捨てコンタクトは消耗品（12/5 に単価が消えていた。種類は「その他」、ジャンルは「ソフトコンタクトレンズ」）
+    expect(contentShown({ n: 30, u: '枚' }, { kind: 'その他', leaf: 'ソフトコンタクトレンズ', title: 'エアレンズ ワンデー超薄型 30枚' })).toBe(true);
+    expect(contentShown({ n: 1, u: '枚' }, { kind: 'その他', leaf: '拡大鏡、ルーペ', title: 'スタンドルーペ LED レンズ' })).toBe(false);
   });
   it('画面（public/app.js）は自分で決めない（組み立てで ct を外したカードを出すだけ）', () => {
     const js = readFileSync('public/app.js', 'utf8');
