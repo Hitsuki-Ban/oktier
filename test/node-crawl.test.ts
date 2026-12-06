@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../src/env';
 import type { Job } from '../src/jobs';
 import { LocalD1, LocalKV, LocalQueue, lit, packSql, upsertSql } from '../src/node/localD1';
-import { drain, loadPlan, schema, tomlVars } from '../src/node/crawl';
+import { drain, loadPlan, schema, tomlVars, WriteCounter } from '../src/node/crawl';
 import { buildAndStore, scheduleCrawl } from '../src/pipeline';
 import { readFileSync } from 'node:fs';
 
@@ -210,5 +210,18 @@ describe('毎時枠の順番（表示価格がいちばん安い店が Amazon �
     const p = await refreshPlan(env, now);
     expect(p.all.slice(0, 4)).toEqual([2, 3, 4, 1]);
     expect(p.amzHot).toBe(2);
+  });
+});
+
+describe('D1 の書き込みの日ごとの数（12/6）', () => {
+  it('日付をまたいだ回は、前の日の分を新しい日に持ち越さない', () => {
+    const c = WriteCounter.fromStored(JSON.stringify({ day: '2026-12-04', n: 84000 }), '2026-12-04');
+    expect(c.add('2026-12-04', 900)).toEqual({ day: '2026-12-04', n: 84900, rolled: false });
+    expect(c.add('2026-12-05', 700)).toEqual({ day: '2026-12-05', n: 700, rolled: true });
+    expect(c.add('2026-12-05', 300).n).toBe(1000);
+  });
+  it('置いてある値が別の日なら 0 から', () => {
+    expect(WriteCounter.fromStored(JSON.stringify({ day: '2026-12-05', n: 88000 }), '2026-12-06').n).toBe(0);
+    expect(WriteCounter.fromStored(undefined, '2026-12-06').n).toBe(0);
   });
 });
