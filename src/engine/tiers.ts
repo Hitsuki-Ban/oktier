@@ -1,6 +1,6 @@
 // 画面に出すカードと、Tier 一覧（tiers.json）の組み立て。ドメイン非依存。
 // Worker でもデモデータ生成スクリプトでも同じ関数を使う。
-import { capUsualByMarket, finalize, recLabel, shopMedian, DEFAULT_SCORING, type Metrics, type ScoringConfig, type Series, type Tier } from './scoring';
+import { finalize, recLabel, DEFAULT_SCORING, type Metrics, type ScoringConfig, type Series, type Tier } from './scoring';
 import type { SaleState } from './sale';
 import type { SellerBest } from './types';
 import { contentShown, fitPackName, packTooCheap } from './content';
@@ -99,9 +99,6 @@ export interface BuildRow {
   amzStale?: boolean;
   packOdd?: boolean;
   sizeOdd?: boolean;
-  mktFar?: boolean;
-  /** 他店の出品の中央値（offers_daily の最新の日の market_median。buildRows が付ける） */
-  mkt?: number | null;
 }
 
 const ORDER: Tier[] = ['S', 'A', 'B', 'C', 'T'];
@@ -127,20 +124,18 @@ export function priorityLists(xs: { id: number; tier: Tier; S: number }[], at: n
 /** 作った時のカードを、今の決まりに合わせて直す（取り直しを待たずに効かせる）
  *  - 普段の価格の根拠が弱い品（wk）：割引は出すが「?」付きの参考扱い。最安の記録・値動きの見出しは出さない
  *  - 量あたりの価格：入れ物の大きさ（スーツケースの 40L など）なら外す（contentShown） */
-function patchCard(x: { card: string; ai: string | null; weak?: string; resale?: boolean; amzStale?: boolean; packOdd?: boolean; sizeOdd?: boolean; mcap?: boolean; reviews?: number; m?: Metrics }): string {
+function patchCard(x: { card: string; ai: string | null; weak?: string; resale?: boolean; amzStale?: boolean; packOdd?: boolean; sizeOdd?: boolean; reviews?: number; m?: Metrics }): string {
   const ct = x.card.includes('"ct":');
   const packName = /\d\s*(?:本|個|缶|袋|箱|パック|ケース)/.test(x.card.slice(0, 400));
   const krc = x.m?.ev?.rc ?? 0;
   const moreRc = krc > (x.reviews ?? 0);
-  if (!x.weak && !x.resale && !ct && !x.amzStale && !moreRc && !packName && !x.packOdd && !x.sizeOdd && !x.mcap) return x.card;
+  if (!x.weak && !x.resale && !ct && !x.amzStale && !moreRc && !packName && !x.packOdd && !x.sizeOdd) return x.card;
   const c = JSON.parse(x.card) as Record<string, unknown> & { ct?: { n: number; u: string }; leaf?: string; on?: string; n?: string };
   if (x.weak) { c.wk = 1; delete c.rec; delete c.tr; }
   if (x.resale) { c.real = 0; delete c.rec; delete c.tr; }
   if (x.amzStale) c.stl = 1;
   // 一部サイズのみ（サイズの名前は出さない）
   if (x.sizeOdd) c.ps = 1;
-  // 普段の価格を他店の中央値の 1.5 倍で頭打ちにした：カードの普段の価格と割引も合わせる
-  if (x.mcap && x.m) { c.usual = x.m.usual; c.real = Math.round(x.m.real * 100); }
   // レビュー数はカード（ショップ）と Keepa（Amazon）の多い方
   if (moreRc) c.rc = krc;
   // 名前の個数が比べている出品の個数と違えば外す（「4本」で 1 本の値段など）
@@ -196,16 +191,10 @@ export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: 
   demo?: boolean; scoring?: ScoringConfig; onPriority?: (p: PriorityLists) => void;
   /** 多言語のコードを足す（src/i18n/tiers.ts の addCodes）。エンジンはドメインの表を知らないので外から渡す */
   codes?: TierCodes;
-  /** 確かめ用（capprobe）：12/6 の頭打ち・同じ名前と値段の重複まとめを入れない前の形で組み立てる */
-  before126?: boolean;
 } = {}): string {
-  const parsed = dedupeRows(rows, { twins: !opts.before126 }).rows.map((r) => {
-    // 普段の価格を他店の値段の中央値の 1.5 倍で頭打ち（3 倍超は B まで）
-    const mc = opts.before126 ? { m: JSON.parse(r.metrics) as Metrics, capped: false, far: false } : capUsualByMarket(JSON.parse(r.metrics) as Metrics, r.mkt ?? shopMedian(((JSON.parse(r.card) as { sh?: { p: number }[] }).sh ?? []).map((s) => s.p)), opts.scoring ?? DEFAULT_SCORING);
-    return { ...r, m: mc.m, mcap: mc.capped, mktFar: r.mktFar ?? mc.far, packOdd: r.packOdd ?? packOddOf(r.card, r.ai) };
-  });
+  const parsed = dedupeRows(rows).rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics, packOdd: r.packOdd ?? packOddOf(r.card, r.ai) }));
   const fin = finalize(parsed.map((r) => ({
-    id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly, amzStale: r.amzStale, packOdd: r.packOdd, sizeOdd: r.sizeOdd, mktFar: r.mktFar
+    id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly, amzStale: r.amzStale, packOdd: r.packOdd, sizeOdd: r.sizeOdd
   })), opts.scoring ?? DEFAULT_SCORING);
   const items = parsed.map((r) => ({ ...r, ...fin.get(r.id)! }));
   opts.onPriority?.(priorityLists(items, updatedAt));

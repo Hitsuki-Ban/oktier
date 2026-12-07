@@ -35,7 +35,7 @@ on:
         default: '1'
 # 書かないモード（enricheval・offers・scores）は巡回と並んで動いてよいので、巡回の列に並ばせない（並ぶと、後から来た巡回に押し出される）
 concurrency:
-  group: ${{ (inputs.mode == 'enricheval' || inputs.mode == 'offers' || inputs.mode == 'scores' || inputs.mode == 'stats' || inputs.mode == 'dealprobe' || inputs.mode == 'strongprobe' || inputs.mode == 'sizeprobe' || inputs.mode == 'capprobe') && format('readonly-{0}', github.run_id) || 'crawl' }}
+  group: ${{ (inputs.mode == 'enricheval' || inputs.mode == 'offers' || inputs.mode == 'scores' || inputs.mode == 'stats' || inputs.mode == 'dealprobe' || inputs.mode == 'strongprobe' || inputs.mode == 'sizeprobe') && format('readonly-{0}', github.run_id) || 'crawl' }}
   cancel-in-progress: false
 permissions:
   contents: read

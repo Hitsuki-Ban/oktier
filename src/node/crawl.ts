@@ -99,7 +99,7 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe', 'capprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   const started = Date.now();
@@ -270,53 +270,6 @@ async function main() {
     const ex = r.results.flatMap((x) => (JSON.parse(x.sample ?? '[]') as [string, number, string][]).map((s) => s[2])).filter(Boolean).slice(0, 8);
     Z(`  例 ${ex.join(' ｜ ') || '（名前なし）'}`);
     Z(`Keepa ${r.used} トークン（1 品あたり ${r.results.length ? (r.used / r.results.length).toFixed(1) : '-'}）・残り ${r.left ?? '-'}`);
-    return;
-  }
-  if (mode === 'capprobe') {
-    // 確かめる用（書かない・外の API を呼ばない）：12/6 の「普段の価格を他店の中央値の 1.5 倍で頭打ち・3 倍超は B まで」と
-    // 「元の商品名と店ごとの値段が同じ物を 1 枚に」の前後で、S/A から外れる品を出す
-    const { buildTiers, dedupeRows } = await import('../engine/tiers');
-    const { capUsualByMarket, shopMedian } = await import('../engine/scoring');
-    const { addCodes } = await import('../i18n/tiers');
-    const P = (x: string) => console.log(`CAP|${redact(x)}`);
-    const rows = await buildRows(env, now);
-    type Out = { updatedAt: number; items: { t: string; s: number; c: Record<string, any> }[] };
-    const sc = scoringOf(domainFrom(env));
-    const before = JSON.parse(buildTiers(rows, null, now, { scoring: sc, codes: addCodes, before126: true })) as Out;
-    const after = JSON.parse(buildTiers(rows, null, now, { scoring: sc, codes: addCodes })) as Out;
-    const cnt = (x: Out) => { const c: Record<string, number> = {}; for (const i of x.items) c[i.t] = (c[i.t] ?? 0) + 1; return c; };
-    P(`Tier の数（一覧に出る分）：前 ${JSON.stringify(cnt(before))} → 後 ${JSON.stringify(cnt(after))}`);
-    const aft = new Map(after.items.map((i) => [i.c.id as number, i]));
-    const byId = new Map(rows.map((r) => [r.id, r]));
-    const yen = (n: number) => `¥${Math.round(n).toLocaleString('ja-JP')}`;
-    const capped = rows.map((r) => {
-      const m = JSON.parse(r.metrics) as Metrics;
-      const med = r.mkt ?? shopMedian(((JSON.parse(r.card) as { sh?: { p: number }[] }).sh ?? []).map((s) => s.p));
-      return { r, m, med, mc: capUsualByMarket(m, med, sc) };
-    }).filter((x) => x.mc.capped);
-    // 中央値の取り方ごとの数（前に S/A だった品で 1.5 倍超・3 倍超）
-    {
-      const sa = new Map(before.items.filter((i) => 'SA'.includes(i.t)).map((i) => [i.c.id as number, i.t]));
-      const raw = rows as unknown as { id: number; metrics: string; card: string; mkt?: number | null }[];
-      const tally = (f: (r: (typeof raw)[number]) => number | undefined) => {
-        const t = { S15: 0, A15: 0, S3: 0, A3: 0 };
-        for (const r of raw) { const tier = sa.get(r.id); const md = f(r); if (!tier || !md) continue; const u = (JSON.parse(r.metrics) as Metrics).usual; if (u > md * 1.5) t[`${tier}15` as 'S15']++; if (u > md * 3) t[`${tier}3` as 'S3']++; }
-        return JSON.stringify(t);
-      };
-      P(`中央値の取り方ごとの S/A（1.5 倍超・3 倍超）：出品の中央値（2 件以上・他店あり）${tally((r) => r.mkt ?? undefined)}／カードの店ごとの値段 ${tally((r) => shopMedian(((JSON.parse(r.card) as { sh?: { p: number }[] }).sh ?? []).map((s) => s.p)))}`);
-    }
-    const wasSA = new Map(before.items.filter((i) => 'SA'.includes(i.t)).map((i) => [i.c.id as number, i]));
-    P(`頭打ちにした品（組み立ての対象 ${rows.length} 件のうち）：${capped.length} 件、うち前に S ${capped.filter((x) => wasSA.get(x.r.id)?.t === 'S').length}・A ${capped.filter((x) => wasSA.get(x.r.id)?.t === 'A').length}。3 倍超 ${capped.filter((x) => x.mc.far).length} 件`);
-    const twins = dedupeRows(rows).dropped.filter(([a]) => !dedupeRows(rows, { twins: false }).dropped.some(([b]) => b.id === a.id));
-    P(`同じ名前と値段で 1 枚にまとめた：${twins.length} 組 ${twins.slice(0, 20).map(([a, b]) => `#${a.id}→#${b.id}`).join(' ')}`);
-    const left = [...wasSA.values()].filter((i) => { const a = aft.get(i.c.id); return !a || !'SA'.includes(a.t) || a.t !== i.t; });
-    P(`S/A から変わる品：${left.length} 件（S→A ${left.filter((i) => i.t === 'S' && aft.get(i.c.id)?.t === 'A').length}、S/A→B 以下 ${left.filter((i) => !aft.get(i.c.id) || !'SA'.includes(aft.get(i.c.id)!.t)).length}）`);
-    for (const i of left.sort((a, b) => (a.t === b.t ? b.s - a.s : a.t === 'S' ? -1 : 1))) {
-      const a = aft.get(i.c.id);
-      const x = capped.find((y) => y.r.id === i.c.id);
-      const why = !a ? '一覧から外れた（重複・枠）' : x ? (x.mc.far ? '3 倍超' : '頭打ちで割引が下がった') : 'その他';
-      P(`  #${i.c.id} ${i.t}→${a?.t ?? '-'} ${String(i.c.n).slice(0, 34)}｜${why}｜今 ${yen(i.c.sh[0].p)}・他店の中央値 ${x?.med ? yen(x.med) : '-'}（${(i.c.sh as { k: string; p: number }[]).map((s) => `${s.k}${s.p}`).join(' ')}）｜普段 ${yen(i.c.usual)}→${a ? yen(a.c.usual) : '-'}・割引 ${i.c.real}%→${a ? `${a.c.real}%` : '-'}｜${String(byId.get(i.c.id)?.genre ?? '')}`);
-    }
     return;
   }
   if (mode === 'strongprobe') {
