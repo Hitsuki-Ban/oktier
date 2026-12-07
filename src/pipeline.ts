@@ -478,6 +478,26 @@ export async function buildRows(env: Env, now: number) {
   return results;
 }
 
+/** 終了時点の順位を置く KV のキー */
+export const FINAL_KEY = 'tiers_final';
+
+/**
+ * セール終了時点の順位（S/A/B/C/TRAP）を残す。FINAL_AT（UNIX 秒）を過ぎてから初めて組み立てるとき、
+ * それまで出していた一覧（組み立てた時刻が FINAL_AT より前の物）を FINAL_KEY に写す。すでにあれば何もしない。
+ * 写した一覧には "final":FINAL_AT を付ける（画面が「終了時点の順位」と出す）
+ */
+export async function keepFinal(env: Env, now: number): Promise<'kept' | 'exists' | 'none' | 'off'> {
+  const at = num(env.FINAL_AT, 0);
+  if (!at || now < at) return 'off';
+  if (await env.KV.get(FINAL_KEY)) return 'exists';
+  const cur = await env.KV.get('tiers');
+  if (!cur) return 'none';
+  const t = (JSON.parse(cur) as { updatedAt?: number }).updatedAt ?? 0;
+  if (!t || t >= at) return 'none';
+  await env.KV.put(FINAL_KEY, `{"final":${at},${cur.slice(1)}`);
+  return 'kept';
+}
+
 export async function buildAndStore(env: Env) {
   const d = domainFrom(env);
   const now = nowSec();
@@ -497,6 +517,8 @@ export async function buildAndStore(env: Env) {
   // まだ 1 件も無いうち（最初の取得前）は書き込まず、デモデータを出したままにする
   let prio: PriorityLists | null = null;
   const tiersJson = results.length ? buildTiers(results, sale, now, { scoring: scoringOf(d), codes: addCodes, onPriority: (p) => { prio = p; } }) : null;
+  // セールの終わり（FINAL_AT）を過ぎて初めて組み立てるときは、その前に出していた一覧を終了時点の順位として残す
+  if (tiersJson) await keepFinal(env, now);
   if (tiersJson) await env.KV.put('tiers', tiersJson);
   // 次の巡回で優先して取り直す品（S・A・A のすぐ下の B）。値段が同じなら書き込みは増えないよう、中身が変わったときだけ書く。
   // 画面の Tier と食い違わないよう、取り直しのやり方（REFRESH_MODE）や組み立ての出どころ（巡回・管理用の組み立て）にかかわらず毎回そろえる

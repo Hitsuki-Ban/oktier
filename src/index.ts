@@ -5,7 +5,7 @@ import { siteMode, type SaleState } from './engine/sale';
 import demo from './demo.json';
 import { crawlInWorker, type Env } from './env';
 import type { Job } from './jobs';
-import { buildAndStore, detectSale, runJob, scheduleCrawl } from './pipeline';
+import { buildAndStore, detectSale, FINAL_KEY, runJob, scheduleCrawl } from './pipeline';
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(typeof data === 'string' ? data : JSON.stringify(data), {
@@ -35,10 +35,14 @@ async function voterId(req: Request, env: Env): Promise<string> {
 
 async function tiers(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const cache = caches.default;
-  const key = new Request(new URL('/api/tiers', req.url).toString());
+  // セールが終わった後（FINAL_AT を過ぎた後）は、終了時点の順位を返す。?live=1 なら今の一覧
+  const live = new URL(req.url).searchParams.get('live') === '1';
+  const at = Number(env.FINAL_AT) || 0;
+  const final = !live && at > 0 && Date.now() / 1000 >= at;
+  const key = new Request(new URL(final ? '/api/tiers?final=1' : live ? '/api/tiers?live=1' : '/api/tiers', req.url).toString());
   const hit = await cache.match(key);
   if (hit) return hit;
-  const body = await env.KV.get('tiers');
+  const body = (final ? await env.KV.get(FINAL_KEY) : null) ?? await env.KV.get('tiers');
   const res = json(body ?? JSON.stringify(demo), 200, { 'Cache-Control': 'public, max-age=120' });
   ctx.waitUntil(cache.put(key, res.clone()));
   return res;

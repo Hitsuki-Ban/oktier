@@ -903,6 +903,9 @@ async function main() {
         // 組み立てが積んだ AI 補足は、いつもどおり回の終わりの組み立てで積み直す（巡回の途中では呼ばない）
         q.items.splice(0, q.items.length, ...q.items.filter((j) => j.type !== 'enrich'));
         await flush('途中の組み立て');
+        // 終了時点の順位（tiers_final）を写していれば、tiers を置き換える前に置く
+        const f = kv.puts.get('tiers_final');
+        if (f && !dry) { await kvPut(cf, 'tiers_final', f); log(`KV tiers_final（セール終了時点の順位）: ${f.length} バイト`); }
         const t = kv.puts.get('tiers');
         if (t && !dry) { await kvPut(cf, 'tiers', t); log(`KV tiers（途中）: ${t.length} バイト`); }
       }
@@ -932,7 +935,8 @@ async function main() {
   q.items.length = 0; // 組み立て直しで積まれた AI 補足は次の回に回す
   await flush('組み立て');
 
-  for (const [k, v] of kv.puts) {
+  // 終了時点の順位（tiers_final）は tiers より先に置く（置き換わった後の一覧が「終了時点」として出ないように）
+  for (const [k, v] of [...kv.puts].sort(([a], [b]) => Number(b === 'tiers_final') - Number(a === 'tiers_final'))) {
     if (!dry) await kvPut(cf, k, v);
     log(`KV ${k}: ${v.length} バイト${dry ? '（dry なので置かない）' : ''}`);
   }

@@ -635,6 +635,8 @@ function renderHead() {
   $('#mode b').textContent = MODE_LABEL[m] + (d.demo ? '・デモデータ' : '');
   $('#updated').textContent = rel(d.updatedAt);
   $('#sale').textContent = d.sale?.name ?? 'いまはセール期間外';
+  // セール終了時点の順位を出しているとき（/api/tiers の final = 終了時刻の UNIX 秒）
+  if (d.final) $('#sale').textContent = `${d.sale?.name ?? 'セール'}は終了しました。終了時点（${new Date(d.final * 1000).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}）の順位です`;
   // Tier ごとの件数（実体のない物を隠しているときは数えない）
   const its = d.items.filter((it) => st.virt || !it.vr);
   $('#hs').innerHTML = ['S', 'A', 'B', 'T'].map((t) => {

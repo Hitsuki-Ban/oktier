@@ -56,6 +56,8 @@ export interface Env {
   YAHOO_CALLS_PER_RUN?: string;
   JOB_BATCH?: string;
   BUILD_LIMIT?: string;
+  /** セールの終わり（UNIX 秒）。過ぎたら、その前の一覧を終了時点の順位として残し、/api/tiers はそれを返す。空なら使わない */
+  FINAL_AT?: string;
   KEEPA_URL?: string;
   ADMIN_TOKEN?: string;
   VOTE_SALT?: string;

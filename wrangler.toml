@@ -64,6 +64,9 @@ OPENAI_EFFORT = "low"
 OPENAI_DAILY_BUDGET = "9000000"
 # hard 枠：sol と gpt-6-luna（同じ 1M/日の無料枠）の合計の上限。bulk 枠（gpt-5.6-luna、無料 10M/日）は上の OPENAI_DAILY_BUDGET
 OPENAI_DAILY_BUDGET_HARD = "900000"
+# セールの終わり（UNIX 秒、2026-12-07 23:59 JST）。過ぎたら、その前の一覧を「終了時点の順位」として KV の tiers_final に残し、
+# /api/tiers はそれを返す（/api/tiers?live=1 は今の一覧）。次のセールの前に空にする
+FINAL_AT = "1796655540"
 # Worker の cron・Queue で巡回するか（ふだんは "false"。巡回は GitHub Actions）
 CRAWL_IN_WORKER = "false"
 # 以下は Worker で巡回するときの値。Actions の巡回は crawl.yml の CRAWL_* で上書きする
