@@ -251,7 +251,7 @@ function cardHtml(it) {
         <span class="pb"><b class="num">${yen(best.eff)}</b><span class="osp" aria-hidden="true"></span>${CHEV}</span>
       </button>
       ${offHtml(it, save)}
-      ${checkedAt(c) ? `<small class="ck">${checkedAt(c)}</small>` : ''}
+      ${c.ps || checkedAt(c) ? `<small class="ck">${c.ps ? '<b class="ps" title="この値段で買えるのは一部のサイズ・色だけ">一部サイズのみ</b>' : ''}${checkedAt(c)}</small>` : ''}
       <div class="hov" aria-hidden="true">${shopRows(it, shopsOf(c), true)}</div>
     </div>
   </article>`;

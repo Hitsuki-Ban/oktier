@@ -376,6 +376,25 @@ export interface Scored {
   amzStale?: boolean;
   /** 名前の本数で量を出した飲み物で、1 本あたりが安すぎる（本数の読み違い）。S/A に置かず B まで */
   packOdd?: boolean;
+  /** 服・バッグ・靴で、表示の値段で買えるサイズ・色違いが、値段の分かる物の半分に満たない（一部サイズだけの値下げ）。S/A に置かず B まで */
+  sizeOdd?: boolean;
+}
+
+// 一部サイズのみ（服・バッグ・靴のサイズ・色違いの値段。調べるのは src/node/sizeCheck.ts）
+/** 表示の値段のこの倍まで「同じ値段で買える」とみなす */
+export const SIZE_NEAR = 1.1;
+export interface SizeJudge { priced: number; ok: number; partial: boolean }
+/** price = 表示の値段。prices = 見た子の今の値段（0 は売っていない・不明）。兄弟に値段が 1 つも無ければ partial にしない */
+export function judgeSizes(price: number, prices: number[]): SizeJudge {
+  const live = prices.filter((p) => p > 0);
+  const ok = live.filter((p) => p <= price * SIZE_NEAR).length;
+  return { priced: live.length, ok, partial: live.length >= 2 && ok * 2 < live.length };
+}
+
+/** 保存した結果から「一部サイズのみ」か（maxAge 秒より古い結果は使わない） */
+export function sizeOddOf(r: { priced?: number | null; ok?: number | null; at?: number | null }, now: number, maxAge = 48 * 3600): boolean {
+  if (!r.at || now - r.at > maxAge || !r.priced) return false;
+  return r.priced >= 2 && (r.ok ?? 0) * 2 < r.priced;
 }
 
 /** Amazon の価格（Keepa の最終更新）がこれより古ければ、S に置かない（カードは「確認中」） */
@@ -441,7 +460,7 @@ export function strongOf(it: Pick<Scored, 'm' | 'shops' | 'resale'>, cfg: Scorin
  *  - S は価格履歴があり、2 店以上で比べられた物だけ（それ以外は最高 A）
  *  - 普段の価格が相場基準で、1 店だけの物は最高 B（1 店の値段との差は値下げの裏付けにならない）
  */
-export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm' | 'strong' | 'soloS' | 'fashion' | 'amzOnly' | 'amzStale' | 'packOdd'> & { reviews?: number }, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
+export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm' | 'strong' | 'soloS' | 'fashion' | 'amzOnly' | 'amzStale' | 'packOdd' | 'sizeOdd'> & { reviews?: number }, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
   if (t === 'T' || t === 'C') return t;
   // 服・バッグ・靴で根拠が Amazon だけ・大きな割引：出品者の「参考価格」や一時的な高値で割引が膨らみやすいので、Amazon 本体が売る品でなければ B まで
   if (it.fashion && it.amzOnly && it.m.real >= cfg.strong.fashionAmzReal && !it.m.ev?.body && (t === 'S' || t === 'A')) return 'B';
@@ -450,6 +469,8 @@ export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'sho
   if ((it.virtual || it.accessory) && (t === 'S' || t === 'A')) return 'B';
   // まとめ売り飲料で 1 本あたりが安すぎる：本数の読み違いの疑い（「48本」と書いて 24 本の値段など）
   if (it.packOdd && (t === 'S' || t === 'A')) return 'B';
+  // 一部のサイズ・色だけが安い（ほかの多くは高い・売っていない）：その品の値下げとは言いにくい
+  if (it.sizeOdd && (t === 'S' || t === 'A')) return 'B';
   if (it.reviews !== undefined && it.reviews < cfg.tier.minReviews && (t === 'S' || t === 'A')) return 'B';
   if (cfg.weak.marketSoloB !== false && it.m.usualSrc === 'market' && (it.shops ?? 1) <= 1 && (t === 'S' || t === 'A')) return 'B';
   // 1 店の品は A まで。ただし soloS（十分な履歴・売れていた値段・レビューと評価・服などの大きな割引の追加条件）を満たせば S の候補
