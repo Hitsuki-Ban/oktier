@@ -470,7 +470,8 @@ describe('案 A：相場基準・1 店は B まで、定価で売る品の相場
   });
 });
 
-import { capTier } from '../src/engine/scoring';
+import { capTier, judgeSizes, sizeOddOf } from '../src/engine/scoring';
+import { pickSiblings } from '../src/domains/shopping/sizes';
 describe('Keepa の履歴が十分な 1 店の品', () => {
   const m = { usual: 1000, usualSrc: 'history', low: 0, high: 0, histDays: 120, real: 0.3, D: 95, Q: 80, P: 60, trap: null, trend: '' } as Metrics;
   it('strong でも 1 店なら A まで（S は 2 店以上）', () => {
@@ -676,5 +677,56 @@ describe('まとめ売り飲料の 1 本あたりが安すぎる品（12/5）', 
     expect(c.ct).toBeUndefined();
     expect(c.q).toBeUndefined();
     expect(c.n).toBe('アサヒ スーパードライ');
+  });
+});
+
+describe('一部サイズのみ（服・バッグ・靴、12/6）', () => {
+  const m = { usual: 15000, usualSrc: 'history', low: 6000, high: 16000, histDays: 120, real: 0.6, D: 90, Q: 80, P: 60, trap: null, trend: '' } as unknown as Metrics;
+  it('表示の値段の 1.1 倍以内で買える子が、値段の分かる子の半分に満たなければ一部サイズのみ', () => {
+    expect(judgeSizes(5963, [5963, 15290, 14800, 0, 0])).toEqual({ priced: 3, ok: 1, partial: true });
+    // ちょうど半分は印を付けない
+    expect(judgeSizes(5000, [5000, 5400, 9000, 9000]).partial).toBe(false);
+    // 兄弟に値段が無い（在庫なし・不明）なら今のまま
+    expect(judgeSizes(5963, [5963, 0, 0, 0]).partial).toBe(false);
+    expect(judgeSizes(5963, []).partial).toBe(false);
+    // 4 色とも同じ値段
+    expect(judgeSizes(2490, [2490, 2490, 2490, 2490]).partial).toBe(false);
+  });
+  it('保存した結果は 48 時間まで使う', () => {
+    expect(sizeOddOf({ priced: 5, ok: 1, at: 1000 }, 1000 + 47 * 3600)).toBe(true);
+    expect(sizeOddOf({ priced: 5, ok: 1, at: 1000 }, 1000 + 49 * 3600)).toBe(false);
+    expect(sizeOddOf({ priced: null, ok: null, at: null }, 1000)).toBe(false);
+  });
+  it('S/A に置かず B、カードに ps', () => {
+    expect(capTier('S', { m, shops: 2, sizeOdd: true })).toBe('B');
+    expect(capTier('A', { m, shops: 2, sizeOdd: true })).toBe('B');
+    expect(capTier('B', { m, shops: 2, sizeOdd: true })).toBe('B');
+    const card = { id: 1, n: 'スニーカー', sh: [{ k: 'a', p: 5963 }, { k: 'y', p: 6100 }] };
+    const row = { id: 1, genre: '靴', metrics: JSON.stringify(m), card: JSON.stringify(card), ai: null, ser: null, reviews: 100, votes: 0, shops: 2, fashion: true };
+    const on = JSON.parse(bt([{ ...row, sizeOdd: true }], null, 1)).items[0];
+    expect(on.c.ps).toBe(1);
+    expect('SA'.includes(on.t)).toBe(false);
+    expect(JSON.parse(bt([row], null, 1)).items[0].c.ps).toBeUndefined();
+  });
+  it('兄弟は同じ色のサイズ違いを先に、多ければ端から端まで間引く', () => {
+    const k = (asin: string, size: string, color: string) => ({ asin, attrs: [{ dimension: 'サイズ', value: size }, { dimension: 'カラー', value: color }] });
+    const kids = [k('OWN', '26', '黒'), ...Array.from({ length: 12 }, (_, i) => k(`B${i}`, String(22 + i / 2), '黒')), k('W1', '26', '白'), k('W2', '27', '白')];
+    const s = pickSiblings('OWN', kids, 9);
+    expect(s).toHaveLength(9);
+    expect(s[0]).toBe('B0');
+    expect(s[8]).toBe('B11');
+    expect(s.some((a) => a.startsWith('W'))).toBe(false);
+    expect(pickSiblings('OWN', [kids[0], kids[1], kids[13]], 9)).toEqual(['B0', 'W1']);
+    expect(pickSiblings('X', [], 9)).toEqual([]);
+  });
+});
+describe('同じ名前と値段の別 ASIN（12/6）', () => {
+  it('元の商品名と店ごとの値段が同じ別 ASIN は 1 枚（レビューの多い方）', () => {
+    const c = (id: number, asin: string, p = 5940) => JSON.stringify({ id, n: 'SUPERGA', on: '3750 LEGGERA', sh: [{ k: 'a', p, u: `https://www.amazon.co.jp/dp/${asin}` }] });
+    const rows = [{ id: 3025, card: c(3025, 'B0F1MBWFG6'), reviews: 5 }, { id: 3032, card: c(3032, 'B0F1MB82YY'), reviews: 9 }];
+    expect(dedupeRows(rows).rows.map((r) => r.id)).toEqual([3032]);
+    expect(dedupeRows(rows, { twins: false }).rows).toHaveLength(2);
+    // 値段が違えば別
+    expect(dedupeRows([rows[0], { id: 3032, card: c(3032, 'B0F1MB82YY', 6200), reviews: 9 }]).rows).toHaveLength(2);
   });
 });
