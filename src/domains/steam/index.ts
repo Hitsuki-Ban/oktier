@@ -1,0 +1,153 @@
+// ゲームセールのドメイン（Steam だけ。日本のストア：cc=JP・日本円・日本語）。エンジンの Domain を実装する。
+// 候補：セール中（スペシャル）を全ページなめ、レビュー minReviews 件以上を、レビュー数の多い順に maxGames 本。
+// 価格・評価：候補をなめたときの検索の行（円の値段・定価・割引率・好評率・レビュー数）をそのまま使う。
+// 検索に出てこなかった品（セールが終わった品など）だけ、appdetails（price_overview）と appreviews（query_summary）で取る。
+import { getJson, sleep } from '../../lib/http';
+import type { Candidate, Collected, Domain, SellerBest } from '../../engine/types';
+import { appdetailsUrl, parseSearchHtml, reviewsUrl, searchUrl, type PriceOverview, type ReviewSummary, type SearchRow } from './api';
+
+export interface SteamConfig {
+  /** 候補にする本数（レビュー数の多い順） */
+  maxGames?: number;
+  /** 候補にするレビュー数の下限 */
+  minReviews?: number;
+  /** 検索をなめるページ数の上限（1 ページ 100 本） */
+  maxPages?: number;
+  /** Steam を続けて呼ぶときの間（ミリ秒）。appdetails の目安は 5 分 200 回 */
+  gapMs?: number;
+  /** 検索の行を使う時間（秒）。これより古ければ appdetails で取り直す */
+  rowTtl?: number;
+}
+
+export const STEAM_GENRE = 'specials';
+const JST = 9 * 3600;
+
+export const appidOf = (key: string): number | undefined => { const m = key.match(/^steam:(\d+)$/); return m ? Number(m[1]) : undefined; };
+export const storeUrl = (appid: number) => `https://store.steampowered.com/app/${appid}/`;
+
+/** 検索の画像（カプセル）の URL から、同じ置き場所のヘッダー画像（460×215）の URL を作る */
+export function headerOf(appid: number, capsule?: string): string {
+  const m = capsule?.match(/^(https:\/\/[^?]+\/)capsule_[^/?]+\.jpg/);
+  return m ? `${m[1]}header.jpg` : `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg`;
+}
+
+/** 「2026年9月21日」→ その日の 0 時（JST）の UNIX 秒。読めなければ undefined */
+export function releasedAt(s: string | undefined): number | undefined {
+  const m = s?.match(/(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日/);
+  return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 1000 - JST : undefined;
+}
+
+/** セールの名前（Valve の公式の名前に見えないよう、季節と「Steam のセール」だけにする） */
+export function steamSaleName(_source: string | null, start: number): string {
+  const mo = new Date((start + JST) * 1000).getUTCMonth() + 1;
+  if (mo === 12 || mo === 1) return 'Steam 冬のセール';
+  if (mo === 6 || mo === 7) return 'Steam 夏のセール';
+  if (mo === 3) return 'Steam 春のセール';
+  if (mo === 9 || mo === 10 || mo === 11) return 'Steam 秋のセール';
+  return 'Steam のセール';
+}
+
+export const steamUsage = { search: 0, details: 0, reviews: 0, failed: 0 };
+
+export function createSteamDomain(c: SteamConfig = {}): Domain {
+  const maxGames = c.maxGames ?? 3000;
+  const minReviews = c.minReviews ?? 100;
+  const maxPages = c.maxPages ?? 120;
+  const gap = c.gapMs ?? 1500;
+  const ttl = c.rowTtl ?? 2 * 3600;
+  /** この回に検索で見た行（appid → 行と見た時刻） */
+  const rows = new Map<number, SearchRow & { at: number }>();
+  let last = 0;
+  const pace = async () => { const w = last + gap - Date.now(); if (w > 0) await sleep(w); last = Date.now(); };
+  const now = () => Math.floor(Date.now() / 1000);
+
+  async function scan(): Promise<SearchRow[]> {
+    const out: SearchRow[] = [];
+    for (let p = 0; p < maxPages; p++) {
+      await pace();
+      steamUsage.search++;
+      const j = await getJson<{ total_count?: number; results_html?: string }>('Steam', searchUrl(p * 100, 100), {}, { timeoutMs: 20000, retries: 2 });
+      const got = parseSearchHtml(j.results_html ?? '');
+      out.push(...got);
+      if (!got.length || (p + 1) * 100 >= (j.total_count ?? 0)) break;
+    }
+    return out;
+  }
+
+  async function priceOf(appid: number): Promise<PriceOverview | undefined> {
+    await pace();
+    steamUsage.details++;
+    const j = await getJson<Record<string, { success: boolean; data?: { price_overview?: PriceOverview } | [] }>>('Steam', appdetailsUrl([appid]), {}, { timeoutMs: 15000, retries: 2 });
+    const d = j[String(appid)]?.data;
+    return d && !Array.isArray(d) ? d.price_overview : undefined;
+  }
+
+  async function reviewsOf(appid: number): Promise<ReviewSummary | undefined> {
+    await pace();
+    steamUsage.reviews++;
+    return (await getJson<{ query_summary?: ReviewSummary }>('Steam', reviewsUrl(appid), {}, { timeoutMs: 15000, retries: 2 })).query_summary;
+  }
+
+  return {
+    id: 'steam',
+    genres: [{ id: STEAM_GENRE, name: 'セール中', broad: true }],
+    canDiscover: true,
+    canCollect: true,
+    scoring: { quality: { priorMean: 75, priorWeight: 200, floor: 60, span: 35 } },
+
+    async discover(genreId: string): Promise<Candidate[]> {
+      if (genreId !== STEAM_GENRE) return [];
+      const at = now();
+      const all = await scan();
+      const seen = new Set<number>();
+      const picked = all
+        .filter((r) => (r.reviewN ?? 0) >= minReviews && r.final !== undefined && !seen.has(r.appid) && seen.add(r.appid))
+        .sort((a, b) => (b.reviewN ?? 0) - (a.reviewN ?? 0))
+        .slice(0, maxGames);
+      for (const r of picked) rows.set(r.appid, { ...r, at });
+      return picked.map((r) => ({ code: `steam:${r.appid}`, title: r.name, price: r.final!, genreId: STEAM_GENRE }));
+    },
+
+    async resolve(cand: Candidate) {
+      return appidOf(cand.code) ? { key: cand.code, title: cand.title } : undefined;
+    },
+
+    async collect(key: string): Promise<Collected> {
+      const appid = appidOf(key);
+      if (!appid) return { sellers: [], reviews: 0, periods: [] };
+      let r = rows.get(appid);
+      if (r && now() - r.at > ttl) r = undefined;
+      let price: number | undefined, original: number | undefined, pct: number | undefined, n: number | undefined, title: string | undefined;
+      if (r) {
+        price = r.final; original = r.original ?? r.final; pct = r.reviewPct; n = r.reviewN; title = r.name;
+      } else {
+        // 検索に出てこなかった品（セールが終わったなど）：価格と評価を個別に取る
+        try {
+          const po = await priceOf(appid);
+          if (po?.currency === 'JPY') { price = Math.round(po.final / 100); original = Math.round(po.initial / 100); }
+          const q = await reviewsOf(appid);
+          if (q?.total_reviews) { n = q.total_reviews; pct = Math.round(((q.total_positive ?? 0) / q.total_reviews) * 100); }
+        } catch (e) { steamUsage.failed++; throw e; }
+      }
+      if (!price) return { sellers: [], reviews: n ?? 0, periods: [] };
+      const seller: SellerBest = {
+        seller: 'steam', label: 'Steam', price, points: 0, ship: 0, shipKnown: true, url: storeUrl(appid),
+        listPrice: original, regularPrice: original, rating: pct, reviews: n, offersN: 1, at: r?.at ?? now()
+      };
+      return {
+        sellers: [seller],
+        regular: original,
+        listPrice: original,
+        rating: pct,
+        reviews: n ?? 0,
+        title,
+        image: headerOf(appid, r?.img),
+        rootGenre: 'ゲーム',
+        periods: []
+      };
+    },
+
+    saleName: steamSaleName,
+    usage: () => ({ steam: { ...steamUsage } })
+  };
+}
