@@ -1,0 +1,59 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseSearchHtml } from '../src/domains/steam/api';
+import { createSteamDomain, headerOf, releasedAt, steamSaleName } from '../src/domains/steam';
+
+// 検索の行（12/8 の probe で見た形に合わせた例）
+const row = (appid: number, name: string, disc: number, fin: string, orig: string, pct: number, n: string) => `<a href="https://store.steampowered.com/app/${appid}/x/?snr=1" data-ds-appid="${appid}" data-ds-itemkey="App_${appid}" class="search_result_row ds_collapse_flag ">
+<div class="search_capsule"><img src="https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/abc123/capsule_231x87.jpg?t=1" ></div>
+<div class="responsive_search_name_combined"><div class="search_name ellipsis"><span class="title">${name}</span></div>
+<div class="search_released responsive_secondrow">2022年11月9日</div>
+<div class="search_reviewscore responsive_secondrow"><span class="search_review_summary positive" data-tooltip-html="圧倒的に好評&lt;br&gt;このゲームのユーザーレビュー ${n} 件のうち ${pct}% が好評です"></span></div>
+<div class="search_price_discount_combined responsive_secondrow" data-price-final="${Number(fin.replace(/\D/g, '')) * 100}"><div class="discount_block search_discount_block" data-price-final="${Number(fin.replace(/\D/g, '')) * 100}" data-bundlediscount="0" data-discount="${disc}"><div class="discount_pct">-${disc}%</div><div class="discount_prices"><div class="discount_original_price">${orig}</div><div class="discount_final_price">${fin}</div></div></div></div></div></a>`;
+
+describe('Steam の検索の行を読む', () => {
+  it('名前・割引率・円の値段・定価・発売日・好評率・レビュー数', () => {
+    const rs = parseSearchHtml(row(2070550, 'A Castle Full of Cats', 60, '¥ 188', '¥ 470', 99, '4,125') + '<a href="https://store.steampowered.com/bundle/1/x/" data-ds-bundleid="1"><span class="title">Bundle</span></a>');
+    expect(rs).toHaveLength(1);
+    expect(rs[0]).toMatchObject({ appid: 2070550, name: 'A Castle Full of Cats', discount: 60, final: 188, original: 470, released: '2022年11月9日', reviewPct: 99, reviewN: 4125, reviewDesc: '圧倒的に好評' });
+  });
+  it('ヘッダー画像はカプセルと同じ置き場所。発売日は JST の 0 時。セールの名前は季節だけ', () => {
+    expect(headerOf(1, 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1/abc/capsule_231x87.jpg?t=2')).toBe('https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1/abc/header.jpg');
+    expect(headerOf(1)).toContain('/apps/1/header.jpg');
+    expect(releasedAt('2026年9月21日')).toBe(Date.parse('2026-09-21T00:00:00+09:00') / 1000);
+    expect(releasedAt('近日登場')).toBeUndefined();
+    expect(steamSaleName(null, Date.parse('2026-12-18T03:00:00+09:00') / 1000)).toBe('Steam 冬のセール');
+  });
+});
+
+describe('Steam のドメイン', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('全ページをなめ、レビュー 100 件以上をレビュー数の多い順に。価格・評価は検索の行から（ほかは呼ばない）', async () => {
+    const urls: string[] = [];
+    const page = (start: number) => start === 0
+      ? [row(10, 'A', 50, '¥ 500', '¥ 1,000', 90, '250'), row(20, 'B', 75, '¥ 250', '¥ 1,000', 95, '9,000'), row(30, 'C', 50, '¥ 100', '¥ 200', 80, '99')].join('')
+      : row(40, 'D', 20, '¥ 800', '¥ 1,000', 70, '1,200');
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => {
+      urls.push(String(u));
+      const start = Number(new URL(String(u)).searchParams.get('start'));
+      return new Response(JSON.stringify({ success: 1, total_count: 150, results_html: page(start) }));
+    }));
+    const d = createSteamDomain({ gapMs: 0 });
+    const cands = await d.discover('specials');
+    expect(urls).toHaveLength(2);
+    expect(urls[0]).toContain('cc=JP');
+    expect(cands.map((c) => c.code)).toEqual(['steam:20', 'steam:40', 'steam:10']);
+    const col = await d.collect('steam:20');
+    expect(urls).toHaveLength(2);
+    expect(col.sellers[0]).toMatchObject({ seller: 'steam', price: 250, listPrice: 1000, rating: 95, reviews: 9000, url: 'https://store.steampowered.com/app/20/' });
+    expect(col.regular).toBe(1000);
+    expect(col.image).toContain('/apps/20/abc123/header.jpg');
+  });
+  it('検索に出てこなかった品は appdetails（円は 100 倍）と appreviews で取る', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => {
+      if (String(u).includes('appdetails')) return new Response(JSON.stringify({ 99: { success: true, data: { price_overview: { currency: 'JPY', initial: 198000, final: 198000, discount_percent: 0 } } } }));
+      return new Response(JSON.stringify({ success: 1, query_summary: { total_positive: 900, total_negative: 100, total_reviews: 1000 } }));
+    }));
+    const col = await createSteamDomain({ gapMs: 0 }).collect('steam:99');
+    expect(col.sellers[0]).toMatchObject({ price: 1980, listPrice: 1980, rating: 90, reviews: 1000 });
+  });
+});
