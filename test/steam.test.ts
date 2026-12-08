@@ -87,3 +87,10 @@ describe('Steam の個別取得で JSON が返らないとき', () => {
     await expect(d.collect('steam:2')).rejects.toThrow('個別取得の上限');
   });
 });
+
+describe('roundReviews', () => {
+  it('画面の細かさに丸める', async () => {
+    const { roundReviews } = await import('../src/domains/steam');
+    expect([undefined, 57, 345, 999, 1234, 56789, 123456].map(roundReviews)).toEqual([undefined, 57, 350, 1000, 1200, 57000, 120000]);
+  });
+});

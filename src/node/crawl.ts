@@ -955,6 +955,7 @@ async function main() {
   let written = 0;
   const today = () => new Date().toISOString().slice(0, 10); // D1 の無料枠は UTC の 0 時に戻る
   const skipped = { same: 0, marked: 0 };
+  let stopped = false;
   const flush = async (label: string) => {
     // legacy は前のやり方（変わった行はすべて書く）
     const changes = env.REFRESH_MODE === 'priority' ? db.takeChanges({ markMaxAge: MARK_MAX_AGE }) : db.takeChanges({ keepAll: true });
@@ -971,7 +972,10 @@ async function main() {
       log(`書き戻し（${label}、dry なので送らない）: ${changes.length} 行 ${JSON.stringify(byTable)}${skip}、${packs.length} 回分 ${bytes} バイト`);
       return;
     }
-    for (const sql of packs) {
+    // D1_STOP_MID='1'（ゲーム版）：送っている途中でも今日の上限を越えたら、残りは送らない（次の回が本番を読み直して拾う）
+    const stopMid = e.D1_STOP_MID === '1';
+    for (const [i, sql] of packs.entries()) {
+      if (stopMid && counter.add(today(), 0).n + n >= budget) { log(`今日の D1 書き込みが上限に達したので、残り ${packs.length - i} 回分を送らない`); stopped = true; break; }
       const res = await d1Query(cf, sql);
       n += res.reduce((a, x) => a + (x.meta.rows_written ?? 0), 0);
     }
@@ -1023,7 +1027,7 @@ async function main() {
         const t = kv.puts.get('tiers');
         if (t && !dry) { await kvPut(cf, 'tiers', t); log(`KV tiers（途中）: ${t.length} バイト`); }
       }
-      if (counter.add(today(), 0).n >= budget) { log('今日の D1 書き込みが上限に近いので巡回を止める'); break; }
+      if (stopped || counter.add(today(), 0).n >= budget) { log('今日の D1 書き込みが上限に近いので巡回を止める'); break; }
     }
     q.items.length = 0; // 時間切れで残った分は次の回が拾う
   } else if (mode === 'crawl') {
