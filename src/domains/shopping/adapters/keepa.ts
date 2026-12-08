@@ -1,5 +1,6 @@
 // Keepa（Amazon.co.jp の現在価格と過去の価格履歴）。KEEPA_API_KEY が入ったときだけ有効。
-// 1 商品 1 回の /product 呼び出しで、現在価格・参考価格・過去 120 日の履歴をまとめて取る（基本 1 トークン）。
+// 1 商品 1 回の /product 呼び出しで、現在価格・参考価格・全期間の価格履歴をまとめて取る（基本 1 トークン。days を付けても付けなくても同じ）。
+// 採点に使う過去の価格は今まで通り直近 120 日（keepaDaily）。全期間からは長期の要約（keepaLong：1 年の最安など、表示だけ）を作る。
 // トークンが足りないときは呼ばずに空を返し、Yahoo!（・楽天）だけで続ける。
 // 注意：実キーでの動作確認はまだ。最初に動かすとき応答の形（csv の並び、円単位の価格）を確かめること。
 import { ApiError, getJson } from '../../../lib/http';
@@ -155,6 +156,59 @@ export function keepaDaily(p: KeepaProduct, now: number, days = HISTORY_DAYS): P
   return out;
 }
 
+/**
+ * 長期の価格の要約（採点には使わない。カードの「1年の最安」と「1年で最安」の印）。日付は JST の yyyymmdd、月は yyyymm。
+ * 日ごとの価格は keepaDaily と同じ作り方で、本体（csv[0]）を主に、出品者は裏付けのある日（sellerOk）だけ使う（drop・weak は除く）。
+ * 取得時刻など毎回変わる値は入れない（内容が同じなら products の行を書き直さないため）
+ */
+export interface LongSummary {
+  /** 直近 365 日（今日を除く）：最安・その日（最安が何日かあれば最後の日）・価格のあった日数・最安の 1.03 倍以内の日数・中央値 */
+  y1?: { lo: number; d: number; n: number; near: number; med: number };
+  /** 全期間：最安・その日・価格のあった最初の日 */
+  all?: { lo: number; d: number; first: number };
+  /** 月ごとの最安（m0 の月から順に。価格の無い月は 0）。最大 LONG_MONTHS か月 */
+  m0?: number;
+  m?: number[];
+}
+export const LONG_MONTHS = 60;
+export const LONG_NEAR = 1.03;
+const ymd = (day: number) => { const x = new Date(day * DAY * 1000); return x.getUTCFullYear() * 10000 + (x.getUTCMonth() + 1) * 100 + x.getUTCDate(); };
+
+export function keepaLong(p: KeepaProduct, now: number): LongSummary | undefined {
+  const today = Math.floor((now + JST) / DAY);
+  // 履歴の最初の日（本体・出品者のどちらか早い方）から今日の前日まで
+  const starts = [p.csv?.[0], p.csv?.[1]].filter((s): s is number[] => !!s && s.length >= 2).map((s) => Math.floor((keepaMinToUnix(s[0]) + JST) / DAY));
+  if (!starts.length) return undefined;
+  const span = today - Math.min(...starts);
+  if (span <= 0) return undefined;
+  const days = keepaDaily(p, now, span)
+    .filter(([, v, src = PAST.own]) => v > 0 && (src === PAST.own || src === PAST.sellerOk))
+    .map(([t, v]) => [Math.floor((t + JST) / DAY), v] as [number, number]);
+  if (!days.length) return undefined;
+  const lowOf = (xs: [number, number][]) => xs.reduce((b, x) => (x[1] <= b[1] ? x : b));
+  const out: LongSummary = {};
+  const y = days.filter(([d]) => d >= today - 365);
+  if (y.length) {
+    const [d, lo] = lowOf(y);
+    const sorted = y.map(([, v]) => v).sort((a, b) => a - b);
+    const mid = sorted.length >> 1;
+    const med = sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+    out.y1 = { lo, d: ymd(d), n: y.length, near: y.filter(([, v]) => v <= lo * LONG_NEAR).length, med };
+  }
+  const [ad, alo] = lowOf(days);
+  out.all = { lo: alo, d: ymd(ad), first: ymd(days[0][0]) };
+  // 月ごとの最安：直近 LONG_MONTHS か月（今月を含む）。最初の価格のある月から
+  const ym = (d: number) => Math.floor(ymd(d) / 100);
+  const idx = (v: number) => Math.floor(v / 100) * 12 + (v % 100) - 1;
+  const last = idx(ym(today - 1));
+  const first = Math.max(idx(ym(days[0][0])), last - LONG_MONTHS + 1);
+  const m = new Array<number>(last - first + 1).fill(0);
+  for (const [d, v] of days) { const i = idx(ym(d)) - first; if (i >= 0 && (!m[i] || v < m[i])) m[i] = v; }
+  out.m0 = Math.floor(first / 12) * 100 + (first % 12) + 1;
+  out.m = m;
+  return out;
+}
+
 /** 売れた形跡（売れ筋順位の下がった回数）とレビュー数（rating=1 のときだけ csv[17] が来る）。追加のトークンはかからない */
 export function keepaEvidence(p: KeepaProduct): AmzStats {
   const s = p.stats ?? {};
@@ -278,11 +332,26 @@ export class KeepaAdapter implements ShopAdapter {
     });
   }
 
+  /** 確かめる用：同じ JAN を days を付けて（または付けずに全期間で）1 回呼び、使ったトークン・応答の大きさ・時間を返す */
+  async probeHistory(jan: string, days?: number): Promise<{ tokens: number; bytes: number; ms: number; left?: number; rate?: number; product?: KeepaProduct }> {
+    const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), code: jan, stats: '90', history: '1' });
+    if (days) q.set('days', String(days));
+    const t0 = Date.now();
+    const res = await fetch(`${this.url}?${q}`);
+    const text = await res.text();
+    const ms = Date.now() - t0;
+    if (!res.ok) throw new ApiError('Keepa', res.status, `HTTP ${res.status}`);
+    const data = JSON.parse(text) as KeepaResp;
+    usage.keepa.calls++;
+    if (typeof data.tokensConsumed === 'number') usage.keepa.consumed += data.tokensConsumed;
+    return { tokens: data.tokensConsumed ?? -1, bytes: text.length, ms, left: data.tokensLeft, rate: data.refillRate, product: data.products?.[0] };
+  }
+
   private async product(jan: string, rating = false): Promise<KeepaProduct | undefined> {
     const missed = await this.misses?.checkedAt(jan).catch(() => null);
     if (missed && missed > Date.now() / 1000 - this.missDays * 86400) return undefined; // 最近 Amazon に無かった
     if ((await this.available()) < this.reserve) return undefined; // トークン切れ：今回は Amazon を飛ばす
-    const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), code: jan, stats: '90', history: '1', days: String(HISTORY_DAYS) });
+    const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), code: jan, stats: '90', history: '1' });
     if (this.withRating || rating) q.set('rating', '1');
     const data = await this.call<KeepaResp>(`${this.url}?${q}`);
     const p = data.products?.[0];
@@ -293,7 +362,9 @@ export class KeepaAdapter implements ShopAdapter {
   async offersByJan(jan: string, opts: { rating?: boolean } = {}): Promise<Offer[]> {
     const p = await this.product(jan, opts.rating);
     if (!p?.asin) return [];
-    const past = keepaDaily(p, Math.floor(Date.now() / 1000));
+    const nowS = Math.floor(Date.now() / 1000);
+    const past = keepaDaily(p, nowS, HISTORY_DAYS);
+    const long = keepaLong(p, nowS);
     // 今の価格も本体を主に使う。本体が無く出品者価格だけのときは、参考価格の 1.2 倍以内か出品者が複数なら使い、
     // どちらも無ければ weak（Yahoo! の相場の 1.2 倍以内でなければ比べない・カードにも出さない）
     const own = p.stats?.current?.[0] && p.stats.current[0] > 0 ? p.stats.current[0] : lastValue(p.csv?.[0]);
@@ -317,6 +388,7 @@ export class KeepaAdapter implements ShopAdapter {
       detail: keepaDetail(p),
       jan,
       past,
+      ...(long ? { long } : {}),
       amz: { ...keepaEvidence(p), ...(own ? { body: true } : {}) },
       // 入数が 2 以上なら、まとめ売りとして別に比べる（-1 や 0 は不明）
       ...(p.lastUpdate && p.lastUpdate > 0 ? { at: keepaMinToUnix(p.lastUpdate) } : {}),

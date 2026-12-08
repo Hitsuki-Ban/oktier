@@ -61,6 +61,10 @@ export const JA = {
   'rec.first': '記録開始以来最安',
   'rec.days': '{days}日ぶり最安',
 
+  // Amazon の長期の価格（カードの y1・yl。表示だけ）
+  'long.y1': 'Amazon の1年の最安 {price}（{month}月）',
+  'long.y1low': '1年で最安',
+
   // 順位（カードの rk）
   'rank': '{genre} {rank}位',
 

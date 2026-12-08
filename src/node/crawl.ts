@@ -21,7 +21,9 @@ import { windows } from '../engine/sale';
 import { dayIndex } from '../engine/time';
 import { scoringOf } from '../domain';
 import { d1Bookmark, d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
-import { LocalD1, LocalKV, LocalQueue, packSql } from './localD1';
+import { LocalD1, LocalKV, LocalQueue, longShownSame, packSql } from './localD1';
+import { KeepaAdapter, keepaDaily, keepaLong } from '../domains/shopping/adapters/keepa';
+import { applyLong } from '../engine/tiers';
 import { sizeCandidates, sizeCheck } from './sizeCheck';
 
 const log = (msg: string) => console.log(redact(msg));
@@ -99,7 +101,7 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe', 'steamprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe', 'longprobe', 'steamprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   if (mode === 'steamprobe') {
@@ -248,6 +250,111 @@ async function main() {
     return;
   }
 
+  if (mode === 'longprobe') {
+    // 確かめる用（書かない）：Amazon の品 10 件を、days=120 と全期間（days なし）で 1 回ずつ呼び、使ったトークン・応答の大きさ・時間を比べる。
+    // 1 件でもトークンが増えたら、そこで止める
+    const L = (x: string) => console.log(`LONG|${redact(x)}`);
+    if (!e.KEEPA_API_KEY) { L('KEEPA_API_KEY がありません'); return; }
+    const k = new KeepaAdapter(e.KEEPA_API_KEY);
+    if (e.LONG_PROBE_SET !== 'ten') {
+      // 一覧に出ている品を全期間で 1 回ずつ取り、長期の要約を作って、今のカードに当てる（書かない）。
+      // Keepa の残りが floor を割りそうなら補充を待つ（巡回の分を食わないように）
+      const floor = Number(e.LONG_PROBE_FLOOR ?? 300);
+      const until = started + Number(e.LONG_PROBE_MINUTES ?? 50) * 60_000;
+      const tiers = JSON.parse((await kvGet(cf, 'tiers')) ?? '{"items":[]}') as { items: { t: string; c: Record<string, unknown> & { id: number; n?: string; sh?: { k: string; p: number; pt: number; s: number }[]; rec?: string } }[] };
+      const keyOf = new Map((db.db.prepare('SELECT id, item_key FROM products').all() as { id: number; item_key: string }[]).map((r) => [r.id, r.item_key]));
+      const today = dayIndex(now);
+      let left = Infinity, rate = 0, used = 0, calls = 0, noProd = 0, hasAmz = 0, withLong = 0, changed = 0;
+      const sizes: number[] = [];
+      const yl: string[] = [], recx: string[] = [];
+      const at = (s: string) => Math.floor(Date.parse(`${s}T12:00:00+09:00`) / 1000);
+      const PAIRS: [string, number, number][] = [['11/10→11/11', at('2026-11-10'), at('2026-11-11')], ['11/20→11/21', at('2026-11-20'), at('2026-11-21')]];
+      const pairs: Record<string, { n: number; any: number; shown: number; extra: number; f: Record<string, number> }> = {};
+      const recCnt: Record<string, number> = {};
+      const recBefore: Record<string, number> = {};
+      const yen = (n: number) => `¥${n.toLocaleString('ja-JP')}`;
+      const ymdS = (v: number) => `${Math.floor(v / 10000)}/${Math.floor(v / 100) % 100}/${v % 100}`;
+      for (const it of tiers.items) {
+        if (Date.now() > until) { L(`時間切れ（${calls} 件で止める）`); break; }
+        const c = it.c;
+        if (c.rec) recBefore[c.rec] = (recBefore[c.rec] ?? 0) + 1;
+        const amz = c.sh?.find((s) => s.k === 'a');
+        if (!amz) continue;
+        hasAmz++;
+        const key = keyOf.get(c.id);
+        if (!key) continue;
+        while (left < floor && rate > 0 && Date.now() < until) { const w = Math.ceil((floor + 20 - left) / rate) * 60_000; L(`Keepa の残り ${left}：${Math.round(w / 1000)} 秒待つ`); await new Promise((r) => setTimeout(r, w)); left += rate * (w / 60_000); }
+        const r = await k.probeHistory(key).catch((err) => { L(`#${c.id} 取得できない：${String(err).slice(0, 120)}`); return null; });
+        if (!r) continue;
+        calls++; used += Math.max(0, r.tokens); left = r.left ?? left; rate = r.rate ?? rate;
+        if (!r.product?.asin) { noProd++; continue; }
+        const lg = keepaLong(r.product, now);
+        if (!lg) continue;
+        withLong++;
+        const lj = JSON.stringify(lg);
+        sizes.push(lj.length);
+        if (JSON.stringify(keepaLong(r.product, now - 86400)) !== lj) changed++;
+        // セールの影響が無い日の組（前の日 → 次の日）で、項目ごとに変わった数と、書き直す（画面に使う値が変わった）数
+        for (const [k, a, b] of PAIRS) {
+          const x = keepaLong(r.product, a), y = keepaLong(r.product, b);
+          if (!x || !y) continue;
+          const c = (pairs[k] ??= { n: 0, any: 0, shown: 0, extra: 0, f: {} });
+          c.n++;
+          if (JSON.stringify(x) !== JSON.stringify(y)) c.any++;
+          const f = (name: string, u: unknown, v: unknown) => { if (JSON.stringify(u) !== JSON.stringify(v)) c.f[name] = (c.f[name] ?? 0) + 1; };
+          f('y1.lo', x.y1?.lo, y.y1?.lo); f('y1.d', x.y1?.d, y.y1?.d); f('y1.n', x.y1?.n, y.y1?.n); f('y1.n>=300', (x.y1?.n ?? 0) >= 300, (y.y1?.n ?? 0) >= 300);
+          f('y1.near', x.y1?.near, y.y1?.near); f('y1.med', x.y1?.med, y.y1?.med); f('all.lo', x.all?.lo, y.all?.lo); f('all.d', x.all?.d, y.all?.d); f('m', x.m, y.m);
+          if (!longShownSame(JSON.stringify(x), JSON.stringify(y))) {
+            c.shown++;
+            // 値段がその日に変わった品は、long が無くても行を書くので増えない。増えるのは値段が同じ日の分だけ
+            const day = (t: number) => { const ds = keepaDaily(r.product!, t + 86400, 2); return ds.at(-1)?.[1]; };
+            if (day(a) === day(b)) c.extra++;
+          }
+        }
+        const cc = JSON.parse(JSON.stringify(c)) as Record<string, unknown>;
+        applyLong(cc, lj, today);
+        if (cc.yl && yl.length < 10) yl.push(`#${c.id} ${it.t} ${(c.n ?? '').slice(0, 30)}｜Amazon の今 ${yen(amz.p)}｜1 年の最安 ${yen(lg.y1!.lo)}（${ymdS(lg.y1!.d)}）・価格のあった日 ${lg.y1!.n}・中央値 ${yen(lg.y1!.med)}${c.sh?.[0]?.k !== 'a' ? `｜カードの最安は ${c.sh?.[0]?.k} ${yen(c.sh![0].p)}` : ''}`);
+        if (cc.yl) recCnt.yl = (recCnt.yl ?? 0) + 1;
+        if (cc.recx) {
+          const rx = String(cc.recx);
+          recCnt[rx] = (recCnt[rx] ?? 0) + 1;
+          const s0 = c.sh![0];
+          if (recx.length < 5) recx.push(`#${c.id} ${it.t} ${(c.n ?? '').slice(0, 30)}｜${rx}｜今 ${yen(s0.p - s0.pt + s0.s)}（${s0.k}）｜全期間の最安 ${yen(lg.all!.lo)}（${ymdS(lg.all!.d)}）・1 年の最安 ${lg.y1 ? `${yen(lg.y1.lo)}（${ymdS(lg.y1.d)}）` : 'なし'}・最初の日 ${ymdS(lg.all!.first)}`);
+        }
+      }
+      sizes.sort((a, b) => a - b);
+      L(`一覧 ${tiers.items.length} 件、うち Amazon の出品あり ${hasAmz} 件。Keepa を ${calls} 回（${used} トークン、残り ${left}）。Amazon に無い ${noProd} 件`);
+      L(`long が入る ${withLong} 件、大きさ 中央値 ${sizes[sizes.length >> 1] ?? 0}・最大 ${sizes.at(-1) ?? 0} バイト`);
+      L(`long が毎日変わる割合：${changed}/${withLong} = ${withLong ? ((changed / withLong) * 100).toFixed(1) : '-'}%（昨日の時点で作った long と比べた）→ Amazon 付き約 4,260 件なら 1 日 +${withLong ? Math.round((4260 * changed) / withLong) : '-'} 行ほど`);
+      L(`今の記録の数（一覧全体）：${JSON.stringify(recBefore)}`);
+      L(`「1年で最安」${recCnt.yl ?? 0} 件、消える 史上最安 ${recCnt['史上最安'] ?? 0} 件・90日最安 ${recCnt['90日最安'] ?? 0} 件`);
+      for (const [k, c] of Object.entries(pairs)) {
+        const pc = (v: number) => `${((v / Math.max(1, c.n)) * 100).toFixed(1)}%`;
+        L(`ふだんの日 ${k}：${c.n} 件のうち long が変わる ${c.any}（${pc(c.any)}）・画面に使う値が変わる（書き直す）${c.shown}（${pc(c.shown)}）・うち値段が同じ日で増える分 ${c.extra}（${pc(c.extra)}）→ 4,260 件なら 1 日 +${Math.round((4260 * c.extra) / Math.max(1, c.n))} 行（値段が変わった日も含めた書き直しは +${Math.round((4260 * c.shown) / Math.max(1, c.n))} 行）`);
+        L(`  項目ごと：${Object.entries(c.f).sort((a, b) => b[1] - a[1]).map(([f, v]) => `${f} ${pc(v)}`).join('・')}`);
+      }
+      for (const x of yl) L(`  1年で最安 ${x}`);
+      for (const x of recx) L(`  消える記録 ${x}`);
+      return;
+    }
+    const rows = db.db.prepare(`SELECT id, item_key, title FROM products WHERE asin IS NOT NULL AND card LIKE '%amazon.co.jp/dp/%'
+      ORDER BY (id * 2654435761) % 1000003 LIMIT ?`).all(Number(e.LONG_PROBE_N ?? 10)) as { id: number; item_key: string; title: string }[];
+    const sum = { t120: 0, tAll: 0, b120: 0, bAll: 0, ms120: 0, msAll: 0 };
+    const sizes: number[] = [];
+    for (const r of rows) {
+      const a = await k.probeHistory(r.item_key, 120);
+      const b = await k.probeHistory(r.item_key);
+      sum.t120 += a.tokens; sum.tAll += b.tokens; sum.b120 += a.bytes; sum.bAll += b.bytes; sum.ms120 += a.ms; sum.msAll += b.ms;
+      const lg = b.product ? keepaLong(b.product, now) : undefined;
+      const lj = lg ? JSON.stringify(lg) : '';
+      if (lj) sizes.push(lj.length);
+      L(`#${r.id} ${r.title.slice(0, 30)}｜トークン 120日 ${a.tokens} / 全期間 ${b.tokens}｜応答 ${a.bytes} / ${b.bytes} バイト｜${a.ms} / ${b.ms} ms｜long ${lj.length} バイト ${lj.slice(0, 400)}`);
+      if (b.tokens > a.tokens) { L(`全期間でトークンが増えた（#${r.id}）ので止めます`); break; }
+    }
+    const med = sizes.sort((x, y) => x - y)[sizes.length >> 1] ?? 0;
+    L(`合計：トークン 120日 ${sum.t120} / 全期間 ${sum.tAll}｜応答 ${sum.b120} / ${sum.bAll} バイト｜時間 ${sum.ms120} / ${sum.msAll} ms｜long の大きさ 中央値 ${med}・最大 ${sizes.at(-1) ?? 0} バイト（${sizes.length} 件）`);
+    return;
+  }
   if (mode === 'sizeprobe') {
     // 確かめる用（書かない）：服・バッグ・靴の S/A 候補を全部、サイズ・色違いの値段で判定し、印が付く品と S/A から B に下がる品を出す。
     // Keepa の残りが SIZE_FLOOR を割りそうなら補充を待つ（巡回の分を食わないように）
@@ -945,6 +1052,16 @@ async function main() {
   for (const [k, v] of [...kv.puts].sort(([a], [b]) => Number(b === 'tiers_final') - Number(a === 'tiers_final'))) {
     if (!dry) await kvPut(cf, k, v);
     log(`KV ${k}: ${v.length} バイト${dry ? '（dry なので置かない）' : ''}`);
+  }
+  // 長期の要約（表示だけ）：一覧に 1 年の最安が付いた件数・「1年で最安」・食い違いで出さなかった記録
+  {
+    const tj = kv.puts.get('tiers');
+    if (tj) {
+      const its = (JSON.parse(tj) as { items?: { t: string; c: { n?: string; y1?: [number, number]; yl?: number; recx?: string; sh?: { p: number }[] } }[] }).items ?? [];
+      const yl = its.filter((x) => x.c.yl);
+      log(`長期の要約：一覧 ${its.length} 件のうち 1 年の最安あり ${its.filter((x) => x.c.y1).length}・「1年で最安」${yl.length}・記録を出さなかった 史上最安 ${its.filter((x) => x.c.recx === '史上最安').length}・90日最安 ${its.filter((x) => x.c.recx === '90日最安').length}`);
+      for (const x of yl.slice(0, 10)) log(`  1年で最安 ${x.t} ${(x.c.n ?? '').slice(0, 30)} ¥${x.c.sh?.[0]?.p}（1 年の最安 ¥${x.c.y1?.[0]}・${x.c.y1?.[1]}）`);
+    }
   }
   if (dry) {
     const t = JSON.parse(kv.puts.get('tiers') ?? '{}') as { items?: { t: string }[] };
