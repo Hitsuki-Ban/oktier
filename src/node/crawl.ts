@@ -22,6 +22,7 @@ import { dayIndex } from '../engine/time';
 import { scoringOf } from '../domain';
 import { d1Bookmark, d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
 import { LocalD1, LocalKV, LocalQueue, packSql } from './localD1';
+import { KeepaAdapter, keepaLong } from '../domains/shopping/adapters/keepa';
 import { sizeCandidates, sizeCheck } from './sizeCheck';
 
 const log = (msg: string) => console.log(redact(msg));
@@ -99,7 +100,7 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe', 'longprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   const started = Date.now();
@@ -242,6 +243,30 @@ async function main() {
     return;
   }
 
+  if (mode === 'longprobe') {
+    // 確かめる用（書かない）：Amazon の品 10 件を、days=120 と全期間（days なし）で 1 回ずつ呼び、使ったトークン・応答の大きさ・時間を比べる。
+    // 1 件でもトークンが増えたら、そこで止める
+    const L = (x: string) => console.log(`LONG|${redact(x)}`);
+    if (!e.KEEPA_API_KEY) { L('KEEPA_API_KEY がありません'); return; }
+    const k = new KeepaAdapter(e.KEEPA_API_KEY);
+    const rows = db.db.prepare(`SELECT id, item_key, title FROM products WHERE asin IS NOT NULL AND card LIKE '%amazon.co.jp/dp/%'
+      ORDER BY (id * 2654435761) % 1000003 LIMIT ?`).all(Number(e.LONG_PROBE_N ?? 10)) as { id: number; item_key: string; title: string }[];
+    const sum = { t120: 0, tAll: 0, b120: 0, bAll: 0, ms120: 0, msAll: 0 };
+    const sizes: number[] = [];
+    for (const r of rows) {
+      const a = await k.probeHistory(r.item_key, 120);
+      const b = await k.probeHistory(r.item_key);
+      sum.t120 += a.tokens; sum.tAll += b.tokens; sum.b120 += a.bytes; sum.bAll += b.bytes; sum.ms120 += a.ms; sum.msAll += b.ms;
+      const lg = b.product ? keepaLong(b.product, now) : undefined;
+      const lj = lg ? JSON.stringify(lg) : '';
+      if (lj) sizes.push(lj.length);
+      L(`#${r.id} ${r.title.slice(0, 30)}｜トークン 120日 ${a.tokens} / 全期間 ${b.tokens}｜応答 ${a.bytes} / ${b.bytes} バイト｜${a.ms} / ${b.ms} ms｜long ${lj.length} バイト ${lj.slice(0, 400)}`);
+      if (b.tokens > a.tokens) { L(`全期間でトークンが増えた（#${r.id}）ので止めます`); break; }
+    }
+    const med = sizes.sort((x, y) => x - y)[sizes.length >> 1] ?? 0;
+    L(`合計：トークン 120日 ${sum.t120} / 全期間 ${sum.tAll}｜応答 ${sum.b120} / ${sum.bAll} バイト｜時間 ${sum.ms120} / ${sum.msAll} ms｜long の大きさ 中央値 ${med}・最大 ${sizes.at(-1) ?? 0} バイト（${sizes.length} 件）`);
+    return;
+  }
   if (mode === 'sizeprobe') {
     // 確かめる用（書かない）：服・バッグ・靴の S/A 候補を全部、サイズ・色違いの値段で判定し、印が付く品と S/A から B に下がる品を出す。
     // Keepa の残りが SIZE_FLOOR を割りそうなら補充を待つ（巡回の分を食わないように）
