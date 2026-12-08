@@ -33,6 +33,16 @@ const rows = new Map<number, SearchRow & { at: number }>();
 let fallbackUsed = 0;
 /** Steam を最後に呼んだ時刻（Domain を作り直しても間を空ける） */
 let lastCall = 0;
+/**
+ * 評価数を、画面に出す細かさに丸める（毎時の小さな増え方で D1 の行を書き直さない）。
+ * 100 未満はそのまま、100〜999 は 10 単位、1000 以上は上 2 桁
+ */
+export function roundReviews(n: number | undefined): number | undefined {
+  if (n === undefined || n < 100) return n;
+  if (n < 1000) return Math.round(n / 10) * 10;
+  const unit = 10 ** (Math.floor(Math.log10(n)) - 1);
+  return Math.round(n / unit) * unit;
+}
 /** テスト用：覚えた行と個別取得の回数を消す */
 export function resetSteamCache() { rows.clear(); fallbackUsed = 0; lastCall = 0; }
 
@@ -176,10 +186,13 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
           if (q?.total_reviews) { n = q.total_reviews; pct = Math.round(((q.total_positive ?? 0) / q.total_reviews) * 100); }
         } catch (e) { if (!(e instanceof SkipError)) steamUsage.failed++; throw e; }
       }
+      n = roundReviews(n);
       if (!price) return { sellers: [], reviews: n ?? 0, periods: [] };
       const seller: SellerBest = {
         seller: 'steam', label: 'Steam', price, points: 0, ship: 0, shipKnown: true, url: storeUrl(appid),
-        listPrice: original, regularPrice: original, rating: pct, reviews: n, offersN: 1, at: r?.at ?? now()
+        listPrice: original, regularPrice: original, rating: pct, reviews: n, offersN: 1,
+        // 見た時刻は、毎時変わるとカードの行を毎回書き直すことになるので、UTC の日の始まりに丸める（Steam の出品は古さで外さない）
+        at: Math.floor((r?.at ?? now()) / 86400) * 86400
       };
       return {
         sellers: [seller],
