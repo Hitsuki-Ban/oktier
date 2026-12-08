@@ -99,9 +99,15 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe', 'steamprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
+  if (mode === 'steamprobe') {
+    // ゲーム版の確かめ（Steam の公開 API。D1・KV は読まない・書かない）
+    const { runSteamProbe } = await import('./steamProbe');
+    await runSteamProbe(log, { pages: Number(e.STEAM_PAGES ?? 5), priceCalls: Number(e.STEAM_PRICE_CALLS ?? 60), priceGapMs: Number(e.STEAM_PRICE_GAP_MS ?? 1500) });
+    return;
+  }
   const started = Date.now();
   const deadline = started + Number(e.CRAWL_MINUTES ?? 45) * 60_000;
   const budget = Number(e.D1_WRITES_PER_DAY ?? 85_000);
