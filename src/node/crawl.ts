@@ -26,10 +26,11 @@ import { sizeCandidates, sizeCheck } from './sizeCheck';
 
 const log = (msg: string) => console.log(redact(msg));
 
-/** wrangler.toml の [vars] を読む（Worker と同じ設定値で動かす） */
-export function tomlVars(toml: string): Record<string, string> {
+/** wrangler.toml の [vars] を読む（Worker と同じ設定値で動かす。envName があれば [env.<envName>.vars]。wrangler と同じく env の vars は上を引き継がない） */
+export function tomlVars(toml: string, envName?: string): Record<string, string> {
   const out: Record<string, string> = {};
-  const sec = toml.split(/^\[vars\]\s*$/m)[1]?.split(/^\[/m)[0] ?? '';
+  const head = envName ? `\\[env\\.${envName}\\.vars\\]` : '\\[vars\\]';
+  const sec = toml.split(new RegExp(`^${head}\\s*$`, 'm'))[1]?.split(/^\[/m)[0] ?? '';
   for (const m of sec.matchAll(/^([A-Z0-9_]+)\s*=\s*"([^"]*)"/gm)) out[m[1]] = m[2];
   return out;
 }
@@ -153,7 +154,7 @@ async function main() {
 
   const kv = new LocalKV((k) => kvGet(cf, k));
   const q = new LocalQueue<Job>();
-  const vars = tomlVars(readFileSync('wrangler.toml', 'utf8'));
+  const vars = tomlVars(readFileSync('wrangler.toml', 'utf8'), e.CRAWL_ENV || undefined);
   const over = (k: string) => e[`CRAWL_${k}`] ?? vars[k];
   const env = {
     ...vars,

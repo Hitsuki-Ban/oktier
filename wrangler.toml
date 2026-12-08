@@ -87,3 +87,56 @@ SHIPPING_ESTIMATE = "660"
 KEEPA_RESERVE = "5"
 # Amazon（Keepa）に無かった JAN を、この日数は呼ばない（見つからなくても 1 トークンかかるため）
 KEEPA_MISS_DAYS = "7"
+
+# ───────── ゲーム版（Steam だけ）。`wrangler deploy --env games`（deploy-games.yml）。本番の oktier には効かない ─────────
+# 公開はプレビュー（workers.dev）だけ。本番のサブドメインは Hitsuki さんの OK まで付けない。検索エンジンには載せない（NOINDEX）。
+# D1・KV はゲーム版専用（作成済み。ID は秘密ではない）。Queue・cron は使わない（巡回は crawl-games.yml）
+[env.games]
+name = "oktier-games"
+workers_dev = true
+routes = []
+
+[env.games.triggers]
+crons = []
+
+[env.games.assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+# 全部の応答に noindex を付け、HTML の名前を差し替えるため、静的ファイルも Worker を通す
+run_worker_first = true
+
+[[env.games.d1_databases]]
+binding = "DB"
+database_name = "oktier-games"
+database_id = "049d1beb-02f6-4052-93a2-0195f94b347f"
+migrations_dir = "migrations"
+
+[[env.games.kv_namespaces]]
+binding = "KV"
+id = "d408b9c9778f42708b8c2018b4d11574"
+
+[env.games.vars]
+# 画面の名前（仮）。変えるときはここだけ
+SITE_NAME = "買いアリRANKING ゲーム版"
+SITE_URL = "https://oktier-games.houtei-ban.workers.dev"
+DOMAIN = "steam"
+NOINDEX = "1"
+CRAWL_IN_WORKER = "false"
+# 候補にする本数（レビュー数の多い順）・レビュー数の下限
+STEAM_MAX_GAMES = "3000"
+STEAM_MIN_REVIEWS = "100"
+# 1 回の巡回で取り直す本数（価格・評価は検索の行から取るので Steam の呼び出しはほとんど増えない）
+REFRESH_PER_RUN = "3000"
+DISCOVER_GENRES_PER_RUN = "1"
+ENRICH_PER_RUN = "0"
+BUILD_LIMIT = "5000"
+JOB_BATCH = "10"
+SHIPPING_ESTIMATE = "0"
+# 以下は通販のアダプタ用（ゲーム版では使わないが、Env の形を揃える）
+RAKUTEN_SEARCH_URL = ""
+RAKUTEN_RANKING_URL = ""
+YAHOO_SEARCH_URL = ""
+OPENAI_MODEL = ""
+# セールの終わり（UNIX 秒）。冬のセールの終わり 2027-01-05 03:00 JST の分は、始まってから入れる
+FINAL_AT = ""

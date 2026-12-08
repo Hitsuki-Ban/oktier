@@ -1,12 +1,15 @@
 // どのドメインで動かすかを決める唯一の場所。
 // 姉妹ツール（ゲームセールなど）は、src/domains/<名前>/ に Domain を実装し、ここで返すものを替える。
 import { createShoppingDomain } from './domains/shopping';
+import { createSteamDomain } from './domains/steam';
 import type { Domain } from './engine/types';
 import { scoringConfig, type ScoringConfig } from './engine/scoring';
 import type { Env } from './env';
 import { num } from './env';
 
 export function domainFrom(env: Env): Domain {
+  // ゲーム版（wrangler の [env.games]・crawl-games.yml）：Steam だけ。AI 補足なし
+  if (env.DOMAIN === 'steam') return createSteamDomain({ maxGames: num(env.STEAM_MAX_GAMES, 3000), minReviews: num(env.STEAM_MIN_REVIEWS, 100) });
   return createShoppingDomain({
     rakutenAppId: env.RAKUTEN_APP_ID,
     rakutenAccessKey: env.RAKUTEN_ACCESS_KEY,
