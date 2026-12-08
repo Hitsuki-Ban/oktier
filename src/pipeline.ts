@@ -349,8 +349,8 @@ export async function refresh(env: Env, d: Domain, productId: number) {
 
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare(
-      'UPDATE products SET last_refresh = ?, hist = ?, metrics = ?, card = ?, image = COALESCE(?, image), root_genre = ?, leaf_genre = COALESCE(?, leaf_genre), detail = COALESCE(?, detail), asin = COALESCE(?, asin) WHERE id = ?'
-    ).bind(now, JSON.stringify(hist), JSON.stringify(m), JSON.stringify(card), col.image ?? null, rootGenre, col.leafGenre ?? null, col.detail && Object.keys(col.detail).length ? JSON.stringify(col.detail) : null, col.asin ?? null, p.id)
+      'UPDATE products SET last_refresh = ?, hist = ?, metrics = ?, card = ?, image = COALESCE(?, image), root_genre = ?, leaf_genre = COALESCE(?, leaf_genre), detail = COALESCE(?, detail), asin = COALESCE(?, asin), long = COALESCE(?, long) WHERE id = ?'
+    ).bind(now, JSON.stringify(hist), JSON.stringify(m), JSON.stringify(card), col.image ?? null, rootGenre, col.leafGenre ?? null, col.detail && Object.keys(col.detail).length ? JSON.stringify(col.detail) : null, col.asin ?? null, col.long ? JSON.stringify(col.long) : null, p.id)
   ];
   for (const s of col.sellers) {
     stmts.push(env.DB.prepare(
@@ -457,7 +457,7 @@ export async function buildRows(env: Env, now: number) {
   const { results } = await env.DB.prepare(
     `SELECT p.id, COALESCE(p.root_genre, 'その他') AS genre, p.metrics, p.card, p.ai, p.ser, p.title, p.leaf_genre AS leaf,
             COALESCE(json_extract(p.card, '$.rc'), 0) AS reviews, COALESCE(v.n, 0) AS votes, COALESCE(json_array_length(p.card, '$.sh'), 1) AS shops, json_extract(p.card, '$.sh[0].k') AS sh0, json_extract(p.card, '$.sh[0].at') AS sh0at,
-            z.priced AS zpriced, z.ok AS zok, z.checked_at AS zat
+            z.priced AS zpriced, z.ok AS zok, z.checked_at AS zat, p.long AS long
        FROM products p LEFT JOIN (SELECT product_id, COUNT(*) AS n FROM votes GROUP BY product_id) v ON v.product_id = p.id
        LEFT JOIN size_check z ON z.product_id = p.id
       WHERE p.last_refresh > ? AND p.card IS NOT NULL AND p.metrics IS NOT NULL

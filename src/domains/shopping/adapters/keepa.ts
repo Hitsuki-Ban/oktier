@@ -1,5 +1,6 @@
 // Keepa（Amazon.co.jp の現在価格と過去の価格履歴）。KEEPA_API_KEY が入ったときだけ有効。
-// 1 商品 1 回の /product 呼び出しで、現在価格・参考価格・過去 120 日の履歴をまとめて取る（基本 1 トークン）。
+// 1 商品 1 回の /product 呼び出しで、現在価格・参考価格・全期間の価格履歴をまとめて取る（基本 1 トークン。days を付けても付けなくても同じ）。
+// 採点に使う過去の価格は今まで通り直近 120 日（keepaDaily）。全期間からは長期の要約（keepaLong：1 年の最安など、表示だけ）を作る。
 // トークンが足りないときは呼ばずに空を返し、Yahoo!（・楽天）だけで続ける。
 // 注意：実キーでの動作確認はまだ。最初に動かすとき応答の形（csv の並び、円単位の価格）を確かめること。
 import { ApiError, getJson } from '../../../lib/http';
@@ -350,7 +351,7 @@ export class KeepaAdapter implements ShopAdapter {
     const missed = await this.misses?.checkedAt(jan).catch(() => null);
     if (missed && missed > Date.now() / 1000 - this.missDays * 86400) return undefined; // 最近 Amazon に無かった
     if ((await this.available()) < this.reserve) return undefined; // トークン切れ：今回は Amazon を飛ばす
-    const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), code: jan, stats: '90', history: '1', days: String(HISTORY_DAYS) });
+    const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), code: jan, stats: '90', history: '1' });
     if (this.withRating || rating) q.set('rating', '1');
     const data = await this.call<KeepaResp>(`${this.url}?${q}`);
     const p = data.products?.[0];
@@ -361,7 +362,9 @@ export class KeepaAdapter implements ShopAdapter {
   async offersByJan(jan: string, opts: { rating?: boolean } = {}): Promise<Offer[]> {
     const p = await this.product(jan, opts.rating);
     if (!p?.asin) return [];
-    const past = keepaDaily(p, Math.floor(Date.now() / 1000));
+    const nowS = Math.floor(Date.now() / 1000);
+    const past = keepaDaily(p, nowS, HISTORY_DAYS);
+    const long = keepaLong(p, nowS);
     // 今の価格も本体を主に使う。本体が無く出品者価格だけのときは、参考価格の 1.2 倍以内か出品者が複数なら使い、
     // どちらも無ければ weak（Yahoo! の相場の 1.2 倍以内でなければ比べない・カードにも出さない）
     const own = p.stats?.current?.[0] && p.stats.current[0] > 0 ? p.stats.current[0] : lastValue(p.csv?.[0]);
@@ -385,6 +388,7 @@ export class KeepaAdapter implements ShopAdapter {
       detail: keepaDetail(p),
       jan,
       past,
+      ...(long ? { long } : {}),
       amz: { ...keepaEvidence(p), ...(own ? { body: true } : {}) },
       // 入数が 2 以上なら、まとめ売りとして別に比べる（-1 や 0 は不明）
       ...(p.lastUpdate && p.lastUpdate > 0 ? { at: keepaMinToUnix(p.lastUpdate) } : {}),

@@ -2,6 +2,7 @@
 // Worker でもデモデータ生成スクリプトでも同じ関数を使う。
 import { finalize, recLabel, DEFAULT_SCORING, type Metrics, type ScoringConfig, type Series, type Tier } from './scoring';
 import type { SaleState } from './sale';
+import { dayIndex as dayOf } from './time';
 import type { SellerBest } from './types';
 import { contentShown, fitPackName, packTooCheap } from './content';
 
@@ -99,6 +100,8 @@ export interface BuildRow {
   amzStale?: boolean;
   packOdd?: boolean;
   sizeOdd?: boolean;
+  /** Amazon の長期の価格の要約（products.long の JSON。表示だけ） */
+  long?: string | null;
 }
 
 const ORDER: Tier[] = ['S', 'A', 'B', 'C', 'T'];
@@ -124,18 +127,19 @@ export function priorityLists(xs: { id: number; tier: Tier; S: number }[], at: n
 /** 作った時のカードを、今の決まりに合わせて直す（取り直しを待たずに効かせる）
  *  - 普段の価格の根拠が弱い品（wk）：割引は出すが「?」付きの参考扱い。最安の記録・値動きの見出しは出さない
  *  - 量あたりの価格：入れ物の大きさ（スーツケースの 40L など）なら外す（contentShown） */
-function patchCard(x: { card: string; ai: string | null; weak?: string; resale?: boolean; amzStale?: boolean; packOdd?: boolean; sizeOdd?: boolean; reviews?: number; m?: Metrics }): string {
+function patchCard(x: { card: string; ai: string | null; weak?: string; resale?: boolean; amzStale?: boolean; packOdd?: boolean; sizeOdd?: boolean; reviews?: number; m?: Metrics; long?: string | null }, today = 0): string {
   const ct = x.card.includes('"ct":');
   const packName = /\d\s*(?:本|個|缶|袋|箱|パック|ケース)/.test(x.card.slice(0, 400));
   const krc = x.m?.ev?.rc ?? 0;
   const moreRc = krc > (x.reviews ?? 0);
-  if (!x.weak && !x.resale && !ct && !x.amzStale && !moreRc && !packName && !x.packOdd && !x.sizeOdd) return x.card;
+  if (!x.weak && !x.resale && !ct && !x.amzStale && !moreRc && !packName && !x.packOdd && !x.sizeOdd && !x.long) return x.card;
   const c = JSON.parse(x.card) as Record<string, unknown> & { ct?: { n: number; u: string }; leaf?: string; on?: string; n?: string };
   if (x.weak) { c.wk = 1; delete c.rec; delete c.tr; }
   if (x.resale) { c.real = 0; delete c.rec; delete c.tr; }
   if (x.amzStale) c.stl = 1;
   // 一部サイズのみ（サイズの名前は出さない）
   if (x.sizeOdd) c.ps = 1;
+  if (x.long) applyLong(c, x.long, today);
   // レビュー数はカード（ショップ）と Keepa（Amazon）の多い方
   if (moreRc) c.rc = krc;
   // 名前の個数が比べている出品の個数と違えば外す（「4本」で 1 本の値段など）
@@ -147,6 +151,47 @@ function patchCard(x: { card: string; ai: string | null; weak?: string; resale?:
     if (!contentShown(c.ct, { kind, leaf: c.leaf, title: c.on ?? c.n })) delete c.ct;
   }
   return JSON.stringify(c);
+}
+
+/** 「1年で最安」と言うのに要る、直近 1 年で価格のあった日数 */
+export const Y1_MIN_DAYS = 300;
+/** 史上最安・90日最安と食い違うと見る差（記録の判定 recordOf と同じ 0.5%） */
+const REC_EPS = 0.995;
+type LongJson = { y1?: { lo: number; d: number; n: number }; all?: { lo: number }; m0?: number; m?: number[] };
+/** yyyymmdd（JST）→ 2020-01-01 からの日数（カードの d0 と同じ数え方） */
+const dayOfYmd = (v: number) => Math.round((Date.UTC(Math.floor(v / 10000), Math.floor(v / 100) % 100 - 1, v % 100) - Date.UTC(2020, 0, 1)) / 86400000);
+
+/**
+ * Amazon の長期の要約をカードに足す（表示だけ。採点・Tier は変えない）
+ *  - y1 = [1 年の最安, その日 yyyymmdd]（カード詳細の「Amazon の1年の最安」）
+ *  - yl = 1：今の価格（カードのいちばん安い実質価格）が 1 年の最安以下で、価格のあった日が Y1_MIN_DAYS 日以上（「1年で最安」）
+ *  - 長期の要約に今より安い日があるのに「史上最安」「90日最安」と言っているなら、その記録を出さない
+ */
+export function applyLong(c: Record<string, unknown>, long: string, today: number): void {
+  let l: LongJson;
+  try { l = JSON.parse(long) as LongJson; } catch { return; }
+  const s0 = (c.sh as { p: number; pt: number; s: number }[] | undefined)?.[0];
+  const cur = s0 ? s0.p - s0.pt + s0.s : 0;
+  if (l.y1?.lo) {
+    c.y1 = [l.y1.lo, l.y1.d];
+    if (cur > 0 && cur <= l.y1.lo && l.y1.n >= Y1_MIN_DAYS) c.yl = 1; else delete c.yl;
+  }
+  if (!cur || typeof c.rec !== 'string') return;
+  const thr = cur * REC_EPS;
+  if (c.rec === '史上最安' && l.all?.lo && l.all.lo < thr) { c.recx = c.rec; delete c.rec; return; }
+  if (c.rec === '90日最安' && today) {
+    // 直近 90 日に今より安い日があるか：1 年の最安の日、または 90 日の中に丸ごと入る月の最安
+    const from = today - 90;
+    let cheaper = !!(l.y1 && l.y1.lo < thr && dayOfYmd(l.y1.d) >= from);
+    if (!cheaper && l.m0 && l.m) {
+      for (let i = 0; i < l.m.length && !cheaper; i++) {
+        const y = Math.floor(l.m0 / 100), mo = (l.m0 % 100) - 1 + i;
+        const first = dayOfYmd((y + Math.floor(mo / 12)) * 10000 + ((mo % 12) + 1) * 100 + 1);
+        if (first >= from && l.m[i] > 0 && l.m[i] < thr) cheaper = true;
+      }
+    }
+    if (cheaper) { c.recx = c.rec; delete c.rec; }
+  }
 }
 
 /** 1 品の欄に足す JSON の断片。top は項目の上の段に（先頭の , 込み）、card は足した後のカード */
@@ -202,7 +247,8 @@ export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: 
   for (const t of ORDER) {
     for (const x of interleave(items.filter((i) => i.tier === t)).slice(0, CAP[t])) {
       const ax = [x.D, x.m.Q, x.m.P, x.V].map(Math.round);
-      const code = opts.codes ? opts.codes(x, patchCard(x)) : { top: '', card: patchCard(x) };
+      const pc = patchCard(x, dayOf(updatedAt));
+      const code = opts.codes ? opts.codes(x, pc) : { top: '', card: pc };
       const card = code.card;
       parts.push(
         `{"t":"${t}","s":${Math.round(x.S)},"why":${JSON.stringify(x.reason)},"w":${JSON.stringify(x.short)}${code.top},"ax":[${ax}],"ser":${JSON.stringify(x.ser)},"v":${x.votes},"vr":${x.virtual ? 1 : 0},"c":${card},"ai":${x.ai ?? 'null'}}`

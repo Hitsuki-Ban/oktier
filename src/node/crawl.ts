@@ -965,6 +965,16 @@ async function main() {
     if (!dry) await kvPut(cf, k, v);
     log(`KV ${k}: ${v.length} バイト${dry ? '（dry なので置かない）' : ''}`);
   }
+  // 長期の要約（表示だけ）：一覧に 1 年の最安が付いた件数・「1年で最安」・食い違いで出さなかった記録
+  {
+    const tj = kv.puts.get('tiers');
+    if (tj) {
+      const its = (JSON.parse(tj) as { items?: { t: string; c: { n?: string; y1?: [number, number]; yl?: number; recx?: string; sh?: { p: number }[] } }[] }).items ?? [];
+      const yl = its.filter((x) => x.c.yl);
+      log(`長期の要約：一覧 ${its.length} 件のうち 1 年の最安あり ${its.filter((x) => x.c.y1).length}・「1年で最安」${yl.length}・記録を出さなかった 史上最安 ${its.filter((x) => x.c.recx === '史上最安').length}・90日最安 ${its.filter((x) => x.c.recx === '90日最安').length}`);
+      for (const x of yl.slice(0, 10)) log(`  1年で最安 ${x.t} ${(x.c.n ?? '').slice(0, 30)} ¥${x.c.sh?.[0]?.p}（1 年の最安 ¥${x.c.y1?.[0]}・${x.c.y1?.[1]}）`);
+    }
+  }
   if (dry) {
     const t = JSON.parse(kv.puts.get('tiers') ?? '{}') as { items?: { t: string }[] };
     const tiers: Record<string, number> = {};

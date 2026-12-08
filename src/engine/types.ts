@@ -65,6 +65,8 @@ export interface Collected {
   guard?: { own: number; sellerOk: number; sellerWeakKept: number; dropped: number; sellerDays: number[]; weakNowDropped?: true };
   /** 商品の事実（ブランド・型番・特徴など）。AI 補足の入力にする */
   detail?: Detail;
+  /** Amazon の長期の価格の要約（JSON の元。表示だけ）。Amazon の出品を比べているときだけ */
+  long?: Record<string, unknown>;
 }
 
 /** 探索で見つかった候補（まだ品目の同一性が決まっていない） */

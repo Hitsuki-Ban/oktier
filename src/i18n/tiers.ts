@@ -1,5 +1,7 @@
 // tiers.json の各項目に、言語に依らないコードを足す（buildTiers の opts.codes に渡す）
 import type { TierCodes } from '../engine/tiers';
+import { t } from './ja';
+import { yen } from './format';
 import { reasonCode, shortCode, trendCode, recCode, rankCode, kindCode, genreId } from './codes';
 
 const FIELD_RE: Record<string, RegExp> = Object.fromEntries(['tr', 'rec', 'rk', 'g'].map((k) => [k, new RegExp(`[,{]"${k}":("(?:[^"\\\\]|\\\\.)*")`)]));
@@ -16,7 +18,10 @@ function codesOf(x: { reason: string; short: string; ai: string | null }, card: 
   const kind = x.ai ? (JSON.parse(x.ai) as { kind?: string }).kind : undefined; // ai は小さく、中の specs に同じ名前があり得るので parse
   const add = (o: Record<string, unknown>) => Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => `,"${k}":${JSON.stringify(v)}`).join('');
   const top = add({ wc: reasonCode(x.reason), wsc: shortCode(x.short) });
-  const extra = add({ tc: trendCode(c.tr), rcd: recCode(c.rec), kc: kindCode(kind), gid: genreId(c.g), rk2: rankCode(c.rk) });
+  // Amazon の 1 年の最安（patchCard の y1 = [円, yyyymmdd]）と「1年で最安」（yl）の文言
+  const y1 = /[,{]"y1":\[(\d+),(\d+)\]/.exec(card);
+  const long = y1 ? { y1t: t('long.y1', { price: yen(Number(y1[1])), month: Math.floor(Number(y1[2]) / 100) % 100 }), ...(card.includes('"yl":1') ? { ylt: t('long.y1low') } : {}) } : {};
+  const extra = add({ tc: trendCode(c.tr), rcd: recCode(c.rec), kc: kindCode(kind), gid: genreId(c.g), rk2: rankCode(c.rk), ...long });
   return { top, card: extra ? card.slice(0, -1) + extra + '}' : card };
 }
 
