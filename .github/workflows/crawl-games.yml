@@ -3,8 +3,7 @@ name: Crawl (games)
 # Steam の公開 API（キー不要）だけを呼び、ゲーム版の D1・KV に書く。AI 補足はしない。
 # D1 の書き込みは 1 日 15,000 行まで（アカウントの無料枠 10 万行を、買いアリの 70,000 と分ける）
 on:
-  schedule:
-    - cron: '37 * * * *'
+  # 毎時 37 分の定期実行は、dry で 1 回あたりの書き込みを確かめてから入れる（cron: '37 * * * *'）
   workflow_dispatch:
     inputs:
       mode:

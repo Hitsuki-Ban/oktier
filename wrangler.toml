@@ -103,8 +103,9 @@ crons = []
 directory = "./public"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-# 全部の応答に noindex を付け、HTML の名前を差し替えるため、静的ファイルも Worker を通す
-run_worker_first = true
+# HTML（noindex と名前の差し替え）・robots.txt・API だけ Worker を通す。css・js・画像は Worker を起動しない
+# （Workers の無料枠 10 万リクエスト/日はアカウント全体で買いアリと共有）
+run_worker_first = ["/", "/index.html", "/robots.txt", "/api/*"]
 
 [[env.games.d1_databases]]
 binding = "DB"
