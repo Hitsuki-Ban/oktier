@@ -40,7 +40,7 @@ describe('keepaLong（長期の価格の要約）', () => {
 
 describe('applyLong（カードの表示だけ）', () => {
   const today = dayIndex(now);
-  const card = (p: number, rec?: string) => ({ sh: [{ p, pt: 0, s: 0 }], ...(rec ? { rec } : {}) }) as Record<string, unknown>;
+  const card = (p: number, rec?: string) => ({ sh: [{ k: 'a', p, pt: 0, s: 0 }], ...(rec ? { rec } : {}) }) as Record<string, unknown>;
   const long = (o: object) => JSON.stringify(o);
   it('1 年の最安を出し、今が最安以下で価格のあった日が 300 日以上なら「1年で最安」', () => {
     const c = card(900);
@@ -50,6 +50,14 @@ describe('applyLong（カードの表示だけ）', () => {
     const d = card(900);
     applyLong(d, long({ y1: { lo: 916, d: 20251212, n: Y1_MIN_DAYS - 1, near: 3, med: 1400 } }), today);
     expect(d.yl).toBeUndefined();
+    // 他店が安くても、比べるのは Amazon の今の価格。y1 はそのまま出す
+    const o = { sh: [{ k: 'y', p: 800, pt: 0, s: 0 }, { k: 'a', p: 1000, pt: 0, s: 0 }] } as Record<string, unknown>;
+    applyLong(o, long({ y1: { lo: 916, d: 20251212, n: 365, near: 3, med: 1400 } }), today);
+    expect(o.y1).toEqual([916, 20251212]);
+    expect(o.yl).toBeUndefined();
+    const ok = { sh: [{ k: 'y', p: 800, pt: 0, s: 0 }, { k: 'a', p: 900, pt: 0, s: 0 }] } as Record<string, unknown>;
+    applyLong(ok, long({ y1: { lo: 916, d: 20251212, n: 365, near: 3, med: 1400 } }), today);
+    expect(ok.yl).toBe(1);
     const e = card(917);
     applyLong(e, long({ y1: { lo: 916, d: 20251212, n: 365, near: 3, med: 1400 } }), today);
     expect(e.yl).toBeUndefined();

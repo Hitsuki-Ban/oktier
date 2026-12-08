@@ -164,17 +164,20 @@ const dayOfYmd = (v: number) => Math.round((Date.UTC(Math.floor(v / 10000), Math
 /**
  * Amazon の長期の要約をカードに足す（表示だけ。採点・Tier は変えない）
  *  - y1 = [1 年の最安, その日 yyyymmdd]（カード詳細の「Amazon の1年の最安」）
- *  - yl = 1：今の価格（カードのいちばん安い実質価格）が 1 年の最安以下で、価格のあった日が Y1_MIN_DAYS 日以上（「1年で最安」）
+ *  - yl = 1：Amazon の今の価格（カードの Amazon の出品 = 本体、無ければ裏付けのある出品者）が 1 年の最安以下で、
+ *    価格のあった日が Y1_MIN_DAYS 日以上（「1年で最安」。Amazon の履歴と比べるので Amazon 同士で比べる。他店が安くても y1 は出す）
  *  - 長期の要約に今より安い日があるのに「史上最安」「90日最安」と言っているなら、その記録を出さない
  */
 export function applyLong(c: Record<string, unknown>, long: string, today: number): void {
   let l: LongJson;
   try { l = JSON.parse(long) as LongJson; } catch { return; }
-  const s0 = (c.sh as { p: number; pt: number; s: number }[] | undefined)?.[0];
+  const sh = (c.sh as { k?: string; p: number; pt: number; s: number }[] | undefined) ?? [];
+  const s0 = sh[0];
   const cur = s0 ? s0.p - s0.pt + s0.s : 0;
+  const amz = sh.find((s) => s.k === 'a')?.p ?? 0;
   if (l.y1?.lo) {
     c.y1 = [l.y1.lo, l.y1.d];
-    if (cur > 0 && cur <= l.y1.lo && l.y1.n >= Y1_MIN_DAYS) c.yl = 1; else delete c.yl;
+    if (amz > 0 && amz <= l.y1.lo && l.y1.n >= Y1_MIN_DAYS) c.yl = 1; else delete c.yl;
   }
   if (!cur || typeof c.rec !== 'string') return;
   const thr = cur * REC_EPS;

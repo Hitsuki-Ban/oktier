@@ -333,7 +333,7 @@ export class KeepaAdapter implements ShopAdapter {
   }
 
   /** 確かめる用：同じ JAN を days を付けて（または付けずに全期間で）1 回呼び、使ったトークン・応答の大きさ・時間を返す */
-  async probeHistory(jan: string, days?: number): Promise<{ tokens: number; bytes: number; ms: number; left?: number; product?: KeepaProduct }> {
+  async probeHistory(jan: string, days?: number): Promise<{ tokens: number; bytes: number; ms: number; left?: number; rate?: number; product?: KeepaProduct }> {
     const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), code: jan, stats: '90', history: '1' });
     if (days) q.set('days', String(days));
     const t0 = Date.now();
@@ -344,7 +344,7 @@ export class KeepaAdapter implements ShopAdapter {
     const data = JSON.parse(text) as KeepaResp;
     usage.keepa.calls++;
     if (typeof data.tokensConsumed === 'number') usage.keepa.consumed += data.tokensConsumed;
-    return { tokens: data.tokensConsumed ?? -1, bytes: text.length, ms, left: data.tokensLeft, product: data.products?.[0] };
+    return { tokens: data.tokensConsumed ?? -1, bytes: text.length, ms, left: data.tokensLeft, rate: data.refillRate, product: data.products?.[0] };
   }
 
   private async product(jan: string, rating = false): Promise<KeepaProduct | undefined> {
