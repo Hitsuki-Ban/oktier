@@ -21,8 +21,8 @@ import { windows } from '../engine/sale';
 import { dayIndex } from '../engine/time';
 import { scoringOf } from '../domain';
 import { d1Bookmark, d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
-import { LocalD1, LocalKV, LocalQueue, packSql } from './localD1';
-import { KeepaAdapter, keepaLong } from '../domains/shopping/adapters/keepa';
+import { LocalD1, LocalKV, LocalQueue, longShownSame, packSql } from './localD1';
+import { KeepaAdapter, keepaDaily, keepaLong } from '../domains/shopping/adapters/keepa';
 import { applyLong } from '../engine/tiers';
 import { sizeCandidates, sizeCheck } from './sizeCheck';
 
@@ -261,6 +261,9 @@ async function main() {
       let left = Infinity, rate = 0, used = 0, calls = 0, noProd = 0, hasAmz = 0, withLong = 0, changed = 0;
       const sizes: number[] = [];
       const yl: string[] = [], recx: string[] = [];
+      const at = (s: string) => Math.floor(Date.parse(`${s}T12:00:00+09:00`) / 1000);
+      const PAIRS: [string, number, number][] = [['11/10→11/11', at('2026-11-10'), at('2026-11-11')], ['11/20→11/21', at('2026-11-20'), at('2026-11-21')]];
+      const pairs: Record<string, { n: number; any: number; shown: number; extra: number; f: Record<string, number> }> = {};
       const recCnt: Record<string, number> = {};
       const recBefore: Record<string, number> = {};
       const yen = (n: number) => `¥${n.toLocaleString('ja-JP')}`;
@@ -285,6 +288,23 @@ async function main() {
         const lj = JSON.stringify(lg);
         sizes.push(lj.length);
         if (JSON.stringify(keepaLong(r.product, now - 86400)) !== lj) changed++;
+        // セールの影響が無い日の組（前の日 → 次の日）で、項目ごとに変わった数と、書き直す（画面に使う値が変わった）数
+        for (const [k, a, b] of PAIRS) {
+          const x = keepaLong(r.product, a), y = keepaLong(r.product, b);
+          if (!x || !y) continue;
+          const c = (pairs[k] ??= { n: 0, any: 0, shown: 0, extra: 0, f: {} });
+          c.n++;
+          if (JSON.stringify(x) !== JSON.stringify(y)) c.any++;
+          const f = (name: string, u: unknown, v: unknown) => { if (JSON.stringify(u) !== JSON.stringify(v)) c.f[name] = (c.f[name] ?? 0) + 1; };
+          f('y1.lo', x.y1?.lo, y.y1?.lo); f('y1.d', x.y1?.d, y.y1?.d); f('y1.n', x.y1?.n, y.y1?.n); f('y1.n>=300', (x.y1?.n ?? 0) >= 300, (y.y1?.n ?? 0) >= 300);
+          f('y1.near', x.y1?.near, y.y1?.near); f('y1.med', x.y1?.med, y.y1?.med); f('all.lo', x.all?.lo, y.all?.lo); f('all.d', x.all?.d, y.all?.d); f('m', x.m, y.m);
+          if (!longShownSame(JSON.stringify(x), JSON.stringify(y))) {
+            c.shown++;
+            // 値段がその日に変わった品は、long が無くても行を書くので増えない。増えるのは値段が同じ日の分だけ
+            const day = (t: number) => { const ds = keepaDaily(r.product!, t + 86400, 2); return ds.at(-1)?.[1]; };
+            if (day(a) === day(b)) c.extra++;
+          }
+        }
         const cc = JSON.parse(JSON.stringify(c)) as Record<string, unknown>;
         applyLong(cc, lj, today);
         if (cc.yl && yl.length < 10) yl.push(`#${c.id} ${it.t} ${(c.n ?? '').slice(0, 30)}｜Amazon の今 ${yen(amz.p)}｜1 年の最安 ${yen(lg.y1!.lo)}（${ymdS(lg.y1!.d)}）・価格のあった日 ${lg.y1!.n}・中央値 ${yen(lg.y1!.med)}${c.sh?.[0]?.k !== 'a' ? `｜カードの最安は ${c.sh?.[0]?.k} ${yen(c.sh![0].p)}` : ''}`);
@@ -302,6 +322,11 @@ async function main() {
       L(`long が毎日変わる割合：${changed}/${withLong} = ${withLong ? ((changed / withLong) * 100).toFixed(1) : '-'}%（昨日の時点で作った long と比べた）→ Amazon 付き約 4,260 件なら 1 日 +${withLong ? Math.round((4260 * changed) / withLong) : '-'} 行ほど`);
       L(`今の記録の数（一覧全体）：${JSON.stringify(recBefore)}`);
       L(`「1年で最安」${recCnt.yl ?? 0} 件、消える 史上最安 ${recCnt['史上最安'] ?? 0} 件・90日最安 ${recCnt['90日最安'] ?? 0} 件`);
+      for (const [k, c] of Object.entries(pairs)) {
+        const pc = (v: number) => `${((v / Math.max(1, c.n)) * 100).toFixed(1)}%`;
+        L(`ふだんの日 ${k}：${c.n} 件のうち long が変わる ${c.any}（${pc(c.any)}）・画面に使う値が変わる（書き直す）${c.shown}（${pc(c.shown)}）・うち値段が同じ日で増える分 ${c.extra}（${pc(c.extra)}）→ 4,260 件なら 1 日 +${Math.round((4260 * c.extra) / Math.max(1, c.n))} 行（値段が変わった日も含めた書き直しは +${Math.round((4260 * c.shown) / Math.max(1, c.n))} 行）`);
+        L(`  項目ごと：${Object.entries(c.f).sort((a, b) => b[1] - a[1]).map(([f, v]) => `${f} ${pc(v)}`).join('・')}`);
+      }
       for (const x of yl) L(`  1年で最安 ${x}`);
       for (const x of recx) L(`  消える記録 ${x}`);
       return;

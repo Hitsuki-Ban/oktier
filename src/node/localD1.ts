@@ -2,6 +2,7 @@
 // 本番 D1 から読み込んだ行を node:sqlite（メモリ上）に置き、変わった行をトリガーで記録して、最後に本番へ書き戻す。
 // Worker のバンドルには入らない（src/node/ は scripts/crawl.ts からだけ使う）。
 import { DatabaseSync } from 'node:sqlite';
+import { Y1_MIN_DAYS } from '../engine/tiers';
 
 type Val = string | number | null;
 const norm = (v: unknown): Val => {
@@ -117,7 +118,9 @@ export class LocalD1 {
       const prev = this.synced.get(key);
       if (!opts.keepAll && prev && sameRow(prev, r)) { same++; continue; }
       if (prev) diffNote(this.diffs, tbl, prev, r);
-      if (prev && tbl === 'products' && opts.markMaxAge && sameRow(prev, r, 'last_refresh')
+      // 取り直しの時刻だけ（と、表示に使わない長期の要約の中身だけ）が変わった行は書かず、時刻を印に残す。
+      // long の中央値・near・月ごとの最安だけの変化は、値段が変わって行を書くときについでに入る
+      if (prev && tbl === 'products' && opts.markMaxAge && sameRow(prev, r, ['last_refresh', 'long']) && longShownSame(prev.long, r.long)
           && Number(r.last_refresh) - Number(prev.last_refresh) < opts.markMaxAge) {
         marks.set(Number(r.id), Number(r.last_refresh));
         continue;
@@ -131,11 +134,22 @@ export class LocalD1 {
 }
 
 /** 2 つの行の中身が同じか（skip の列は比べない） */
-export function sameRow(a: Record<string, unknown>, b: Record<string, unknown>, skip?: string): boolean {
+export function sameRow(a: Record<string, unknown>, b: Record<string, unknown>, skip?: string | string[]): boolean {
   const ks = Object.keys(b);
   if (Object.keys(a).length !== ks.length) return false;
-  return ks.every((k) => k === skip || norm(a[k]) === norm(b[k]));
+  const sk = new Set(typeof skip === 'string' ? [skip] : skip ?? []);
+  return ks.every((k) => sk.has(k) || norm(a[k]) === norm(b[k]));
 }
+
+/** 長期の要約（products.long）のうち、画面に使う値：1 年の最安・その日、価格のあった日が Y1_MIN_DAYS 日以上か、全期間の最安 */
+export function longShown(v: unknown): string {
+  if (typeof v !== 'string' || !v) return '';
+  try {
+    const l = JSON.parse(v) as { y1?: { lo?: number; d?: number; n?: number }; all?: { lo?: number } };
+    return JSON.stringify([l.y1?.lo ?? null, l.y1?.d ?? null, (l.y1?.n ?? 0) >= Y1_MIN_DAYS, l.all?.lo ?? null]);
+  } catch { return v; }
+}
+export const longShownSame = (a: unknown, b: unknown) => longShown(a) === longShown(b);
 
 export function lit(v: unknown): string {
   const x = norm(v);

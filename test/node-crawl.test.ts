@@ -161,6 +161,30 @@ describe('D1 の書き込みを減らす', () => {
     await d.prepare("UPDATE products SET hist = '[[1,90]]' WHERE id = 2").run();
     expect(d.takeChanges({ markMaxAge: 86400 })).toEqual([]);
   });
+  it('長期の要約（long）だけの変化は、画面に使う値（1 年の最安・その日・300 日・全期間の最安）が変わったときだけ書く', async () => {
+    const d = new LocalD1(schema());
+    seed(d);
+    const L = (lo: number, med: number, n = 365, all = 500) => JSON.stringify({ y1: { lo, d: 20261207, n, near: 3, med }, all: { lo: all, d: 20200101, first: 20190101 }, m0: 202601, m: [lo] });
+    d.db.prepare('UPDATE products SET long = ? WHERE id IN (1, 2)').run(L(900, 1500));
+    d.load('products', d.db.prepare('SELECT * FROM products').all() as Record<string, unknown>[]);
+    d.track();
+    // 中央値だけ変わった → 書かず印に
+    await d.prepare('UPDATE products SET last_refresh = 5000, long = ? WHERE id = 1').bind(L(900, 1400)).run();
+    // 1 年の最安が変わった → 書く
+    await d.prepare('UPDATE products SET last_refresh = 5000, long = ? WHERE id = 2').bind(L(850, 1500)).run();
+    const ch = d.takeChanges({ markMaxAge: 86400 });
+    expect(ch).toHaveLength(1);
+    expect(ch[0].sql).toContain('"lo":850');
+    expect([...d.lastTake.marks]).toEqual([[1, 5000]]);
+    // 値段が変わって行を書くときは、たまっていた long の中身もいっしょに入る
+    await d.prepare("UPDATE products SET hist = '[[1,95]]' WHERE id = 1").run();
+    const ch2 = d.takeChanges({ markMaxAge: 86400 });
+    expect(ch2).toHaveLength(1);
+    expect(ch2[0].sql).toContain('"med":1400');
+    // 300 日をまたいだ → 書く
+    await d.prepare('UPDATE products SET long = ? WHERE id = 2').bind(L(850, 1500, 299)).run();
+    expect(d.takeChanges({ markMaxAge: 86400 })).toHaveLength(1);
+  });
   it('本番の last_refresh が 1 日より古ければ、時刻だけでも商品の行を書く', async () => {
     const d = new LocalD1(schema());
     seed(d);
