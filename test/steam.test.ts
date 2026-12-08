@@ -57,3 +57,22 @@ describe('Steam のドメイン', () => {
     expect(col.sellers[0]).toMatchObject({ price: 1980, listPrice: 1980, rating: 90, reviews: 1000 });
   });
 });
+
+describe('Steam の検索で 429 が返ったとき', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('待ってから同じページを取り直す。待ちの上限を超えたら、読めた分で続ける', async () => {
+    let calls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => {
+      calls++;
+      const start = Number(new URL(String(u)).searchParams.get('start'));
+      if (start === 100 && calls === 2) return new Response('<html>error</html>', { status: 429 });
+      if (start === 200) return new Response('<html>error</html>', { status: 429 });
+      return new Response(JSON.stringify({ total_count: 300, results_html: row(start + 1, `G${start}`, 50, '¥ 500', '¥ 1,000', 90, '500') }));
+    }));
+    const logs: string[] = [];
+    const d = createSteamDomain({ gapMs: 0, backoffMs: 1, maxWaitMs: 10, log: (s) => logs.push(s) });
+    const cands = await d.discover('specials');
+    expect(cands.map((c) => c.code).sort()).toEqual(['steam:1', 'steam:101']);
+    expect(logs.at(-1)).toContain('読めた 2 行で続ける');
+  });
+});

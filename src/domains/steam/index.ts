@@ -2,7 +2,7 @@
 // 候補：セール中（スペシャル）を全ページなめ、レビュー minReviews 件以上を、レビュー数の多い順に maxGames 本。
 // 価格・評価：候補をなめたときの検索の行（円の値段・定価・割引率・好評率・レビュー数）をそのまま使う。
 // 検索に出てこなかった品（セールが終わった品など）だけ、appdetails（price_overview）と appreviews（query_summary）で取る。
-import { getJson, sleep } from '../../lib/http';
+import { ApiError, getJson, sleep } from '../../lib/http';
 import type { Candidate, Collected, Domain, SellerBest } from '../../engine/types';
 import { appdetailsUrl, parseSearchHtml, reviewsUrl, searchUrl, type PriceOverview, type ReviewSummary, type SearchRow } from './api';
 
@@ -17,6 +17,10 @@ export interface SteamConfig {
   gapMs?: number;
   /** 検索の行を使う時間（秒）。これより古ければ appdetails で取り直す */
   rowTtl?: number;
+  /** 検索で 429 が返ったときに待つ時間（ミリ秒、待つたびに倍）と、待つ合計の上限 */
+  backoffMs?: number;
+  maxWaitMs?: number;
+  log?: (s: string) => void;
 }
 
 export const STEAM_GENRE = 'specials';
@@ -47,7 +51,7 @@ export function steamSaleName(_source: string | null, start: number): string {
   return 'Steam のセール';
 }
 
-export const steamUsage = { search: 0, details: 0, reviews: 0, failed: 0 };
+export const steamUsage = { search: 0, details: 0, reviews: 0, failed: 0, limited: 0, waitedSec: 0, pages: 0 };
 
 export function createSteamDomain(c: SteamConfig = {}): Domain {
   const maxGames = c.maxGames ?? 3000;
@@ -61,12 +65,33 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
   const pace = async () => { const w = last + gap - Date.now(); if (w > 0) await sleep(w); last = Date.now(); };
   const now = () => Math.floor(Date.now() / 1000);
 
+  /**
+   * スペシャルを全ページなめる。429（呼びすぎ）が返ったら待ってから同じページを取り直す（待つたびに倍、合計 maxWaitMs まで）。
+   * 待ちきれなければ、そこまでに読めた行で続ける（なめた分を捨てない）
+   */
   async function scan(): Promise<SearchRow[]> {
     const out: SearchRow[] = [];
+    let wait = c.backoffMs ?? 60_000;
+    let waited = 0;
+    const maxWait = c.maxWaitMs ?? 15 * 60_000;
     for (let p = 0; p < maxPages; p++) {
       await pace();
       steamUsage.search++;
-      const j = await getJson<{ total_count?: number; results_html?: string }>('Steam', searchUrl(p * 100, 100), {}, { timeoutMs: 20000, retries: 2 });
+      let j: { total_count?: number; results_html?: string };
+      try {
+        j = await getJson<{ total_count?: number; results_html?: string }>('Steam', searchUrl(p * 100, 100), {}, { timeoutMs: 20000, retries: 1, retry429: false });
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 429)) throw e;
+        steamUsage.limited++;
+        if (waited + wait > maxWait) { c.log?.(`Steam の検索：${p + 1} ページ目で 429。待ちの上限なので、読めた ${out.length} 行で続ける`); break; }
+        c.log?.(`Steam の検索：${p + 1} ページ目で 429。${Math.round(wait / 1000)} 秒待つ`);
+        await sleep(wait);
+        waited += wait; steamUsage.waitedSec += Math.round(wait / 1000);
+        wait *= 2;
+        p--;
+        continue;
+      }
+      steamUsage.pages++;
       const got = parseSearchHtml(j.results_html ?? '');
       out.push(...got);
       if (!got.length || (p + 1) * 100 >= (j.total_count ?? 0)) break;

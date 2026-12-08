@@ -65,6 +65,8 @@ export interface Env {
   /** ゲーム版：候補にする本数・レビュー数の下限 */
   STEAM_MAX_GAMES?: string;
   STEAM_MIN_REVIEWS?: string;
+  /** Steam を続けて呼ぶときの間（ミリ秒） */
+  STEAM_GAP_MS?: string;
   /** セールの終わり（UNIX 秒）。過ぎたら、その前の一覧を終了時点の順位として残し、/api/tiers はそれを返す。空なら使わない */
   FINAL_AT?: string;
   KEEPA_URL?: string;

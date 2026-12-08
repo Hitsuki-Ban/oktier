@@ -9,7 +9,7 @@ import { num } from './env';
 
 export function domainFrom(env: Env): Domain {
   // ゲーム版（wrangler の [env.games]・crawl-games.yml）：Steam だけ。AI 補足なし
-  if (env.DOMAIN === 'steam') return createSteamDomain({ maxGames: num(env.STEAM_MAX_GAMES, 3000), minReviews: num(env.STEAM_MIN_REVIEWS, 100) });
+  if (env.DOMAIN === 'steam') return createSteamDomain({ maxGames: num(env.STEAM_MAX_GAMES, 3000), minReviews: num(env.STEAM_MIN_REVIEWS, 100), gapMs: num(env.STEAM_GAP_MS, 1500), log: (s) => console.log(s) });
   return createShoppingDomain({
     rakutenAppId: env.RAKUTEN_APP_ID,
     rakutenAccessKey: env.RAKUTEN_ACCESS_KEY,
