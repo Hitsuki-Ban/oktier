@@ -90,50 +90,87 @@ async function admin(req: Request, env: Env, path: string): Promise<Response> {
   return json({ error: 'not found' }, 404);
 }
 
+/** 画面の名前の元（public/index.html に書いてある名前）。SITE_NAME があれば HTML の中のこの名前を差し替える */
+const BRAND = '買いアリRANKING';
+
+/**
+ * ゲーム版などの姉妹サイト向けの仕上げ（SITE_NAME・NOINDEX が無ければ何もしない＝買いアリはそのまま）
+ *  - NOINDEX='1'：全応答に X-Robots-Tag: noindex
+ *  - SITE_NAME：HTML の <title>・og:site_name・og:title・ロゴの alt を差し替える
+ */
+export function finish(res: Response, env: Pick<Env, 'SITE_NAME' | 'NOINDEX'>): Response {
+  if (env.NOINDEX !== '1' && !env.SITE_NAME) return res;
+  let out = new Response(res.body, res);
+  if (env.NOINDEX === '1') out.headers.set('X-Robots-Tag', 'noindex, nofollow');
+  const name = env.SITE_NAME;
+  if (name && name !== BRAND && (out.headers.get('Content-Type') ?? '').includes('text/html') && typeof HTMLRewriter !== 'undefined') {
+    out = new HTMLRewriter()
+      .on('title', { element: (e) => { e.setInnerContent(name); } })
+      .on('meta[property="og:site_name"], meta[property="og:title"], meta[property="og:image:alt"]', { element: (e) => { e.setAttribute('content', name); } })
+      .on(`img[alt="${BRAND}"]`, { element: (e) => { e.setAttribute('alt', name); } })
+      .transform(out);
+  }
+  return out;
+}
+
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const url = new URL(req.url);
-    const path = url.pathname;
-    try {
-      if (path === '/api/tiers' && req.method === 'GET') return await tiers(req, env, ctx);
-      if (path === '/api/vote' && req.method === 'POST') return await vote(req, env);
-      if (path === '/api/health') {
-        // mode：active（セール開催中）/ waiting（セール前）/ archive（セール終了・結果表示中）
-        const sale = (await env.KV.get('sale', 'json')) as SaleState | null;
-        return json({ ok: true, mode: siteMode(sale, nowSec()), sale: sale?.name ?? null }, 200, { 'Cache-Control': 'no-store' });
-      }
-      if (path.startsWith('/api/admin/') && req.method === 'POST') return await admin(req, env, path);
-      if (path.startsWith('/api/')) return json({ error: 'not found' }, 404);
-      return env.ASSETS.fetch(req);
-    } catch (e) {
-      console.error(redact(String(e)));
-      return json({ error: 'internal error' }, 500);
-    }
+    return finish(await route(req, env, ctx), env);
   },
 
   async scheduled(ev: ScheduledController, env: Env, ctx: ExecutionContext) {
-    // GitHub の定期実行の代わりに、crawl.yml を起動する（wrangler.toml の DISPATCH_CRON）
-    if (ev.cron === DISPATCH_CRON) {
-      ctx.waitUntil(dispatchCrawl(env).then((m) => console.log(`cron ${ev.cron}: ${m}`)).catch((e) => console.error(`cron ${ev.cron}: ${redact(String(e))}`)));
-      return;
-    }
-    // 巡回は GitHub Actions（CRAWL_IN_WORKER="true" と crons を戻すと Worker で巡回する）
-    if (!crawlInWorker(env)) return;
-    // wrangler.toml の 1 本目 = 取得、2 本目 = 組み立て
-    const task = ev.cron.startsWith('10 ') ? scheduleCrawl(env) : buildAndStore(env);
-    ctx.waitUntil(task.catch((e) => console.error(`cron ${ev.cron}: ${redact(String(e))}`)));
+    return scheduled(ev, env, ctx);
   },
 
   async queue(batch: MessageBatch<Job>, env: Env) {
-    for (const msg of batch.messages) {
-      if (!crawlInWorker(env)) { msg.ack(); continue; } // 巡回を Actions に移す前に積まれた分は捨てる
-      try {
-        await runJob(env, msg.body);
-        msg.ack();
-      } catch (e) {
-        console.warn(`job ${msg.body.type}: ${redact(String(e))}`);
-        msg.retry({ delaySeconds: 60 });
-      }
-    }
+    return queue(batch, env);
   }
 } satisfies ExportedHandler<Env, Job>;
+
+async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const url = new URL(req.url);
+  const path = url.pathname;
+  try {
+    // 検索エンジンに載せない姉妹サイト（ゲーム版のプレビューなど）
+    if (path === '/robots.txt' && env.NOINDEX === '1') return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    if (path === '/api/tiers' && req.method === 'GET') return await tiers(req, env, ctx);
+    if (path === '/api/vote' && req.method === 'POST') return await vote(req, env);
+    if (path === '/api/health') {
+      // mode：active（セール開催中）/ waiting（セール前）/ archive（セール終了・結果表示中）
+      const sale = (await env.KV.get('sale', 'json')) as SaleState | null;
+      return json({ ok: true, mode: siteMode(sale, nowSec()), sale: sale?.name ?? null }, 200, { 'Cache-Control': 'no-store' });
+    }
+    if (path.startsWith('/api/admin/') && req.method === 'POST') return await admin(req, env, path);
+    if (path.startsWith('/api/')) return json({ error: 'not found' }, 404);
+    return env.ASSETS.fetch(req);
+  } catch (e) {
+    console.error(redact(String(e)));
+    return json({ error: 'internal error' }, 500);
+  }
+}
+
+async function scheduled(ev: ScheduledController, env: Env, ctx: ExecutionContext) {
+  // GitHub の定期実行の代わりに、crawl.yml を起動する（wrangler.toml の DISPATCH_CRON）
+  if (ev.cron === DISPATCH_CRON) {
+    ctx.waitUntil(dispatchCrawl(env).then((m) => console.log(`cron ${ev.cron}: ${m}`)).catch((e) => console.error(`cron ${ev.cron}: ${redact(String(e))}`)));
+    return;
+  }
+  // 巡回は GitHub Actions（CRAWL_IN_WORKER="true" と crons を戻すと Worker で巡回する）
+  if (!crawlInWorker(env)) return;
+  // wrangler.toml の 1 本目 = 取得、2 本目 = 組み立て
+  const task = ev.cron.startsWith('10 ') ? scheduleCrawl(env) : buildAndStore(env);
+  ctx.waitUntil(task.catch((e) => console.error(`cron ${ev.cron}: ${redact(String(e))}`)));
+}
+
+async function queue(batch: MessageBatch<Job>, env: Env) {
+  for (const msg of batch.messages) {
+    if (!crawlInWorker(env)) { msg.ack(); continue; } // 巡回を Actions に移す前に積まれた分は捨てる
+    try {
+      await runJob(env, msg.body);
+      msg.ack();
+    } catch (e) {
+      console.warn(`job ${msg.body.type}: ${redact(String(e))}`);
+      msg.retry({ delaySeconds: 60 });
+    }
+  }
+}

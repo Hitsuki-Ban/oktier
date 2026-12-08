@@ -1,0 +1,44 @@
+name: Crawl (games)
+# ゲーム版（Steam だけ）の巡回。毎時 37 分（買いアリの巡回 47 分とずらす）。
+# Steam の公開 API（キー不要）だけを呼び、ゲーム版の D1・KV に書く。AI 補足はしない。
+# D1 の書き込みは 1 日 15,000 行まで（アカウントの無料枠 10 万行を、買いアリの 70,000 と分ける）
+on:
+  # 毎時 37 分の定期実行は、dry で 1 回あたりの書き込みを確かめてから入れる（cron: '37 * * * *'）
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: crawl（巡回＋組み立て）/ build（組み立てだけ）/ dry（巡回するが D1・KV に書かない）/ probe（D1・KV の読み書きの確認だけ）/ steamprobe（Steam の公開 API の確かめ）
+        required: true
+        default: crawl
+concurrency:
+  group: ${{ inputs.mode == 'steamprobe' && format('games-readonly-{0}', github.run_id) || 'crawl-games' }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  crawl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 巡回（キーは出力しない）
+        env:
+          CRAWL_MODE: ${{ inputs.mode || 'crawl' }}
+          # wrangler.toml の [env.games.vars] を読む
+          CRAWL_ENV: games
+          CRAWL_MINUTES: '40'
+          CRAWL_REFRESH: priority
+          # 値段が変わらない品は商品の行を書き直さない。1 日 15,000 行まで
+          D1_WRITES_PER_DAY: '15000'
+          # 通販だけの処理（Keepa のサイズの確かめ）は使わない
+          SIZE_CHECK: '0'
+          D1_DATABASE_ID: 049d1beb-02f6-4052-93a2-0195f94b347f
+          KV_NAMESPACE_ID: d408b9c9778f42708b8c2018b4d11574
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx tsx src/node/crawl.ts

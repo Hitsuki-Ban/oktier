@@ -16,7 +16,8 @@ const dir = mkdtempSync(join(tmpdir(), 'oktier-'));
 const file = join(dir, 'secrets.json');
 try {
   writeFileSync(file, JSON.stringify(secrets), { mode: 0o600 });
-  execFileSync('npx', ['wrangler', 'secret', 'bulk', file], { stdio: ['ignore', 'ignore', 'inherit'] });
+  // 引数はそのまま wrangler に渡す（ゲーム版は --env games）
+  execFileSync('npx', ['wrangler', 'secret', 'bulk', file, ...process.argv.slice(2)], { stdio: ['ignore', 'ignore', 'inherit'] });
   console.log(`シークレットを設定しました: ${names.join(', ')}`);
 } finally {
   rmSync(dir, { recursive: true, force: true });

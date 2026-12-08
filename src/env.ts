@@ -56,6 +56,15 @@ export interface Env {
   YAHOO_CALLS_PER_RUN?: string;
   JOB_BATCH?: string;
   BUILD_LIMIT?: string;
+  /** どのドメインで動かすか（空 = 通販の買いアリ、'steam' = ゲーム版） */
+  DOMAIN?: string;
+  /** 画面の名前（空 = 買いアリRANKING のまま。ゲーム版は wrangler の [env.games.vars] で 1 か所だけ決める） */
+  SITE_NAME?: string;
+  /** '1' なら検索エンジンに載せない（全応答に X-Robots-Tag: noindex、robots.txt は Disallow: /） */
+  NOINDEX?: string;
+  /** ゲーム版：候補にする本数・レビュー数の下限 */
+  STEAM_MAX_GAMES?: string;
+  STEAM_MIN_REVIEWS?: string;
   /** セールの終わり（UNIX 秒）。過ぎたら、その前の一覧を終了時点の順位として残し、/api/tiers はそれを返す。空なら使わない */
   FINAL_AT?: string;
   KEEPA_URL?: string;
