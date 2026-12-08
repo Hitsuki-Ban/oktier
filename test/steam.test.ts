@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseSearchHtml } from '../src/domains/steam/api';
-import { createSteamDomain, headerOf, releasedAt, steamSaleName } from '../src/domains/steam';
+import { createSteamDomain, headerOf, releasedAt, resetSteamCache, steamSaleName } from '../src/domains/steam';
+import { SkipError } from '../src/lib/http';
 
 // 検索の行（12/8 の probe で見た形に合わせた例）
 const row = (appid: number, name: string, disc: number, fin: string, orig: string, pct: number, n: string) => `<a href="https://store.steampowered.com/app/${appid}/x/?snr=1" data-ds-appid="${appid}" data-ds-itemkey="App_${appid}" class="search_result_row ds_collapse_flag ">
@@ -26,7 +27,7 @@ describe('Steam の検索の行を読む', () => {
 });
 
 describe('Steam のドメイン', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); resetSteamCache(); });
   it('全ページをなめ、レビュー 100 件以上をレビュー数の多い順に。価格・評価は検索の行から（ほかは呼ばない）', async () => {
     const urls: string[] = [];
     const page = (start: number) => start === 0
@@ -37,12 +38,12 @@ describe('Steam のドメイン', () => {
       const start = Number(new URL(String(u)).searchParams.get('start'));
       return new Response(JSON.stringify({ success: 1, total_count: 150, results_html: page(start) }));
     }));
-    const d = createSteamDomain({ gapMs: 0 });
-    const cands = await d.discover('specials');
+    const cands = await createSteamDomain({ gapMs: 0 }).discover('specials');
     expect(urls).toHaveLength(2);
     expect(urls[0]).toContain('cc=JP');
     expect(cands.map((c) => c.code)).toEqual(['steam:20', 'steam:40', 'steam:10']);
-    const col = await d.collect('steam:20');
+    // ジョブごとに Domain を作り直しても、探索で見た行を使う
+    const col = await createSteamDomain({ gapMs: 0 }).collect('steam:20');
     expect(urls).toHaveLength(2);
     expect(col.sellers[0]).toMatchObject({ seller: 'steam', price: 250, listPrice: 1000, rating: 95, reviews: 9000, url: 'https://store.steampowered.com/app/20/' });
     expect(col.regular).toBe(1000);
@@ -59,7 +60,7 @@ describe('Steam のドメイン', () => {
 });
 
 describe('Steam の検索で 429 が返ったとき', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); resetSteamCache(); });
   it('待ってから同じページを取り直す。待ちの上限を超えたら、読めた分で続ける', async () => {
     let calls = 0;
     vi.stubGlobal('fetch', vi.fn(async (u: string) => {
@@ -74,5 +75,15 @@ describe('Steam の検索で 429 が返ったとき', () => {
     const cands = await d.discover('specials');
     expect(cands.map((c) => c.code).sort()).toEqual(['steam:1', 'steam:101']);
     expect(logs.at(-1)).toContain('読めた 2 行で続ける');
+  });
+});
+
+describe('Steam の個別取得で JSON が返らないとき', () => {
+  afterEach(() => { vi.unstubAllGlobals(); resetSteamCache(); });
+  it('HTML のエラーページなら、その品を飛ばして次の回に回す（失敗と数えない）。上限を超えた品も次の回に', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<!DOCTYPE html><html>error</html>', { status: 200 })));
+    const d = createSteamDomain({ gapMs: 0, fallbackPerRun: 1 });
+    await expect(d.collect('steam:1')).rejects.toBeInstanceOf(SkipError);
+    await expect(d.collect('steam:2')).rejects.toThrow('個別取得の上限');
   });
 });

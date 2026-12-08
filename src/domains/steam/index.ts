@@ -2,7 +2,7 @@
 // 候補：セール中（スペシャル）を全ページなめ、レビュー minReviews 件以上を、レビュー数の多い順に maxGames 本。
 // 価格・評価：候補をなめたときの検索の行（円の値段・定価・割引率・好評率・レビュー数）をそのまま使う。
 // 検索に出てこなかった品（セールが終わった品など）だけ、appdetails（price_overview）と appreviews（query_summary）で取る。
-import { ApiError, getJson, sleep } from '../../lib/http';
+import { ApiError, getJson, SkipError, sleep } from '../../lib/http';
 import type { Candidate, Collected, Domain, SellerBest } from '../../engine/types';
 import { appdetailsUrl, parseSearchHtml, reviewsUrl, searchUrl, type PriceOverview, type ReviewSummary, type SearchRow } from './api';
 
@@ -20,8 +20,21 @@ export interface SteamConfig {
   /** 検索で 429 が返ったときに待つ時間（ミリ秒、待つたびに倍）と、待つ合計の上限 */
   backoffMs?: number;
   maxWaitMs?: number;
+  /** 検索に出てこなかった品を個別に取る上限（1 回の巡回＝1 プロセスで）。超えた品は次の回に回す */
+  fallbackPerRun?: number;
   log?: (s: string) => void;
 }
+
+/**
+ * この回（プロセス）に検索で見た行（appid → 行と見た時刻）。ジョブごとに Domain を作り直すので、ドメインの外に置く
+ * （探索のジョブで入れ、そのあとの取り直しのジョブで使う）
+ */
+const rows = new Map<number, SearchRow & { at: number }>();
+let fallbackUsed = 0;
+/** Steam を最後に呼んだ時刻（Domain を作り直しても間を空ける） */
+let lastCall = 0;
+/** テスト用：覚えた行と個別取得の回数を消す */
+export function resetSteamCache() { rows.clear(); fallbackUsed = 0; lastCall = 0; }
 
 export const STEAM_GENRE = 'specials';
 const JST = 9 * 3600;
@@ -51,7 +64,7 @@ export function steamSaleName(_source: string | null, start: number): string {
   return 'Steam のセール';
 }
 
-export const steamUsage = { search: 0, details: 0, reviews: 0, failed: 0, limited: 0, waitedSec: 0, pages: 0 };
+export const steamUsage = { search: 0, details: 0, reviews: 0, failed: 0, limited: 0, waitedSec: 0, pages: 0, deferred: 0 };
 
 export function createSteamDomain(c: SteamConfig = {}): Domain {
   const maxGames = c.maxGames ?? 3000;
@@ -59,10 +72,7 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
   const maxPages = c.maxPages ?? 120;
   const gap = c.gapMs ?? 1500;
   const ttl = c.rowTtl ?? 2 * 3600;
-  /** この回に検索で見た行（appid → 行と見た時刻） */
-  const rows = new Map<number, SearchRow & { at: number }>();
-  let last = 0;
-  const pace = async () => { const w = last + gap - Date.now(); if (w > 0) await sleep(w); last = Date.now(); };
+  const pace = async () => { const w = lastCall + gap - Date.now(); if (w > 0) await sleep(w); lastCall = Date.now(); };
   const now = () => Math.floor(Date.now() / 1000);
 
   /**
@@ -99,10 +109,20 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
     return out;
   }
 
+  /** JSON で返らない（呼びすぎのときの HTML のエラーページなど）ときは、その品を飛ばして次の回に回す */
+  async function steamJson<T>(url: string): Promise<T> {
+    try {
+      return await getJson<T>('Steam', url, {}, { timeoutMs: 15000, retries: 1, retry429: false });
+    } catch (e) {
+      if (e instanceof SyntaxError || (e instanceof ApiError && e.status === 429)) { steamUsage.limited++; throw new SkipError('Steam が JSON を返さない（呼びすぎ）ので次の回に回す'); }
+      throw e;
+    }
+  }
+
   async function priceOf(appid: number): Promise<PriceOverview | undefined> {
     await pace();
     steamUsage.details++;
-    const j = await getJson<Record<string, { success: boolean; data?: { price_overview?: PriceOverview } | [] }>>('Steam', appdetailsUrl([appid]), {}, { timeoutMs: 15000, retries: 2 });
+    const j = await steamJson<Record<string, { success: boolean; data?: { price_overview?: PriceOverview } | [] }>>(appdetailsUrl([appid]));
     const d = j[String(appid)]?.data;
     return d && !Array.isArray(d) ? d.price_overview : undefined;
   }
@@ -110,7 +130,7 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
   async function reviewsOf(appid: number): Promise<ReviewSummary | undefined> {
     await pace();
     steamUsage.reviews++;
-    return (await getJson<{ query_summary?: ReviewSummary }>('Steam', reviewsUrl(appid), {}, { timeoutMs: 15000, retries: 2 })).query_summary;
+    return (await steamJson<{ query_summary?: ReviewSummary }>(reviewsUrl(appid))).query_summary;
   }
 
   return {
@@ -146,13 +166,15 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
       if (r) {
         price = r.final; original = r.original ?? r.final; pct = r.reviewPct; n = r.reviewN; title = r.name;
       } else {
-        // 検索に出てこなかった品（セールが終わったなど）：価格と評価を個別に取る
+        // 検索に出てこなかった品（セールが終わったなど）：価格と評価を個別に取る（1 回の巡回で fallbackPerRun 本まで）
+        if (fallbackUsed >= (c.fallbackPerRun ?? 150)) { steamUsage.deferred++; throw new SkipError('個別取得の上限なので次の回に回す'); }
+        fallbackUsed++;
         try {
           const po = await priceOf(appid);
           if (po?.currency === 'JPY') { price = Math.round(po.final / 100); original = Math.round(po.initial / 100); }
           const q = await reviewsOf(appid);
           if (q?.total_reviews) { n = q.total_reviews; pct = Math.round(((q.total_positive ?? 0) / q.total_reviews) * 100); }
-        } catch (e) { steamUsage.failed++; throw e; }
+        } catch (e) { if (!(e instanceof SkipError)) steamUsage.failed++; throw e; }
       }
       if (!price) return { sellers: [], reviews: n ?? 0, periods: [] };
       const seller: SellerBest = {
