@@ -129,6 +129,8 @@ STEAM_MAX_GAMES = "3000"
 STEAM_MIN_REVIEWS = "100"
 # 1 回の巡回で取り直す本数（価格・評価は検索の行から取るので Steam の呼び出しはほとんど増えない）
 REFRESH_PER_RUN = "3000"
+# 検索 1 回で全品の値段が取れる（API は増えない・書くのは変わった品だけ）ので、優先枠の外も毎時取り直す
+REFRESH_REST_AGE = "3300"
 DISCOVER_GENRES_PER_RUN = "1"
 ENRICH_PER_RUN = "0"
 BUILD_LIMIT = "5000"

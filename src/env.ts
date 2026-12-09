@@ -21,6 +21,8 @@ export interface Env {
   /** OpenAI の枠の予約・確定に使う DB。Actions の巡回で本番 D1（HTTP API）を渡す。無ければ DB */
   AI_BUDGET_DB?: import('./aiBudget').BudgetDb;
   REFRESH_PER_RUN: string;
+  /** 優先枠の外の品を取り直す間隔（秒）。既定 6 時間。ゲーム版は検索 1 回で全品の値段が取れるので毎時 */
+  REFRESH_REST_AGE?: string;
   /** 毎回優先して取り直す件数（S・アリ付き・A のすぐ下の B・A の上位）。既定 200 */
   PRIORITY_SLOT?: string;
   /** 取り直しのやり方：priority（優先枠・書き込みを減らす）/ legacy（前のやり方）。既定 legacy */

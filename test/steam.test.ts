@@ -117,3 +117,33 @@ describe('headerOf', () => {
     expect(headerOf(7)).toBe('https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/7/header.jpg');
   });
 });
+
+describe('セールが終わった品（検索に無い品）', () => {
+  afterEach(() => { vi.unstubAllGlobals(); resetSteamCache(); });
+  it('検索を最後のページまでなめた回は、検索に無い品を gone にする（個別 API は呼ばない）', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => {
+      urls.push(String(u));
+      return new Response(JSON.stringify({ success: 1, total_count: 1, results_html: row(10, 'A', 50, '¥ 500', '¥ 1,000', 90, '250') }));
+    }));
+    const col = await createSteamDomain({ gapMs: 0 }).collect('steam:99');
+    expect(col).toMatchObject({ sellers: [], gone: true });
+    expect(urls.every((u) => u.includes('search/results'))).toBe(true);
+  });
+  it('429 で検索を諦めた回は外さず、個別 API で取る', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => {
+      const s = String(u);
+      if (s.includes('search/results')) {
+        const start = Number(new URL(s).searchParams.get('start'));
+        return start === 0
+          ? new Response(JSON.stringify({ success: 1, total_count: 200, results_html: row(10, 'A', 50, '¥ 500', '¥ 1,000', 90, '250') }))
+          : new Response('<html>error</html>', { status: 429 });
+      }
+      if (s.includes('appdetails')) return new Response(JSON.stringify({ 99: { success: true, data: { price_overview: { currency: 'JPY', initial: 100000, final: 100000, discount_percent: 0 } } } }));
+      return new Response(JSON.stringify({ success: 1, query_summary: { total_positive: 90, total_negative: 10, total_reviews: 100 } }));
+    }));
+    const col = await createSteamDomain({ gapMs: 0, backoffMs: 1, maxWaitMs: 1 }).collect('steam:99');
+    expect(col.gone).toBeUndefined();
+    expect(col.sellers[0].price).toBe(1000);
+  });
+});
