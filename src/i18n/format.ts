@@ -2,14 +2,15 @@
 // 日付はいつも日本時間（セールの区切りが日本時間のため）。
 
 const nf = new Map<string, Intl.NumberFormat>();
-const numFmt = (locale: string) => {
-  let f = nf.get(locale);
-  if (!f) { f = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }); nf.set(locale, f); }
+const numFmt = (locale: string, digits: number) => {
+  const k = `${locale}:${digits}`;
+  let f = nf.get(k);
+  if (!f) { f = new Intl.NumberFormat(locale, { maximumFractionDigits: digits }); nf.set(k, f); }
   return f;
 };
 
-/** 3 桁区切りの整数 */
-export const num = (n: number, locale = 'ja'): string => numFmt(locale).format(Math.round(n));
+/** 3 桁区切りの数。digits = 小数の最大の桁数（既定 0 = 整数に丸める） */
+export const num = (n: number, locale = 'ja', digits = 0): string => numFmt(locale, digits).format(digits ? n : Math.round(n));
 
 /** 円。半角の「¥」と 3 桁区切り（例 ¥1,234）。言語が変わっても同じ */
 export const yen = (n: number): string => `¥${num(n, 'en')}`;

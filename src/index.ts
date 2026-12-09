@@ -6,6 +6,7 @@ import demo from './demo.json';
 import { crawlInWorker, type Env } from './env';
 import type { Job } from './jobs';
 import { buildAndStore, detectSale, FINAL_KEY, runJob, scheduleCrawl } from './pipeline';
+import { resolve as resolveLocale } from './i18n/locale';
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(typeof data === 'string' ? data : JSON.stringify(data), {
@@ -36,10 +37,13 @@ async function voterId(req: Request, env: Env): Promise<string> {
 async function tiers(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const cache = caches.default;
   // セールが終わった後（FINAL_AT を過ぎた後）は、終了時点の順位を返す。?live=1 なら今の一覧
-  const live = new URL(req.url).searchParams.get('live') === '1';
+  const q = new URL(req.url).searchParams;
+  const live = q.get('live') === '1';
+  // 表示言語（?lang=。今は ja だけ。対応していない言語は ja）。キャッシュは言語ごと
+  const lang = resolveLocale(q.get('lang'), null);
   const at = Number(env.FINAL_AT) || 0;
   const final = !live && at > 0 && Date.now() / 1000 >= at;
-  const key = new Request(new URL(final ? '/api/tiers?final=1' : live ? '/api/tiers?live=1' : '/api/tiers', req.url).toString());
+  const key = new Request(new URL(`/api/tiers?${final ? 'final=1&' : live ? 'live=1&' : ''}lang=${lang}`, req.url).toString());
   const hit = await cache.match(key);
   if (hit) return hit;
   const body = (final ? await env.KV.get(FINAL_KEY) : null) ?? await env.KV.get('tiers');

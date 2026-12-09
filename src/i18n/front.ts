@@ -1,0 +1,30 @@
+// 画面（public/）が使う多言語の部品。scripts/build-i18n.ts がこれを public/i18n.js にまとめる（カタログは __CATALOGS__ に埋める）
+export { LOCALES, DEFAULT_LOCALE, resolve } from './locale';
+export { yen, num, date } from './format';
+import { DEFAULT_LOCALE } from './locale';
+
+declare const __CATALOGS__: Record<string, Record<string, string>>;
+/** 言語ごとの画面の言葉（今は ja だけ） */
+export const CATALOGS: Record<string, Record<string, string>> = __CATALOGS__;
+
+let cur: Record<string, string> = CATALOGS[DEFAULT_LOCALE];
+let curLocale: string = DEFAULT_LOCALE;
+/** 使う言語を決める（カタログが無い言語なら日本語） */
+export function setLocale(locale: string) {
+  curLocale = CATALOGS[locale] ? locale : DEFAULT_LOCALE;
+  cur = CATALOGS[curLocale];
+}
+export const locale = () => curLocale;
+
+/** カタログの言葉を、{名前} をパラメータで埋めて返す。今の言語に無ければ日本語、それも無ければキーそのもの */
+export function t(key: string, params: Record<string, string | number> = {}): string {
+  const s = cur[key] ?? CATALOGS[DEFAULT_LOCALE][key] ?? key;
+  return s.replace(/\{(\w+)\}/g, (_, k: string) => (k in params ? String(params[k]) : `{${k}}`));
+}
+
+/** 保存した選択：localStorage（oktier.lang、JSON の文字列）→ cookie の lang= */
+export function savedLang(stored: string | null, cookie: string): string | null {
+  if (stored) { try { const v = JSON.parse(stored); if (typeof v === 'string' && v) return v; } catch { return stored; } }
+  const m = /(?:^|;\s*)lang=([^;]*)/.exec(cookie);
+  return m ? decodeURIComponent(m[1]) : null;
+}
