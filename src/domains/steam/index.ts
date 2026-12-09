@@ -59,8 +59,9 @@ export const storeUrl = (appid: number) => `https://store.steampowered.com/app/$
 
 /** 検索の画像（カプセル）の URL から、同じ置き場所のヘッダー画像（460×215）の URL を作る */
 export function headerOf(appid: number, capsule?: string): string {
-  const m = capsule?.match(/^(https:\/\/[^?]+\/)capsule_[^/?]+\.jpg/);
-  return m ? `${m[1]}header.jpg` : `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg`;
+  // 配信元のホスト（akamai・fastly・cloudflare など）は回ごとに変わるので、1 つに揃える（変わるたびに行を書き直さない）
+  const m = capsule?.match(/^https:\/\/[^/]+(\/[^?]+\/)capsule_[^/?]+\.jpg/);
+  return `https://shared.akamai.steamstatic.com${m ? m[1] : `/store_item_assets/steam/apps/${appid}/`}header.jpg`;
 }
 
 /** 「2026年9月21日」→ その日の 0 時（JST）の UNIX 秒。読めなければ undefined */

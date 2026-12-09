@@ -111,7 +111,7 @@ run_worker_first = ["/", "/index.html", "/robots.txt", "/api/*"]
 binding = "DB"
 database_name = "oktier-games"
 database_id = "049d1beb-02f6-4052-93a2-0195f94b347f"
-migrations_dir = "migrations"
+migrations_dir = "migrations_games"
 
 [[env.games.kv_namespaces]]
 binding = "KV"

@@ -18,7 +18,7 @@ describe('Steam の検索の行を読む', () => {
     expect(rs[0]).toMatchObject({ appid: 2070550, name: 'A Castle Full of Cats', discount: 60, final: 188, original: 470, released: '2022年11月9日', reviewPct: 99, reviewN: 4125, reviewDesc: '圧倒的に好評' });
   });
   it('ヘッダー画像はカプセルと同じ置き場所。発売日は JST の 0 時。セールの名前は季節だけ', () => {
-    expect(headerOf(1, 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1/abc/capsule_231x87.jpg?t=2')).toBe('https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1/abc/header.jpg');
+    expect(headerOf(1, 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1/abc/capsule_231x87.jpg?t=2')).toBe('https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1/abc/header.jpg');
     expect(headerOf(1)).toContain('/apps/1/header.jpg');
     expect(releasedAt('2026年9月21日')).toBe(Date.parse('2026-09-21T00:00:00+09:00') / 1000);
     expect(releasedAt('近日登場')).toBeUndefined();
@@ -104,5 +104,16 @@ describe('roundReviews', () => {
   it('画面の細かさに丸める', async () => {
     const { roundReviews } = await import('../src/domains/steam');
     expect([undefined, 57, 345, 999, 1234, 56789, 123456].map(roundReviews)).toEqual([undefined, 57, 350, 1000, 1200, 57000, 120000]);
+  });
+});
+
+describe('headerOf', () => {
+  it('配信元のホストが変わっても同じ URL', async () => {
+    const { headerOf } = await import('../src/domains/steam');
+    const a = headerOf(20, 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/20/abc123/capsule_sm_120.jpg?t=1');
+    const b = headerOf(20, 'https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/20/abc123/capsule_sm_120.jpg?t=2');
+    expect(a).toBe('https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/20/abc123/header.jpg');
+    expect(b).toBe(a);
+    expect(headerOf(7)).toBe('https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/7/header.jpg');
   });
 });
