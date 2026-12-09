@@ -78,8 +78,8 @@ jobs:
           CRAWL_PRIORITY_SLOT: '250'
           CRAWL_ENRICH_PER_RUN: '60'
           CRAWL_BUILD_LIMIT: '20000'
-          # D1 の無料枠（アカウントで 1 日 10 万行）をゲーム版（15,000）と分ける。買いアリは 70,000 まで（12/8 UTC だけ 65,000：ゲーム版の初回が 24,000 行を使ったため。12/9 00:00 UTC 以降に 70,000 に戻す）
-          D1_WRITES_PER_DAY: '65000'
+          # D1 の無料枠（アカウントで 1 日 10 万行）をゲーム版（15,000）と分ける。買いアリは 70,000 まで
+          D1_WRITES_PER_DAY: '70000'
           D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
           KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
