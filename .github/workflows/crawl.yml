@@ -33,6 +33,10 @@ on:
         description: enricheval だけ：1 = Keepa・Yahoo から事実を取り直す / 0 = 保存してある事実を使う（Keepa を使わない）
         required: false
         default: '1'
+      reenrich_ids:
+        description: crawl だけ：AI 補足（名前・種類）を作り直す品の id（「1,2,3」）。ほかの作り直しより先に、件数の上限を超えても全部
+        required: false
+        default: ''
 # 書かないモード（enricheval・offers・scores）は巡回と並んで動いてよいので、巡回の列に並ばせない（並ぶと、後から来た巡回に押し出される）
 concurrency:
   group: ${{ (inputs.mode == 'enricheval' || inputs.mode == 'offers' || inputs.mode == 'scores' || inputs.mode == 'stats' || inputs.mode == 'dealprobe' || inputs.mode == 'strongprobe' || inputs.mode == 'sizeprobe' || inputs.mode == 'longprobe' || inputs.mode == 'steamprobe') && format('readonly-{0}', github.run_id) || 'crawl' }}
@@ -97,6 +101,7 @@ jobs:
           SCORES_WATCH: '121,386,3,220,223,287,282'
           EVAL_IDS: ${{ inputs.eval_ids }}
           EVAL_FRESH: ${{ inputs.eval_fresh || '1' }}
+          REENRICH_IDS: ${{ inputs.reenrich_ids }}
           RAKUTEN_APP_ID: ${{ secrets.RAKUTEN_APP_ID }}
           RAKUTEN_ACCESS_KEY: ${{ secrets.RAKUTEN_ACCESS_KEY }}
         run: npx tsx src/node/crawl.ts

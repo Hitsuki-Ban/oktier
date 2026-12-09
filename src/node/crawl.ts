@@ -184,7 +184,9 @@ async function main() {
     OPENAI_MODEL_HARD: over('OPENAI_MODEL_HARD'),
     // OpenAI の枠は LocalD1 でなく本番 D1 に直接予約・確定する（並列の巡回・Worker と同じ枠を見る）。dry でも OpenAI は本当に呼ぶので同じ
     AI_BUDGET_DB: { query: async (sql: string, params: unknown[]) => (await d1Query(cf, sql, params))[0]?.results ?? [] },
-    KEEPA_API_KEY: e.KEEPA_API_KEY || undefined
+    KEEPA_API_KEY: e.KEEPA_API_KEY || undefined,
+    // AI 補足を作り直す品（crawl.yml の入力 reenrich_ids）
+    REENRICH_IDS: e.REENRICH_IDS || undefined
   } as unknown as Env;
 
   if (mode === 'dealprobe') {
