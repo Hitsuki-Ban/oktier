@@ -212,6 +212,11 @@ describe('種類（v2.5）', () => {
     expect(normalizeKind('blu-ray')).toBe('その他');
     expect(normalizeKind('ポータブル電源')).toBe('モバイルバッテリー');
     expect(normalizeKind('プロテイン')).toBe('サプリメント');
+    expect(normalizeKind('メモリ')).toBe('PCパーツ');
+    expect(normalizeKind('ノート用メモリ')).toBe('PCパーツ');
+    expect(normalizeKind('メモリーカード')).toBe('メモリーカード');
+    expect(normalizeKind('MIDIキーボード')).toBe('楽器');
+    expect(normalizeKind('シンセサイザー')).toBe('楽器');
     expect(normalizeKind('ドローン')).toBeUndefined();
   });
 
