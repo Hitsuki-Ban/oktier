@@ -5,7 +5,7 @@ import { siteMode, type SaleState, type SiteState } from './engine/sale';
 import demo from './demo.json';
 import { crawlInWorker, type Env } from './env';
 import type { Job } from './jobs';
-import { buildAndStore, detect, detectSale, MODE_KEY, MODE_OVERRIDE_KEY, runJob, scheduleCrawl, servedFinal } from './pipeline';
+import { buildAndStore, detect, detectSale, MODE_KEY, MODE_OVERRIDE_KEY, recapKeyOf, runJob, scheduleCrawl, servedFinal } from './pipeline';
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(typeof data === 'string' ? data : JSON.stringify(data), {
@@ -143,6 +143,12 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (path === '/robots.txt' && env.NOINDEX === '1') return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     if (path === '/api/tiers' && req.method === 'GET') return await tiers(req, env, ctx);
     if (path === '/api/vote' && req.method === 'POST') return await vote(req, env);
+    if (path === '/api/recap' && req.method === 'GET') {
+      // 答え合わせ（アーカイブ中のセールの、終了時点の S・A・TRAP のその後の値段）。アーカイブでなければ 404
+      const st = (await env.KV.get(MODE_KEY, 'json')) as SiteState | null;
+      const body = st?.mode === 'archive' && st.sale?.id != null ? await env.KV.get(recapKeyOf(st.sale.id)) : null;
+      return body ? json(body, 200, { 'Cache-Control': 'public, max-age=300' }) : json({ error: 'not found' }, 404);
+    }
     if (path === '/api/health') {
       // mode：active（セール開催中）/ waiting（セール前）/ archive（セール終了・結果表示中）
       // モード（KV の mode）が無いうち（入れた直後）は、前のやり方（KV の sale から）で出す
