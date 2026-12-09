@@ -267,13 +267,13 @@ async function main() {
       const by = (f: (r: typeof nul[0]) => string) => { const o: Record<string, number> = {}; for (const r of nul) o[f(r)] = (o[f(r)] ?? 0) + 1; return JSON.stringify(o); };
       L(`products ${rows.length}・long あり ${rows.filter((r) => r.long).length}・カードに Amazon ${amz.length}・そのうち long が NULL ${nul.length}`);
       L(`NULL の内訳：本体（ev.body）${by((r) => String(r.body ?? 'なし'))}・usualSrc ${by((r) => String(r.src))}・最後の取り直し ${by((r) => age(r.t))}`);
-      L(`本体が今の価格なのに NULL：${nul.filter((r) => r.body).map((r) => `#${r.id}(${age(r.t)},hist ${r.hd})`).join(' ') || 'なし'}`);
+      L(`本体が今の価格なのに NULL：${nul.filter((r) => r.body).map((r) => `#${r.id}(${age(r.t)},hist ${r.hd},a ${r.aday},at ${r.aat ? new Date(r.aat * 1000).toISOString().slice(5, 16) : '-'},取り直し ${new Date(r.t * 1000).toISOString().slice(5, 16)})`).join(' ') || 'なし'}`);
       L(`例：${nul.slice(0, 30).map((r) => `#${r.id}`).join(' ')}`);
       const since = Math.floor(Date.parse('2026-12-08T08:00:00Z') / 1000);
       L(`Amazon の価格の時刻（card.sh.at、Keepa の最終更新）：NULL ${by((r) => (r.aat ? (r.aat >= since ? '12/8 08時以降' : '12/8 08時より前') : 'なし'))}`);
       L(`Amazon の offers_daily の最後の日：NULL ${by((r) => String(r.aday))}・long あり（参考）${(() => { const o: Record<string, number> = {}; for (const r of amz.filter((x) => x.long)) o[String(r.aday)] = (o[String(r.aday)] ?? 0) + 1; return JSON.stringify(o); })()}`);
       // Keepa を 1 品 1 回（いつもの呼び方）：本体が今の価格なのに NULL の品
-      if (e.KEEPA_API_KEY) {
+      if (e.KEEPA_API_KEY && e.LONG_PROBE_KEEPA === '1') {
         const k = new KeepaAdapter(e.KEEPA_API_KEY);
         const keyOf = new Map((db.db.prepare('SELECT id, item_key FROM products').all() as { id: number; item_key: string }[]).map((r) => [r.id, r.item_key]));
         const floor = Number(e.LONG_PROBE_FLOOR ?? 300);
