@@ -36,6 +36,8 @@ export type DetailKey = 'brand' | 'maker' | 'model' | 'part' | 'group' | 'catego
 /** ドメインが 1 品目について集めてくる情報 */
 export interface Collected {
   sellers: SellerBest[];       // 実質価格の安い順
+  /** 売り場から消えた（ゲーム版：検索を最後までなめて、セール中に無かった）。カードを外して一覧に出さない */
+  gone?: boolean;
   marketMedian?: number;       // 出品価格の中央値（履歴が無いうちの普段価格の代わり）
   otherMedian?: number;        // Amazon 以外の出品価格の中央値（Amazon の価格を信用するかの物差し）
   packQty?: number;            // 比べている出品が何個分か（1 個の出品が無く、まとめ売りだけのとき）

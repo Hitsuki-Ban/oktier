@@ -185,6 +185,19 @@ describe('D1 の書き込みを減らす', () => {
     await d.prepare('UPDATE products SET long = ? WHERE id = 2').bind(L(850, 1500, 299)).run();
     expect(d.takeChanges({ markMaxAge: 86400 })).toHaveLength(1);
   });
+  it('long が NULL から値ありに変わったときは、値段が同じでも必ず書く', async () => {
+    const d = new LocalD1(schema());
+    seed(d);
+    d.track();
+    const v = JSON.stringify({ y1: { lo: 900, d: 20261207, n: 365, near: 3, med: 1500 }, all: { lo: 500, d: 20200101, first: 20190101 }, m0: 202601, m: [900] });
+    // 値段も時刻もそのまま、long だけ NULL → 値あり
+    await d.prepare('UPDATE products SET long = ? WHERE id = 1').bind(v).run();
+    // 時刻と long が変わった（取り直しで long が初めて入った）
+    await d.prepare('UPDATE products SET last_refresh = 5000, long = ? WHERE id = 2').bind(JSON.stringify({ all: { lo: 500, d: 20200101, first: 20190101 } })).run();
+    const ch = d.takeChanges({ markMaxAge: 86400 });
+    expect(ch.map((c) => c.table)).toEqual(['products', 'products']);
+    expect(d.lastTake.marks.size).toBe(0);
+  });
   it('本番の last_refresh が 1 日より古ければ、時刻だけでも商品の行を書く', async () => {
     const d = new LocalD1(schema());
     seed(d);
