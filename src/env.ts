@@ -40,6 +40,8 @@ export interface Env {
   OPENAI_API_KEY?: string;
   /** crawl.yml を起動する GitHub の fine-grained トークン（wrangler secret。無ければ起動しない） */
   GH_DISPATCH_TOKEN?: string;
+  /** AI 補足を作り直す品の id（「1,2,3」。crawl.yml の入力 reenrich_ids） */
+  REENRICH_IDS?: string;
   /** 起動するリポジトリ（既定 Hitsuki-Ban/oktier） */
   GH_REPO?: string;
   KEEPA_API_KEY?: string;

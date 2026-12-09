@@ -6,7 +6,9 @@ import { getJson, redact } from './lib/http';
 import type { Detail } from './engine/types';
 
 /** プロンプト・スキーマ・検査を変えたら上げる。保存済みの ai.pv と違う物は作り直す */
-export const PROMPT_VERSION = 'v2.4';
+export const PROMPT_VERSION = 'v2.5';
+/** 前の版のうち、作り直さない版（v2.5 は種類の直しだけなので、v2.4 で作った物はそのまま使う。種類が一覧に無い物だけ作り直す） */
+export const PV_KEEP = ['v2.4'];
 
 /** カードのバッジに使う種類。表記をそろえるため、この中から選ばせる（どれにも当たらなければ「その他」） */
 export const KINDS = [
@@ -27,6 +29,45 @@ export const KINDS = [
   'その他'
 ] as const;
 export type Kind = (typeof KINDS)[number];
+
+/** 一覧に無い語を一覧の種類に寄せる（AI が一覧に無い語を返したとき） */
+const KIND_ALIAS: [string[], Kind][] = [
+  [['サンダル', 'スニーカー', 'ブーツ', 'スリッパ', 'パンプス', 'ミュール', 'クロッグ'], '靴'],
+  [['リュック', 'スーツケース', 'トート', 'ポーチ', '財布'], 'バッグ'],
+  [['服', 'ウェア', '帽子', '手袋', '靴下', '下着'], 'ファッション'],
+  [['CD', 'DVD', 'Blu-ray', '音楽ソフト', '映像ソフト'], 'その他'],
+  [['PC用メモリ', 'CPU', 'GPU'], 'PCパーツ'],
+  [['マイク'], 'PC周辺機器'],
+  [['ポータブル電源'], 'モバイルバッテリー'],
+  [['カーテン', 'ラグ'], 'インテリア'],
+  [['カーナビ', 'バイク用品', '自転車用品'], 'カー用品'],
+  [['お茶', '紅茶', 'コーヒー'], '飲料'],
+  [['プロテイン'], 'サプリメント']
+];
+const ALIAS = new Map(KIND_ALIAS.flatMap(([ws, k]) => ws.map((w) => [w.toLowerCase(), k] as const)));
+/** 種類を一覧の語にそろえる。一覧の語ならそのまま、別名なら一覧の語、どちらでもなければ undefined */
+export function normalizeKind(kind: string): Kind | undefined {
+  const k = kind.trim();
+  if ((KINDS as readonly string[]).includes(k)) return k as Kind;
+  return ALIAS.get(k.toLowerCase());
+}
+const isKind = (k: string) => (KINDS as readonly string[]).includes(k);
+/** 種類だけの問題（名前は消さない） */
+const KIND_ISSUE = '種類が一覧に無い';
+
+/** カテゴリから見て、種類がおかしくないか（やわらかい検査：medium で 1 回やり直し、結果はそのまま採用） */
+const SHOE_CAT = /靴|シューズ|サンダル|スニーカー|ブーツ|スリッパ|パンプス|ミュール|クロッグ|ローファー/;
+const SHOE_OK: readonly string[] = ['靴', 'ファッション', 'スポーツ用品', 'アウトドア用品', 'ベビー用品', '日用品', 'その他'];
+const BAG_CAT = /バッグ|リュック|スーツケース|キャリーケース|財布|ポーチ|トート|かばん|鞄|ランドセル/;
+const BAG_OK: readonly string[] = ['バッグ', 'ファッション'];
+export function softIssues(info: AiInfo, f: Facts): string[] {
+  const d = f.detail ?? {};
+  const cat = [d.category?.v, d.group?.v, f.genre].filter(Boolean).join(' ');
+  if (!cat) return [];
+  if (SHOE_CAT.test(cat) && !SHOE_OK.includes(info.kind)) return [`カテゴリが靴なのに種類が違う（${info.kind}）`];
+  if (!SHOE_CAT.test(cat) && BAG_CAT.test(cat) && !BAG_OK.includes(info.kind)) return [`カテゴリがバッグなのに種類が違う（${info.kind}）`];
+  return [];
+}
 
 export interface AiInfo {
   name: string;
@@ -69,7 +110,8 @@ export const AI_SCHEMA = {
     properties: {
       name: { type: 'string' },
       brand: { type: 'string' },
-      kind: { type: 'string', enum: [...KINDS] },
+      // enum にすると、一覧に無い語（サンダル）が頭の字の同じ語（サプリメント・サービス）に押し込まれるので、文字列で受けて normalizeKind でそろえる
+      kind: { type: 'string' },
       virtual: { type: 'boolean' },
       accessory: { type: 'boolean' },
       tags: { type: 'array', items: { type: 'string' } },
@@ -90,7 +132,7 @@ export const SYSTEM = `あなたは日本の通販サイトの商品情報を、
 1. 入力にある事実だけを使う。入力に無い数値・仕様・評判は書かない。
 2. brand: 商品名(元)に書かれているブランド名・シリーズ名を、その表記のまま書く。訳さない。ローマ字やカタカナに書き直さない。親会社・メーカーの名前に置き換えない（「マミーポコ」を「unicharm」にしない）。「ブランド」欄・「メーカー」欄は手がかりで、そこに会社名が入っていることがある。商品名(元)にブランド名が無いときだけ、Amazon の「ブランド」欄、無ければ「メーカー」欄の値を使う（括弧で英語表記が併記されていれば、どちらか一方）。Yahoo の「ブランド」欄はショップが付けるので、商品名(元)か「説明」に同じ語があるときだけ使う。どれも無ければ空文字。ただし商品名から別の製品向けの互換品・対応品・交換部品と読めるとき（「対応」「互換」「用」など）は、対象の製品名（「ダイソン」「GARMIN」など）は brand にしない。
 3. name: 全角20字以内（英数字は半角で0.5字）。「ブランド＋商品の種類＋特徴1つ」の形。brand が空でなければ必ず含める。互換品・対応品は「◯◯用」と対象を書く。ゲーム・本・映像・音楽など作品名がある物は、作品名を訳さずそのまま入れる。型番は「型番」欄にあり、かつ8文字以下のときだけ入れてよい。KN95・N95・USB-C・Wi-Fi 6・IPX7 のような規格名は型番ではなく、買う人が比べる性能なので、商品名にあれば name か tags に必ず残す。宣伝文句・送料・ポイント・セール・検索用の語の羅列は入れない。
-4. kind: 一覧から最も近い種類を1つ選ぶ。どれにも当たらなければ「その他」。
+4. kind: 下の一覧の語を一字一句そのまま1つ書く。一覧に無い物は近い分類を選ぶ（サンダル・スニーカー・ブーツは「靴」、リュック・財布は「バッグ」、帽子・靴下・下着は「ファッション」、プロテインは「サプリメント」、お茶・コーヒーは「飲料」、ポータブル電源は「モバイルバッテリー」）。どれにも当たらなければ「その他」。
 5. virtual: 形のある物でなければ true（レンタル、回線、データチャージ、ギフト券、ダウンロード版、保証・工事などのサービス）。
 6. accessory: 特定の製品・サービス専用の付属品・交換部品・追加チャージなら true。単体で使える物なら false。
 7. tags: 特徴を表す短い語を最大4つ（各全角8字以内）。
@@ -133,6 +175,14 @@ export const SYSTEM = `あなたは日本の通販サイトの商品情報を、
 価格: 1280円
 出力:
 {"name":"GREENTECH ダイソン用互換フィルター 2個","brand":"GREENTECH","kind":"掃除機","virtual":false,"accessory":true,"tags":["互換品","V7/V8用","2個入り"],"desc":"ダイソンV7・V8の吸引力が落ちてきたときの交換用に","specs":[{"k":"対応機種","v":"V7/V8"},{"k":"入数","v":"2個"}],"ser":"unknown","confidence":"high"}
+
+入力:
+商品名(元): [イフミー] キッズ サンダル 子供 水陸両用 マジックテープ 15cm-21cm 〔Amazon〕
+ブランド: IFME 〔Amazon〕
+カテゴリ: シューズ > キッズ > サンダル 〔Amazon〕
+価格: 2990円
+出力:
+{"name":"イフミー キッズサンダル 水陸両用","brand":"イフミー","kind":"靴","virtual":false,"accessory":false,"tags":["キッズ","水陸両用","マジックテープ"],"desc":"水遊びや公園で、子どもが一人で履きやすいサンダルを探す人に","specs":[{"k":"サイズ","v":"15cm-21cm"}],"ser":"unknown","confidence":"high"}
 
 # 種類の一覧
 ${KINDS.join('、')}`;
@@ -210,7 +260,7 @@ export function validate(info: AiInfo, f: Facts): string[] {
   }
   if (!info.name) issues.push('名前が空');
   else if (width(info.name) > 20) issues.push(`名前が長い（${width(info.name)}字）`);
-  if (!(KINDS as readonly string[]).includes(info.kind)) issues.push(`種類が一覧に無い（${info.kind}）`);
+  if (!isKind(info.kind)) issues.push(`${KIND_ISSUE}（${info.kind}）`);
   // ブランド：Amazon のブランド欄には会社名（unicharm・コイズミ）が入ることがあり、Yahoo! のブランド欄はショップの付け間違いがある。
   // なので欄の値と同じかは見ない。AI の brand が名前に入っていること、入力のどこかに書いてあること（作った名前でないこと）を見る
   const d = f.detail ?? {};
@@ -364,15 +414,19 @@ export async function enrich(apiKey: string, bulk: Route, f: Facts, o: EnrichOpt
       throw err;
     }
     if (t) await o.budget!.settle(t, a.input, a.output);
-    return { info: a.info, issues: a.info ? validate(a.info, f) : ['応答なし'] };
+    // 一覧に無い種類は、別名なら一覧の語に直す（直せなければそのまま。検査で「種類が一覧に無い」になる）
+    const info = a.info ? { ...a.info, kind: normalizeKind(a.info.kind) ?? a.info.kind } : null;
+    return { info, issues: info ? validate(info, f) : ['応答なし'] };
   };
   const first = await run(bulk);
   if (!first) { aiUsage.skipped++; return null; }
   aiUsage.items++;
   let { info, issues } = first;
   let used: Route = bulk;
-  const reasons = escalationReasons(info, issues, o);
-  for (const i of issues) { const k = i.replace(/（.*$/, ''); aiUsage.issues[k] = (aiUsage.issues[k] ?? 0) + 1; }
+  const soft = info ? softIssues(info, f) : [];
+  // 種類だけの問題では hard で作り直さない（medium で 1 回やり直す）
+  const reasons = escalationReasons(info, issues.filter((i) => !i.startsWith(KIND_ISSUE)), o);
+  for (const i of [...issues, ...soft]) { const k = i.replace(/（.*$/, ''); aiUsage.issues[k] = (aiUsage.issues[k] ?? 0) + 1; }
   let escalated: string[] | undefined;
   if (reasons.length && o.hard && o.hard.model !== bulk.model) {
     // 作り直しが失敗しても、1 回目の結果は捨てない。枠が無ければ（null）作り直さない
@@ -384,13 +438,20 @@ export async function enrich(apiKey: string, bulk: Route, f: Facts, o: EnrichOpt
       if (again?.info && (!again.issues.length || !info)) { ({ info, issues } = again); used = o.hard; }
     }
   }
-  // まだ検査に通らなければ（作り直しが使えない・作り直しも通らない）、bulk を medium で 1 回やり直す
-  if (issues.length && bulk.effort !== 'medium') {
+  // まだ検査に通らなければ（作り直しが使えない・作り直しも通らない）、またはカテゴリと種類が合わなければ（やわらかい検査）、
+  // bulk を medium で 1 回やり直す。やわらかい検査でのやり直しは、結果をそのまま採用する
+  const softRetry = !!soft.length && used === bulk;
+  if ((issues.length || softRetry) && bulk.effort !== 'medium') {
     const again = await run({ ...bulk, effort: 'medium' }).catch((err) => { console.warn(`OpenAI のやり直しに失敗: ${redact(String(err))}`); return undefined; });
     if (again !== null) aiUsage.retries++;
-    if (again?.info && (!again.issues.length || !info)) { ({ info, issues } = again); used = { ...bulk, effort: 'medium' }; }
+    if (again?.info && (softRetry || !again.issues.length || !info)) { ({ info, issues } = again); used = { ...bulk, effort: 'medium' }; }
   }
   if (!info) return null;
+  // 種類だけの問題なら、名前は残して種類を「その他」にする
+  if (issues.length && issues.every((i) => i.startsWith(KIND_ISSUE))) {
+    info = { ...info, kind: 'その他', issues };
+    issues = [];
+  }
   if (issues.length) {
     aiUsage.fallbacks++;
     info = { ...info, name: '', kind: (KINDS as readonly string[]).includes(info.kind) ? info.kind : 'その他', confidence: 'low', issues };

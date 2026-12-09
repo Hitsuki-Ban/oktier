@@ -1,6 +1,6 @@
 // 取得パイプライン（Cloudflare 層）：cron でジョブを積み、Queue で 1 件ずつ処理し、cron で Tier を組み立てる。
 // ドメイン（通販・ゲームなど）の違いは Domain 越しにだけ扱う。ここにはショップ名も API も出てこない。
-import { enrich, PROMPT_VERSION, type Effort, type EnrichOptions, type Facts, type Route } from './ai';
+import { enrich, KINDS, PROMPT_VERSION, PV_KEEP, type Effort, type EnrichOptions, type Facts, type Route } from './ai';
 import { domainFrom, scoringOf } from './domain';
 import {
   AMZ_STALE_SEC, sizeOddOf, buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, isFashion, isAmazonBrand, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
@@ -452,6 +452,34 @@ export async function detectSale(env: Env): Promise<SaleState | null> {
   return sale;
 }
 
+/**
+ * AI 補足を作る・作り直す品（id、先頭から）。まだ無い物、30 日より古い物、種類（kind）を持たない古い形式の物、
+ * 別のモデルで作った物、作り直す版（PROMPT_VERSION・PV_KEEP 以外）で作った物、種類が一覧に無い物。TRAP と上位から。
+ * REENRICH_IDS の品は、ほかの条件にかかわらず先頭に（件数の上限を超えても全部）
+ */
+export async function enrichNeed(env: Env, now: number): Promise<{ id: number }[]> {
+  // 版：PV_KEEP の版（v2.4）は作り直さない。種類が一覧に無い物（v2.4 までの enum の押し込み・古い語）は作り直す。
+  // REENRICH_IDS（crawl.yml の入力 reenrich_ids）の品は、ほかの条件にかかわらず先頭で作り直す
+  const lit = (s: string) => `'${s.replace(/'/g, "''")}'`;
+  const pvs = [PROMPT_VERSION, ...PV_KEEP].map(lit).join(',');
+  const kinds = KINDS.map(lit).join(',');
+  const re = reenrichIds(env.REENRICH_IDS);
+  const reSql = re.length ? `id IN (${re.join(',')})` : 'id < 0';
+  const { results } = await env.DB.prepare(
+    `SELECT id FROM products WHERE (${reSql}) OR (last_refresh > ? AND metrics IS NOT NULL AND card IS NOT NULL
+       AND (ai_at IS NULL OR ai_at < ? OR json_extract(ai, '$.kind') IS NULL OR COALESCE(json_extract(ai, '$.model'), '') NOT IN (?, ?)
+            OR COALESCE(json_extract(ai, '$.pv'), '') NOT IN (${pvs}) OR json_extract(ai, '$.kind') NOT IN (${kinds}))
+       AND (detail IS NOT NULL OR ai_at IS NULL))
+     ORDER BY (${reSql}) DESC, (json_extract(metrics, '$.trap') IS NOT NULL) DESC, json_extract(metrics, '$.D') DESC LIMIT ?`
+  ).bind(now - 86400, now - 30 * 86400, env.OPENAI_MODEL, env.OPENAI_MODEL_HARD || env.OPENAI_MODEL, Math.max(num(env.ENRICH_PER_RUN, 20), re.length)).all<{ id: number }>();
+  return results;
+}
+
+/** 作り直す品の id（「1,2,3」。数でない物は捨てる。多くても 200 件） */
+export function reenrichIds(v: string | undefined): number[] {
+  return [...new Set((v ?? '').split(',').map((x) => Number(x.trim())).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 200);
+}
+
 /** Tier の組み立てに使う行（お得度の高い順・TRAP 優先で BUILD_LIMIT 件）。実体のない物・付属品の見当つき */
 export async function buildRows(env: Env, now: number) {
   const d = domainFrom(env);
@@ -533,13 +561,7 @@ export async function buildAndStore(env: Env) {
   // 別のモデル（OPENAI_MODEL・OPENAI_MODEL_HARD 以外）や前の版のプロンプト（PROMPT_VERSION）で作った物。TRAP と上位から。
   // 作り直しは事実（detail）を取り直した後にする（v2 にする前の商品は、次の取り直しで detail が入る）
   if (env.OPENAI_API_KEY) {
-    const { results: need } = await env.DB.prepare(
-      `SELECT id FROM products WHERE last_refresh > ? AND metrics IS NOT NULL AND card IS NOT NULL
-         AND (ai_at IS NULL OR ai_at < ? OR json_extract(ai, '$.kind') IS NULL OR COALESCE(json_extract(ai, '$.model'), '') NOT IN (?, ?)
-              OR COALESCE(json_extract(ai, '$.pv'), '') != ?)
-         AND (detail IS NOT NULL OR ai_at IS NULL)
-       ORDER BY (json_extract(metrics, '$.trap') IS NOT NULL) DESC, json_extract(metrics, '$.D') DESC LIMIT ?`
-    ).bind(now - 86400, now - 30 * 86400, env.OPENAI_MODEL, env.OPENAI_MODEL_HARD || env.OPENAI_MODEL, PROMPT_VERSION, num(env.ENRICH_PER_RUN, 20)).all<{ id: number }>();
+    const need = await enrichNeed(env, now);
     // 今日の上限を超えていれば、00:00 UTC まで AI 補足を積まない
     const { bulk, budget } = aiRoutes(env);
     if (await budget.open(bulk.model)) await sendAll(env, need.map((r): Job => ({ type: 'enrich', productId: r.id })));
