@@ -258,7 +258,9 @@ async function main() {
     if ((e.LONG_PROBE_SET ?? 'null') === 'null') { // 調べる用のブランチだけ：既定で NULL の内訳
       // 読むだけ（Keepa は呼ばない）：カードに Amazon が出ているのに long が NULL の品の内訳
       const rows = db.db.prepare(`SELECT id, last_refresh AS t, long, json_extract(metrics, '$.usualSrc') AS src, json_extract(metrics, '$.ev.body') AS body,
-        json_array_length(hist) AS hd, (SELECT COUNT(*) FROM json_each(card, '$.sh') WHERE json_extract(value, '$.k') = 'a') AS a FROM products`).all() as { id: number; t: number; long: string | null; src: string | null; body: number | null; hd: number; a: number }[];
+        json_array_length(hist) AS hd, (SELECT COUNT(*) FROM json_each(card, '$.sh') WHERE json_extract(value, '$.k') = 'a') AS a,
+        (SELECT MAX(json_extract(value, '$.at')) FROM json_each(card, '$.sh') WHERE json_extract(value, '$.k') = 'a') AS aat,
+        (SELECT MAX(day) FROM offers_daily o WHERE o.product_id = products.id AND o.seller = 'a') AS aday FROM products`).all() as { id: number; t: number; long: string | null; src: string | null; body: number | null; hd: number; a: number; aat: number | null; aday: string | null }[];
       const amz = rows.filter((r) => r.a > 0);
       const nul = amz.filter((r) => !r.long);
       const age = (t: number) => (now - t < 6 * 3600 ? '<6h' : now - t < 86400 ? '<1d' : now - t < 3 * 86400 ? '<3d' : '>=3d');
@@ -267,6 +269,9 @@ async function main() {
       L(`NULL の内訳：本体（ev.body）${by((r) => String(r.body ?? 'なし'))}・usualSrc ${by((r) => String(r.src))}・最後の取り直し ${by((r) => age(r.t))}`);
       L(`本体が今の価格なのに NULL：${nul.filter((r) => r.body).map((r) => `#${r.id}(${age(r.t)},hist ${r.hd})`).join(' ') || 'なし'}`);
       L(`例：${nul.slice(0, 30).map((r) => `#${r.id}`).join(' ')}`);
+      const since = Math.floor(Date.parse('2026-12-08T08:00:00Z') / 1000);
+      L(`Amazon の価格の時刻（card.sh.at、Keepa の最終更新）：NULL ${by((r) => (r.aat ? (r.aat >= since ? '12/8 08時以降' : '12/8 08時より前') : 'なし'))}`);
+      L(`Amazon の offers_daily の最後の日：NULL ${by((r) => String(r.aday))}・long あり（参考）${(() => { const o: Record<string, number> = {}; for (const r of amz.filter((x) => x.long)) o[String(r.aday)] = (o[String(r.aday)] ?? 0) + 1; return JSON.stringify(o); })()}`);
       return;
     }
     if (!e.KEEPA_API_KEY) { L('KEEPA_API_KEY がありません'); return; }
