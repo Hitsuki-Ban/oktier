@@ -49,6 +49,18 @@ describe('Steam のドメイン', () => {
     expect(col.regular).toBe(1000);
     expect(col.image).toContain('/apps/20/abc123/header.jpg');
   });
+  it('取り直しが探索より先に来ても、検索を 1 回だけなめて使う（個別 API は呼ばない）。レビューが少ない品の行も使う', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => {
+      urls.push(String(u));
+      return new Response(JSON.stringify({ success: 1, total_count: 2, results_html: row(10, 'A', 50, '¥ 500', '¥ 1,000', 90, '250') + row(30, 'C', 50, '¥ 100', '¥ 200', 80, '99') }));
+    }));
+    const [a, c] = await Promise.all([createSteamDomain({ gapMs: 0 }).collect('steam:10'), createSteamDomain({ gapMs: 0 }).collect('steam:30')]);
+    expect(a.sellers[0].price).toBe(500);
+    expect(c.sellers[0].price).toBe(100);
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain('search/results');
+  });
   it('検索に出てこなかった品は appdetails（円は 100 倍）と appreviews で取る', async () => {
     vi.stubGlobal('fetch', vi.fn(async (u: string) => {
       if (String(u).includes('appdetails')) return new Response(JSON.stringify({ 99: { success: true, data: { price_overview: { currency: 'JPY', initial: 198000, final: 198000, discount_percent: 0 } } } }));
