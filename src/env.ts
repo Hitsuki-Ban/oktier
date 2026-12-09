@@ -70,7 +70,10 @@ export interface Env {
   /** Steam を続けて呼ぶときの間（ミリ秒） */
   STEAM_GAP_MS?: string;
   /** セールの終わり（UNIX 秒）。過ぎたら、その前の一覧を終了時点の順位として残し、/api/tiers はそれを返す。空なら使わない */
+  /** 前のやり方の「セールの終わり」（UNIX 秒）。入っていればそちらで動く。ふだんは空で、登録したセールの終わりを使う */
   FINAL_AT?: string;
+  /** セールが終わってからアーカイブ（終了時点の順位と答え合わせ）を出す日数。既定 14 */
+  ARCHIVE_DAYS?: string;
   KEEPA_URL?: string;
   ADMIN_TOKEN?: string;
   VOTE_SALT?: string;
