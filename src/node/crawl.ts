@@ -255,6 +255,20 @@ async function main() {
     // 確かめる用（書かない）：Amazon の品 10 件を、days=120 と全期間（days なし）で 1 回ずつ呼び、使ったトークン・応答の大きさ・時間を比べる。
     // 1 件でもトークンが増えたら、そこで止める
     const L = (x: string) => console.log(`LONG|${redact(x)}`);
+    if ((e.LONG_PROBE_SET ?? 'null') === 'null') { // 調べる用のブランチだけ：既定で NULL の内訳
+      // 読むだけ（Keepa は呼ばない）：カードに Amazon が出ているのに long が NULL の品の内訳
+      const rows = db.db.prepare(`SELECT id, last_refresh AS t, long, json_extract(metrics, '$.usualSrc') AS src, json_extract(metrics, '$.ev.body') AS body,
+        json_array_length(hist) AS hd, (SELECT COUNT(*) FROM json_each(card, '$.sh') WHERE json_extract(value, '$.k') = 'a') AS a FROM products`).all() as { id: number; t: number; long: string | null; src: string | null; body: number | null; hd: number; a: number }[];
+      const amz = rows.filter((r) => r.a > 0);
+      const nul = amz.filter((r) => !r.long);
+      const age = (t: number) => (now - t < 6 * 3600 ? '<6h' : now - t < 86400 ? '<1d' : now - t < 3 * 86400 ? '<3d' : '>=3d');
+      const by = (f: (r: typeof nul[0]) => string) => { const o: Record<string, number> = {}; for (const r of nul) o[f(r)] = (o[f(r)] ?? 0) + 1; return JSON.stringify(o); };
+      L(`products ${rows.length}・long あり ${rows.filter((r) => r.long).length}・カードに Amazon ${amz.length}・そのうち long が NULL ${nul.length}`);
+      L(`NULL の内訳：本体（ev.body）${by((r) => String(r.body ?? 'なし'))}・usualSrc ${by((r) => String(r.src))}・最後の取り直し ${by((r) => age(r.t))}`);
+      L(`本体が今の価格なのに NULL：${nul.filter((r) => r.body).map((r) => `#${r.id}(${age(r.t)},hist ${r.hd})`).join(' ') || 'なし'}`);
+      L(`例：${nul.slice(0, 30).map((r) => `#${r.id}`).join(' ')}`);
+      return;
+    }
     if (!e.KEEPA_API_KEY) { L('KEEPA_API_KEY がありません'); return; }
     const k = new KeepaAdapter(e.KEEPA_API_KEY);
     if (e.LONG_PROBE_SET !== 'ten') {
