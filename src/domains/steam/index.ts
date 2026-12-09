@@ -34,6 +34,8 @@ let fallbackUsed = 0;
 /** この回の検索（全ページ）。取り直しのジョブが探索より先に来ても、1 回だけなめて共有する */
 let scanning: Promise<SearchRow[]> | undefined;
 let scanAt = 0;
+/** この回の検索を最後のページまでなめられたか（429 で諦めた回は false） */
+let scanComplete = false;
 /** 個別取得で呼びすぎ（JSON でない応答）が出たら、この回は個別取得をやめる */
 let throttled = false;
 /** Steam を最後に呼んだ時刻（Domain を作り直しても間を空ける） */
@@ -49,7 +51,7 @@ export function roundReviews(n: number | undefined): number | undefined {
   return Math.round(n / unit) * unit;
 }
 /** テスト用：覚えた行と個別取得の回数を消す */
-export function resetSteamCache() { rows.clear(); fallbackUsed = 0; lastCall = 0; scanning = undefined; scanAt = 0; throttled = false; }
+export function resetSteamCache() { rows.clear(); fallbackUsed = 0; lastCall = 0; scanning = undefined; scanAt = 0; throttled = false; scanComplete = false; }
 
 export const STEAM_GENRE = 'specials';
 const JST = 9 * 3600;
@@ -80,7 +82,7 @@ export function steamSaleName(_source: string | null, start: number): string {
   return 'Steam のセール';
 }
 
-export const steamUsage = { search: 0, details: 0, reviews: 0, failed: 0, limited: 0, waitedSec: 0, pages: 0, deferred: 0 };
+export const steamUsage = { search: 0, details: 0, reviews: 0, failed: 0, limited: 0, waitedSec: 0, pages: 0, deferred: 0, gone: 0 };
 
 export function createSteamDomain(c: SteamConfig = {}): Domain {
   const maxGames = c.maxGames ?? 3000;
@@ -97,6 +99,7 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
    */
   async function scan(): Promise<SearchRow[]> {
     const out: SearchRow[] = [];
+    let complete = true;
     let wait = c.backoffMs ?? 60_000;
     let waited = 0;
     const maxWait = c.maxWaitMs ?? 15 * 60_000;
@@ -109,7 +112,7 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
       } catch (e) {
         if (!(e instanceof ApiError && e.status === 429)) throw e;
         steamUsage.limited++;
-        if (waited + wait > maxWait) { c.log?.(`Steam の検索：${p + 1} ページ目で 429。待ちの上限なので、読めた ${out.length} 行で続ける`); break; }
+        if (waited + wait > maxWait) { complete = false; c.log?.(`Steam の検索：${p + 1} ページ目で 429。待ちの上限なので、読めた ${out.length} 行で続ける`); break; }
         c.log?.(`Steam の検索：${p + 1} ページ目で 429。${Math.round(wait / 1000)} 秒待つ`);
         await sleep(wait);
         waited += wait; steamUsage.waitedSec += Math.round(wait / 1000);
@@ -121,7 +124,9 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
       const got = parseSearchHtml(j.results_html ?? '');
       out.push(...got);
       if (!got.length || (p + 1) * 100 >= (j.total_count ?? 0)) break;
+      if (p === maxPages - 1) complete = false; // ページの上限で止めた
     }
+    scanComplete = complete && out.length > 0;
     return out;
   }
 
@@ -195,6 +200,10 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
       let price: number | undefined, original: number | undefined, pct: number | undefined, n: number | undefined, title: string | undefined;
       if (r) {
         price = r.final; original = r.original ?? r.final; pct = r.reviewPct; n = r.reviewN; title = r.name;
+      } else if (scanComplete) {
+        // 検索を最後までなめて、セール中に無かった＝セールが終わった。一覧から外す（個別 API は呼ばない）
+        steamUsage.gone++;
+        return { sellers: [], reviews: 0, periods: [], gone: true };
       } else {
         // 検索に出てこなかった品（セールが終わったなど）：価格と評価を個別に取る（1 回の巡回で fallbackPerRun 本まで）
         if (throttled || fallbackUsed >= (c.fallbackPerRun ?? 150)) { steamUsage.deferred++; throw new SkipError('個別取得の上限なので次の回に回す'); }

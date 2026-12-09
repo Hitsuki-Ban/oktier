@@ -110,7 +110,7 @@ export async function refreshPlan(env: Env, now = nowSec()) {
     `SELECT id FROM products
       WHERE last_refresh < ? OR (last_refresh < ? AND json_extract(metrics, '$.real') >= 0.6 AND json_extract(metrics, '$.usualSrc') = 'history')
       ORDER BY (json_extract(metrics, '$.real') >= 0.6 AND json_extract(metrics, '$.usualSrc') = 'history') DESC, last_refresh LIMIT ?`)
-    .bind(now - 6 * 3600, now - 3300, limit)
+    .bind(now - num(env.REFRESH_REST_AGE, 6 * 3600), now - 3300, limit)
     .all<{ id: number }>();
   const rest = results.map((r) => r.id).filter((id) => !taken.has(id)).slice(0, limit - taken.size);
   // 優先枠の内訳（S / アリ付き / A のすぐ下の B / 上位 A）。1 件が複数に当たるときは前の方で数える
@@ -342,7 +342,8 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   const rating = env.KEEPA_RATING === '1' || (env.KEEPA_RATING === 'candidates' && p.cand === 1 && !isBookGenre(p.root_genre, p.leaf_genre, p.title));
   const col = await d.collect(p.item_key, { rating });
   if (!col.sellers.length) {
-    await env.DB.prepare('UPDATE products SET last_refresh = ? WHERE id = ?').bind(now, p.id).run();
+    // gone（売り場から消えた）ならカードを外す（組み立ては card のある品だけ。戻ってきたら次の取り直しで作り直す）
+    await env.DB.prepare(`UPDATE products SET last_refresh = ?${col.gone ? ', card = NULL' : ''} WHERE id = ?`).bind(now, p.id).run();
     return;
   }
   const { hist, m, card, rootGenre } = await assess(env, d, p, col, now);
