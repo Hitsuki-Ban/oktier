@@ -343,7 +343,15 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   const col = await d.collect(p.item_key, { rating });
   if (!col.sellers.length) {
     // gone（売り場から消えた）ならカードを外す（組み立ては card のある品だけ。戻ってきたら次の取り直しで作り直す）
-    await env.DB.prepare(`UPDATE products SET last_refresh = ?${col.gone ? ', card = NULL' : ''} WHERE id = ?`).bind(now, p.id).run();
+    if (col.gone || env.DOMAIN === 'steam') {
+      await env.DB.prepare(`UPDATE products SET last_refresh = ?${col.gone ? ', card = NULL' : ''} WHERE id = ?`).bind(now, p.id).run();
+      return;
+    }
+    // 値段が取れない（在庫切れ等）：card に oos（最初に取れなかった時刻、すでにあれば保つ）を付け、Tier の組み立てから外す。
+    // card は NULL にしない（取り直しの順番が card を見ている）。値段が取れた回は makeCard で作り直すので oos は消える
+    await env.DB.prepare(
+      `UPDATE products SET last_refresh = ?, card = CASE WHEN card IS NULL THEN NULL ELSE json_set(card, '$.oos', COALESCE(json_extract(card, '$.oos'), ?)) END WHERE id = ?`
+    ).bind(now, now, p.id).run();
     return;
   }
   const { hist, m, card, rootGenre } = await assess(env, d, p, col, now);
@@ -489,7 +497,7 @@ export async function buildRows(env: Env, now: number) {
             z.priced AS zpriced, z.ok AS zok, z.checked_at AS zat, p.long AS long
        FROM products p LEFT JOIN (SELECT product_id, COUNT(*) AS n FROM votes GROUP BY product_id) v ON v.product_id = p.id
        LEFT JOIN size_check z ON z.product_id = p.id
-      WHERE p.last_refresh > ? AND p.card IS NOT NULL AND p.metrics IS NOT NULL
+      WHERE p.last_refresh > ? AND p.card IS NOT NULL AND p.metrics IS NOT NULL AND json_extract(p.card, '$.oos') IS NULL
       ORDER BY (json_extract(p.metrics, '$.trap') IS NOT NULL) DESC, json_extract(p.metrics, '$.D') DESC
       LIMIT ?`
   ).bind(now - 3 * 86400, num(env.BUILD_LIMIT, 1500)).all<BuildRow & { title: string; leaf: string | null; sh0: string | null; sh0at: number | null; zpriced: number | null; zok: number | null; zat: number | null }>();
