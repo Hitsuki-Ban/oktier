@@ -272,6 +272,37 @@ async function main() {
       const since = Math.floor(Date.parse('2026-12-08T08:00:00Z') / 1000);
       L(`Amazon の価格の時刻（card.sh.at、Keepa の最終更新）：NULL ${by((r) => (r.aat ? (r.aat >= since ? '12/8 08時以降' : '12/8 08時より前') : 'なし'))}`);
       L(`Amazon の offers_daily の最後の日：NULL ${by((r) => String(r.aday))}・long あり（参考）${(() => { const o: Record<string, number> = {}; for (const r of amz.filter((x) => x.long)) o[String(r.aday)] = (o[String(r.aday)] ?? 0) + 1; return JSON.stringify(o); })()}`);
+      // Keepa を 1 品 1 回（いつもの呼び方）：本体が今の価格なのに NULL の品
+      if (e.KEEPA_API_KEY) {
+        const k = new KeepaAdapter(e.KEEPA_API_KEY);
+        const keyOf = new Map((db.db.prepare('SELECT id, item_key FROM products').all() as { id: number; item_key: string }[]).map((r) => [r.id, r.item_key]));
+        const floor = Number(e.LONG_PROBE_FLOOR ?? 300);
+        const kmin = (m: number) => (m + 21564000) * 60;
+        const ymdOf = (t: number) => new Date((t + 9 * 3600) * 1000).toISOString().slice(0, 10);
+        let left = Infinity, rate = 0, used = 0;
+        const reasons: Record<string, number> = {};
+        for (const r of nul.filter((x) => x.body)) {
+          while (left < floor && rate > 0) { const w = Math.ceil((floor + 20 - left) / rate) * 60_000; L(`Keepa の残り ${left}：${Math.round(w / 1000)} 秒待つ`); await new Promise((res) => setTimeout(res, w)); left += rate * (w / 60_000); }
+          const key = keyOf.get(r.id);
+          if (!key) continue;
+          const q = await k.probeHistory(key).catch((err) => { L(`#${r.id} 取得できない：${String(err).slice(0, 120)}`); return null; });
+          if (!q) continue;
+          used += Math.max(0, q.tokens); left = q.left ?? left; rate = q.rate ?? rate;
+          const pr = q.product;
+          if (!pr?.asin) { reasons['商品なし'] = (reasons['商品なし'] ?? 0) + 1; L(`#${r.id} Keepa に商品なし`); continue; }
+          const ser = (i: number) => { const x = pr.csv?.[i]; return x && x.length >= 2 ? `${ymdOf(kmin(x[0]))}・${x.length >> 1} 点・最後 ${x[x.length - 1]}` : 'なし'; };
+          const today = Math.floor((now + 9 * 3600) / 86400);
+          const starts = [pr.csv?.[0], pr.csv?.[1]].filter((x): x is number[] => !!x && x.length >= 2).map((x) => Math.floor((kmin(x[0]) + 9 * 3600) / 86400));
+          const span = starts.length ? today - Math.min(...starts) : 0;
+          const src: Record<string, number> = {};
+          for (const [, , c = 0] of span > 0 ? keepaDaily(pr, now, span) : []) src[['own', 'sellerOk', 'sellerWeak', 'drop'][c]] = (src[['own', 'sellerOk', 'sellerWeak', 'drop'][c]] ?? 0) + 1;
+          const lg = keepaLong(pr, now);
+          const why = lg ? '今は値あり' : !starts.length ? 'csv[0]・csv[1] が無い' : span <= 0 ? '最初の時刻が今日' : !(src.own || src.sellerOk) ? 'own・sellerOk の日が無い' : '不明';
+          reasons[why] = (reasons[why] ?? 0) + 1;
+          L(`#${r.id} csv0 ${ser(0)}／csv1 ${ser(1)}／span ${span} 日／src ${JSON.stringify(src)}／long ${lg ? `y1 ${lg.y1?.lo ?? '-'} n ${lg.y1?.n ?? 0}` : 'undefined'}（${why}）／stats.current0 ${pr.stats?.current?.[0]}`);
+        }
+        L(`Keepa ${used} トークン・理由の内訳 ${JSON.stringify(reasons)}`);
+      }
       return;
     }
     if (!e.KEEPA_API_KEY) { L('KEEPA_API_KEY がありません'); return; }
