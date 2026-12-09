@@ -3,7 +3,7 @@ name: Crawl (games)
 # Steam の公開 API（キー不要）だけを呼び、ゲーム版の D1・KV に書く。AI 補足はしない。
 # D1 の書き込みは 1 日 15,000 行まで（アカウントの無料枠 10 万行を、買いアリの 70,000 と分ける）
 on:
-  # 毎時 37 分（買いアリの :47 と重ならないように）
+  # 毎時 37 分（予備。GitHub の schedule は当てにならないので、ふだんは買いアリの crawl.yml の kick-games ジョブが :47 ごろに起動する）
   schedule:
     - cron: '37 * * * *'
   workflow_dispatch:
