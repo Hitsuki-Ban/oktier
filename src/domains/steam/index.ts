@@ -31,6 +31,11 @@ export interface SteamConfig {
  */
 const rows = new Map<number, SearchRow & { at: number }>();
 let fallbackUsed = 0;
+/** この回の検索（全ページ）。取り直しのジョブが探索より先に来ても、1 回だけなめて共有する */
+let scanning: Promise<SearchRow[]> | undefined;
+let scanAt = 0;
+/** 個別取得で呼びすぎ（JSON でない応答）が出たら、この回は個別取得をやめる */
+let throttled = false;
 /** Steam を最後に呼んだ時刻（Domain を作り直しても間を空ける） */
 let lastCall = 0;
 /**
@@ -44,7 +49,7 @@ export function roundReviews(n: number | undefined): number | undefined {
   return Math.round(n / unit) * unit;
 }
 /** テスト用：覚えた行と個別取得の回数を消す */
-export function resetSteamCache() { rows.clear(); fallbackUsed = 0; lastCall = 0; }
+export function resetSteamCache() { rows.clear(); fallbackUsed = 0; lastCall = 0; scanning = undefined; scanAt = 0; throttled = false; }
 
 export const STEAM_GENRE = 'specials';
 const JST = 9 * 3600;
@@ -124,7 +129,7 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
     try {
       return await getJson<T>('Steam', url, {}, { timeoutMs: 15000, retries: 1, retry429: false });
     } catch (e) {
-      if (e instanceof SyntaxError || (e instanceof ApiError && e.status === 429)) { steamUsage.limited++; throw new SkipError('Steam が JSON を返さない（呼びすぎ）ので次の回に回す'); }
+      if (e instanceof SyntaxError || (e instanceof ApiError && e.status === 429)) { steamUsage.limited++; throttled = true; throw new SkipError('Steam が JSON を返さない（呼びすぎ）ので次の回に回す'); }
       throw e;
     }
   }
@@ -143,6 +148,20 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
     return (await steamJson<{ query_summary?: ReviewSummary }>(reviewsUrl(appid))).query_summary;
   }
 
+  /** 検索を（この回でまだなら、または古ければ）なめて、セール中の全行を覚える */
+  function ensureScan(): Promise<SearchRow[]> {
+    if (!scanning || now() - scanAt > ttl) {
+      scanAt = now();
+      const at = scanAt;
+      scanning = scan().then((all) => {
+        for (const r of all) if (r.final !== undefined) rows.set(r.appid, { ...r, at });
+        return all;
+      });
+      scanning.catch(() => { scanning = undefined; });
+    }
+    return scanning;
+  }
+
   return {
     id: 'steam',
     genres: [{ id: STEAM_GENRE, name: 'セール中', broad: true }],
@@ -152,14 +171,12 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
 
     async discover(genreId: string): Promise<Candidate[]> {
       if (genreId !== STEAM_GENRE) return [];
-      const at = now();
-      const all = await scan();
+      const all = await ensureScan();
       const seen = new Set<number>();
       const picked = all
         .filter((r) => (r.reviewN ?? 0) >= minReviews && r.final !== undefined && !seen.has(r.appid) && seen.add(r.appid))
         .sort((a, b) => (b.reviewN ?? 0) - (a.reviewN ?? 0))
         .slice(0, maxGames);
-      for (const r of picked) rows.set(r.appid, { ...r, at });
       return picked.map((r) => ({ code: `steam:${r.appid}`, title: r.name, price: r.final!, genreId: STEAM_GENRE }));
     },
 
@@ -170,6 +187,8 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
     async collect(key: string): Promise<Collected> {
       const appid = appidOf(key);
       if (!appid) return { sellers: [], reviews: 0, periods: [] };
+      // 取り直しが探索より先に来たときも、まず検索をなめる（全品を個別 API で取らない）
+      if (!rows.has(appid) || now() - (rows.get(appid)?.at ?? 0) > ttl) await ensureScan().catch(() => []);
       let r = rows.get(appid);
       if (r && now() - r.at > ttl) r = undefined;
       let price: number | undefined, original: number | undefined, pct: number | undefined, n: number | undefined, title: string | undefined;
@@ -177,7 +196,7 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
         price = r.final; original = r.original ?? r.final; pct = r.reviewPct; n = r.reviewN; title = r.name;
       } else {
         // 検索に出てこなかった品（セールが終わったなど）：価格と評価を個別に取る（1 回の巡回で fallbackPerRun 本まで）
-        if (fallbackUsed >= (c.fallbackPerRun ?? 150)) { steamUsage.deferred++; throw new SkipError('個別取得の上限なので次の回に回す'); }
+        if (throttled || fallbackUsed >= (c.fallbackPerRun ?? 150)) { steamUsage.deferred++; throw new SkipError('個別取得の上限なので次の回に回す'); }
         fallbackUsed++;
         try {
           const po = await priceOf(appid);
