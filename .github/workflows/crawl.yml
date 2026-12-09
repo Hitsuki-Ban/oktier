@@ -100,3 +100,17 @@ jobs:
           RAKUTEN_APP_ID: ${{ secrets.RAKUTEN_APP_ID }}
           RAKUTEN_ACCESS_KEY: ${{ secrets.RAKUTEN_ACCESS_KEY }}
         run: npx tsx src/node/crawl.ts
+  # ゲーム版の巡回（crawl-games.yml）を起動するだけ。GitHub の schedule が当てにならないので、
+  # Worker の cron が毎時起動しているこの巡回から起こす（GITHUB_TOKEN の workflow_dispatch は新しい実行を起こせる）。
+  # 買いアリの巡回のジョブとは独立（待たない・失敗しても巡回に影響しない）
+  kick-games:
+    if: (inputs.mode || 'crawl') == 'crawl' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: crawl-games.yml を起動する
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run crawl-games.yml --repo "$GITHUB_REPOSITORY" --ref main -f mode=crawl
