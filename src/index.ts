@@ -5,7 +5,7 @@ import { siteMode, type SaleState, type SiteState } from './engine/sale';
 import demo from './demo.json';
 import { crawlInWorker, type Env } from './env';
 import type { Job } from './jobs';
-import { buildAndStore, detect, detectSale, MODE_KEY, MODE_OVERRIDE_KEY, recapKeyOf, runJob, scheduleCrawl, servedFinal } from './pipeline';
+import { buildAndStore, detect, detectSale, MODE_KEY, MODE_OVERRIDE_KEY, recapKeyOf, runJob, scheduleCrawl, servedFinal, siteInfoOf, withSite } from './pipeline';
 import { resolve as resolveLocale } from './i18n/locale';
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -47,7 +47,9 @@ async function tiers(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (hit) return hit;
   const fk = live ? null : await servedFinal(env, nowSec());
   const body = (fk ? await env.KV.get(fk) : null) ?? await env.KV.get('tiers');
-  const res = json(body ?? JSON.stringify(demo), 200, { 'Cache-Control': 'public, max-age=120' });
+  // 画面がモード（待機・アクティブ・アーカイブ）と、モードを決めたセールを知れるよう、先頭に site を足す
+  const site = siteInfoOf(await env.KV.get(MODE_KEY));
+  const res = json(withSite(body ?? JSON.stringify(demo), site), 200, { 'Cache-Control': 'public, max-age=120' });
   ctx.waitUntil(cache.put(key, res.clone()));
   return res;
 }

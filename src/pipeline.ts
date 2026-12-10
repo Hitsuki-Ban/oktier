@@ -612,6 +612,31 @@ export async function servedFinal(env: Env, now: number): Promise<string | null>
   return now >= old && now < old + days * 86400 ? FINAL_KEY : null;
 }
 
+/** 画面に渡すサイトのモード（/api/tiers の先頭に site として足す）。sale はモードを決めたセール（待機中は 7 日以内に始まるセール） */
+export interface SiteInfo {
+  mode: SiteMode;
+  sale: { id: number | null; name: string; start: number; end: number | null } | null;
+  until: number | null;
+}
+export function siteInfoOf(raw: string | null): SiteInfo | null {
+  if (!raw) return null;
+  try {
+    const st = JSON.parse(raw) as SiteState;
+    if (st.mode !== 'active' && st.mode !== 'waiting' && st.mode !== 'archive') return null;
+    const s = st.sale;
+    return { mode: st.mode, sale: s ? { id: s.id ?? null, name: s.name, start: s.start, end: s.end ?? null } : null, until: st.until ?? null };
+  } catch {
+    return null;
+  }
+}
+/** 一覧の JSON（オブジェクト）の先頭に "site" を足す。オブジェクトでなければそのまま */
+export function withSite(body: string, site: SiteInfo | null): string {
+  const b = body.trimStart();
+  if (!site || !b.startsWith('{')) return body;
+  const rest = b.slice(1).trimStart();
+  return `{"site":${JSON.stringify(site)}${rest.startsWith('}') ? '' : ','}${rest}`;
+}
+
 /** 答え合わせを置く KV のキー */
 export const recapKeyOf = (saleId: number) => `recap:${saleId}`;
 

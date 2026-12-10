@@ -52,6 +52,22 @@ export const UI_JA = {
   'mode.waiting': 'まもなく',
   'mode.archive': '終了・結果を表示中',
   'mode.demo': '・デモデータ',
+  'mode.idle': 'セール期間外',
+  'mode.after': 'セール終了後',
+
+  // アーカイブ中の切り替えと、待機中の見出し
+  'view.label': '表示の切り替え',
+  'view.final': '終了時点の順位',
+  'view.live': 'いまの値下がり',
+  'view.live_title': 'いまの値下がり',
+
+  // 答え合わせ（終了時点の値段と、その後の値段。差が 5% 未満は同じ）
+  'recap.up': '終了後 +{diff}',
+  'recap.same': 'いまも同じ値段',
+  'recap.down': 'いまの方が安い',
+  'recap.wait': '終了後の値段は確認中',
+  'recap.sum': '{tier}の{n}割は、終了後に値上がりしました',
+  'recap.sum_all': '{tier}はほぼすべて、終了後に値上がりしました',
   'sale.none': 'いまはセール期間外',
   'sale.default': 'セール',
   'sale.final': '{sale}は終了しました。終了時点（{at}）の順位です',
