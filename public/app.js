@@ -1,11 +1,11 @@
 // 買いアリRANKING フロント。/api/tiers を 1 回取って、全部手元で描く。
 import { CATS, catOf } from './cats.js';
-import { t, yen, num, date, resolve, setLocale, savedLang, DEFAULT_LOCALE } from './i18n.js';
+import { t, tx, yen, num, date, resolve, setLocale, savedLang, DEFAULT_LOCALE, LOCALES } from './i18n.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const safeUrl = (u) => (/^https?:\/\//.test(String(u)) ? esc(u) : '#');
-// 表示言語：?lang= → 保存した選択（localStorage の oktier.lang・cookie の lang）→ 端末の言語。今は ja だけ（切り替えのボタンは出さない）
+// 表示言語：?lang= → 保存した選択（localStorage の oktier.lang・cookie の lang）→ 端末の言語。どれも合わなければ日本語
 const LANG = (() => {
   let stored = null;
   try { stored = localStorage.getItem('oktier.lang'); } catch {}
@@ -17,6 +17,21 @@ document.documentElement.lang = LANG;
 for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
 for (const el of document.querySelectorAll('[data-i18n-attr]')) {
   for (const pair of el.dataset.i18nAttr.split(';')) { const [a, k] = pair.split(':'); el.setAttribute(a, t(k)); }
+}
+// 表示言語の切り替え：選んだら保存して（localStorage と cookie）、?lang= を外して読み直す
+{
+  const sel = $('#lang');
+  if (sel) {
+    sel.value = LANG;
+    sel.addEventListener('change', () => {
+      const v = LOCALES.includes(sel.value) ? sel.value : DEFAULT_LOCALE;
+      try { localStorage.setItem('oktier.lang', JSON.stringify(v)); } catch {}
+      document.cookie = `lang=${encodeURIComponent(v)}; path=/; max-age=31536000; samesite=lax`;
+      const u = new URL(location.href);
+      u.searchParams.delete('lang');
+      location.replace(u.toString());
+    });
+  }
 }
 // 分類の画面の言葉（絞り込みの値は日本語の名前のまま）
 const catLabel = (c) => t(`cat.${(CATS[c] ?? CATS['その他']).code}`);
@@ -76,7 +91,10 @@ const bestOf = (it) => shopsOf(it.c)[0];
 const qname = (it) => it.ai?.name || it.c.n;
 // 種類のバッジ：AI の判定。無ければショップの細かいジャンル名が短いときだけ
 // 「その他」（AI が一覧から選べなかった）はバッジにしない
-const kindOf = (it) => (it.ai?.kind && it.ai.kind !== 'その他' ? it.ai.kind : '') || (it.c.leaf && it.c.leaf.length <= 8 && !/[、，,　]/.test(it.c.leaf) ? it.c.leaf : '');
+// 日本語以外は種類のコード（kc）を訳す（ショップのジャンル名は日本語なので出さない）
+const kindOf = (it) => LANG !== DEFAULT_LOCALE
+  ? (it.c.kc && it.c.kc !== 'other' ? tx(`kind.${it.c.kc}`) ?? '' : '')
+  : (it.ai?.kind && it.ai.kind !== 'その他' ? it.ai.kind : '') || (it.c.leaf && it.c.leaf.length <= 8 && !/[、，,　]/.test(it.c.leaf) ? it.c.leaf : '');
 // 表示の分類（チップ・バッジの色）。AI の種類から、無ければショップのジャンルから
 const catOfIt = (it) => catOf(it.ai?.kind, it.c.g);
 // 種類のバッジ。押すとその分類で絞り込む（ボタンなので、ショップへのリンクの外に置く）
@@ -97,7 +115,7 @@ function unitOf(c, price, it) {
   if (ct.n < base / 10) return '';
   const v = (price / ct.n) * base;
   // まとめ売り（q 個）の価格なら、何個分の量かが分かるように個数も出す（「24個・100mlあたり ¥7」）
-  return `${c.q > 1 ? t('unit.pack', { q: c.q }) : ''}${t('unit.per', { base, u: ct.u, price: '¥' + (v < 10 ? num(Math.round(v * 10) / 10, LANG, 1) : num(v, LANG)) })}`;
+  return `${c.q > 1 ? t('unit.pack', { q: c.q }) : ''}${t('unit.per', { base, u: t(`unit.u.${ct.u}`), price: '¥' + (v < 10 ? num(Math.round(v * 10) / 10, LANG, 1) : num(v, LANG)) })}`;
 }
 // カードの店名の横：中身の量が分かれば量あたり、まとめ売りなら 1 個あたり
 const perOf = (c, price, it) => unitOf(c, price, it) || (c.q ? t('unit.each', { q: c.q, price: yen(price / c.q) }) : '');
@@ -873,16 +891,55 @@ toggle('oktier.pts', $('#pts'), 'pts');
 toggle('oktier.virt', $('#virt'), 'virt');
 
 // 一覧を読む。live = アーカイブ中の今の一覧（?live=1）
-// 日本語は ?lang を付けない（index.html の preload と同じ URL にして、先に読んだ分を使う）
+// 一覧は言語に依らない（index.html の preload と同じ URL）。日本語以外は、読んだ後に手元で訳す（localize）
 async function getTiers(live = false) {
-  const q = [live ? 'live=1' : '', LANG === DEFAULT_LOCALE ? '' : `lang=${encodeURIComponent(LANG)}`].filter(Boolean).join('&');
-  const res = await fetch('/api/tiers' + (q ? '?' + q : ''));
-  const d = await res.json();
+  const [res, tr] = await Promise.all([fetch('/api/tiers' + (live ? '?live=1' : '')), getI18n()]);
+  const d = localize(await res.json(), tr);
   // 追跡を始めたばかり（大半が 3 日以内）のうちは、全部が NEW になって意味が無いので付けない
   const its = d.items ?? [];
   if (its.filter((it) => it.c.nw).length > its.length / 2) for (const it of its) it.c.nw = false;
   // 投票済みの分はサーバーの数に含まれているので、二重に足さない
   if (!d.demo) for (const it of its) if (st.voted.has(it.c.id) && it.v > 0) it.v -= 1;
+  return d;
+}
+// 商品の訳（/api/i18n。日本語では読まない）。1 回だけ読んで使い回す。読めなければ訳なし（商品名は日本語のまま）
+let i18nP = null;
+function getI18n() {
+  if (LANG === DEFAULT_LOCALE) return Promise.resolve(null);
+  i18nP ??= fetch(`/api/i18n?lang=${encodeURIComponent(LANG)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  return i18nP;
+}
+// 一覧のデータの言葉（日本語の欄）を、並べて持っている言語に依らないコードから訳して置き換える（日本語では何もしない）。
+// 置き換えるので、絞り込み（FIXED）・HOT・REC_SHORT は今の言語のカタログの言葉と比べればよい。訳せない欄は日本語のまま
+function localize(d, tr) {
+  if (LANG === DEFAULT_LOCALE || !d) return d;
+  const code = (prefix, x) => {
+    if (x == null) return undefined;
+    const [k, p] = Array.isArray(x) ? x : [x, {}];
+    return tx(`${prefix}.${k}`, p);
+  };
+  const saleName = (s) => { if (s?.name) s.name = tx(`sale.n.${s.name}`) ?? s.name; };
+  saleName(d.sale);
+  if (d.site?.sale !== d.sale) saleName(d.site?.sale);
+  const items = tr?.items ?? {};
+  for (const it of d.items ?? []) {
+    const c = it.c;
+    it.why = code('reason', it.wc) ?? it.why;
+    it.w = code('short', it.wsc) ?? (it.wc ? it.why : it.w);
+    c.tr = code('trend', c.tc) ?? c.tr;
+    c.rec = code('rec', c.rcd) ?? c.rec;
+    // 順位：楽天の大ジャンルが分からない物は出さない（ジャンル名が日本語のため）
+    c.rk = c.rk2 ? t('rank', { genre: tx(`genre.${c.rk2[0]}`) ?? '', rank: num(c.rk2[1], LANG) }) : '';
+    if (c.y1t && Array.isArray(c.y1)) c.y1t = t('long.y1', { price: yen(c.y1[0]), month: date(Date.UTC(Math.floor(c.y1[1] / 10000), Math.floor(c.y1[1] / 100) % 100 - 1, 15), LANG, { month: 'short' }) });
+    if (c.ylt) c.ylt = t('long.y1low');
+    // 名前・タグ・説明・仕様：訳があれば差し替え、ショップでの名前（日本語）を下に出す。訳が無ければ名前は日本語のまま、ほかは出さない
+    const x = items[c.id];
+    if (x?.n) {
+      c.on = c.on || c.n;
+      it.ai = { ...(it.ai ?? {}), name: x.n, tags: x.t ?? [], desc: x.d ?? '', specs: x.s ?? [] };
+    } else if (it.ai) it.ai = { ...it.ai, tags: [], desc: '', specs: [] };
+    c.desc = '';
+  }
   return d;
 }
 // 答え合わせ（アーカイブ中だけ）。読めなければ出さない

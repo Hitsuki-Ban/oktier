@@ -1,12 +1,12 @@
-// 表示言語の決め方。今は日本語だけ（対応言語を足すのはフェーズ 1b 以降）。
+// 表示言語の決め方。日本語・英語・中国語（簡体字）。
 // 順番：URL の ?lang= → 保存した選択 → 端末の言語一覧を上から → どれも合わなければ日本語。
 
 /** 対応している言語（画面を出せる言語） */
-export const LOCALES = ['ja'] as const;
+export const LOCALES = ['ja', 'en', 'zh-Hans'] as const;
 export type Locale = (typeof LOCALES)[number];
 export const DEFAULT_LOCALE: Locale = 'ja';
 
-/** これから対応する予定も含めた言語コード（端末の言語を寄せる先） */
+/** 言語コード（端末の言語を寄せる先） */
 export type LangCode = 'ja' | 'en' | 'zh-Hans';
 
 /** 端末・URL の言語タグを、扱う言語コードに寄せる。寄せられなければ undefined

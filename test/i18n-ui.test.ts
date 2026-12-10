@@ -33,10 +33,10 @@ describe('画面の言葉（i18n 1b）', () => {
   });
   it('index.html の言葉はカタログと同じ（キーも全部ある）', () => {
     const text = [...html.matchAll(/<(\w+)[^>]*\sdata-i18n="([^"]+)"[^>]*>([^<]*)</g)];
-    expect(text.length).toBe(4);
+    expect(text.length).toBe(5);
     for (const [, , k, v] of text) expect(UI_JA[k as keyof typeof UI_JA], k).toBe(v);
     const attrs = [...html.matchAll(/<[^>]*\sdata-i18n-attr="([^"]+)"[^>]*>/g)];
-    expect(attrs.length).toBe(8);
+    expect(attrs.length).toBe(10);
     for (const [tag, spec] of attrs) {
       for (const pair of spec.split(';')) {
         const [a, k] = pair.split(':');
@@ -59,21 +59,26 @@ describe('画面の言葉（i18n 1b）', () => {
   });
 });
 
-describe('/api/tiers?lang=', () => {
-  const run = async (url: string) => {
+describe('/api/tiers と /api/i18n', () => {
+  const run = async (url: string, kv: Record<string, string> = {}) => {
     const keys: string[] = [];
-    vi.stubGlobal('caches', { default: { match: async () => undefined, put: async (k: Request) => { keys.push(new URL(k.url).search); } } });
-    const env = { KV: { get: async (k: string) => (k === 'tiers' ? '{"items":[]}' : null) } } as unknown as Env;
+    vi.stubGlobal('caches', { default: { match: async () => undefined, put: async (k: Request) => { keys.push(new URL(k.url).pathname + new URL(k.url).search); } } });
+    const env = { KV: { get: async (k: string) => (k === 'tiers' ? '{"items":[]}' : kv[k] ?? null) } } as unknown as Env;
     const waits: Promise<unknown>[] = [];
     const res = await worker.fetch(new Request(url), env, { waitUntil: (p: Promise<unknown>) => waits.push(p) } as unknown as ExecutionContext);
     await Promise.all(waits);
     vi.unstubAllGlobals();
     return { body: await res.text(), key: keys[0] };
   };
-  it('言語をキャッシュのキーに入れる。対応していない言語は ja', async () => {
-    expect(await run('https://x/api/tiers')).toEqual({ body: '{"items":[]}', key: '?lang=ja' });
-    expect((await run('https://x/api/tiers?lang=ja')).key).toBe('?lang=ja');
-    expect((await run('https://x/api/tiers?lang=en')).key).toBe('?lang=ja');
-    expect((await run('https://x/api/tiers?live=1&lang=ja')).key).toBe('?live=1&lang=ja');
+  it('一覧は言語に依らない（?lang= はキャッシュのキーに入れない）', async () => {
+    expect(await run('https://x/api/tiers')).toEqual({ body: '{"items":[]}', key: '/api/tiers' });
+    expect((await run('https://x/api/tiers?lang=en')).key).toBe('/api/tiers');
+    expect((await run('https://x/api/tiers?live=1&lang=ja')).key).toBe('/api/tiers?live=1');
+  });
+  it('商品の訳は KV の i18n:<言語>。日本語・対応していない言語・まだ無いときは空', async () => {
+    const kv = { 'i18n:en': '{"lang":"en","tv":1,"items":{"5":{"n":"Mask"}}}' };
+    expect(await run('https://x/api/i18n?lang=en', kv)).toEqual({ body: kv['i18n:en'], key: '/api/i18n?lang=en' });
+    expect(JSON.parse((await run('https://x/api/i18n?lang=zh-CN', kv)).body)).toEqual({ lang: 'zh-Hans', items: {} });
+    expect(JSON.parse((await run('https://x/api/i18n?lang=fr', kv)).body)).toEqual({ lang: 'ja', items: {} });
   });
 });

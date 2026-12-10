@@ -221,7 +221,30 @@ export const UI_JA = {
   'basis.none': '比べる価格が無い（今の価格のまま。割引は 0% 扱い）',
 
   // 日付の形（月/日）
-  'date.md': '{m}/{d}'
+  'date.md': '{m}/{d}',
+
+  // 中身の量の単位（src/domains/shopping/unit.ts の ContentUnit。日本語は単位そのもの）
+  'unit.u.ml': 'ml',
+  'unit.u.g': 'g',
+  'unit.u.枚': '枚',
+  'unit.u.組': '組',
+  'unit.u.錠': '錠',
+  'unit.u.粒': '粒',
+  'unit.u.包': '包',
+
+  // セールの名前（tiers の sale.name。src/domains/shopping/saleNames.ts と手入れのセール。日本語は名前そのもの）
+  'sale.n.BLACK FRIDAY': 'BLACK FRIDAY',
+  'sale.n.Amazonブラックフライデー': 'Amazonブラックフライデー',
+  'sale.n.楽天スーパーSALE': '楽天スーパーSALE',
+  'sale.n.楽天お買い物マラソン': '楽天お買い物マラソン',
+  'sale.n.プライムデー': 'プライムデー',
+  'sale.n.初売り': '初売り',
+  'sale.n.Yahoo!ショッピングのセール': 'Yahoo!ショッピングのセール',
+  'sale.n.SALE': 'SALE',
+
+  // 言語の切り替え（選択肢の名前は、その言語自身の書き方）
+  'lang.label': '表示言語',
+  'lang.short': 'JA'
 } as const satisfies Record<string, string>;
 
 export type UiKey = keyof typeof UI_JA;

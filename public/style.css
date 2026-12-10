@@ -20,6 +20,10 @@ h1.logo img{display:block;height:48px;width:auto;margin:-4px 0 -4px -6px}
 .ti{width:18px;height:18px;flex:0 0 auto;transition:transform .25s cubic-bezier(.3,1.6,.5,1)}
 @media (hover:hover){.tg:hover{border-color:var(--ink);color:var(--ink)}}
 .tg:active{transform:scale(.94)}
+/* 表示言語：見た目はトグルと同じ丸い札。中の select を透明に重ねて、押すと端末の選択肢が開く */
+.lg{position:relative;padding:0 11px 0 9px}
+.lg select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px;border:0;-webkit-appearance:none;appearance:none}
+.lg:focus-within{outline:2px solid var(--ink);outline-offset:2px}
 .tg[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
 .tg[aria-pressed=true] .ti{color:var(--A);transform:rotate(-12deg) scale(1.08)}
 

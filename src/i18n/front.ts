@@ -4,7 +4,7 @@ export { yen, num, date } from './format';
 import { DEFAULT_LOCALE } from './locale';
 
 declare const __CATALOGS__: Record<string, Record<string, string>>;
-/** 言語ごとの画面の言葉（今は ja だけ） */
+/** 言語ごとの画面の言葉（ja・en・zh-Hans。en・zh-Hans はデータの言葉も持つ） */
 export const CATALOGS: Record<string, Record<string, string>> = __CATALOGS__;
 
 let cur: Record<string, string> = CATALOGS[DEFAULT_LOCALE];
@@ -20,6 +20,12 @@ export const locale = () => curLocale;
 export function t(key: string, params: Record<string, string | number> = {}): string {
   const s = cur[key] ?? CATALOGS[DEFAULT_LOCALE][key] ?? key;
   return s.replace(/\{(\w+)\}/g, (_, k: string) => (k in params ? String(params[k]) : `{${k}}`));
+}
+
+/** 今の言語のカタログにあれば、その言葉（パラメータを埋めて）。無ければ undefined（データの言葉を訳すときに、訳せない物を日本語のまま残すため） */
+export function tx(key: string, params: Record<string, string | number> = {}): string | undefined {
+  const s = cur[key];
+  return s === undefined ? undefined : s.replace(/\{(\w+)\}/g, (_, k: string) => (k in params ? String(params[k]) : `{${k}}`));
 }
 
 /** 保存した選択：localStorage（oktier.lang、JSON の文字列）→ cookie の lang= */

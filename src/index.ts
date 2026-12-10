@@ -6,7 +6,8 @@ import demo from './demo.json';
 import { crawlInWorker, type Env } from './env';
 import type { Job } from './jobs';
 import { buildAndStore, detect, detectSale, MODE_KEY, MODE_OVERRIDE_KEY, recapKeyOf, runJob, scheduleCrawl, servedFinal, siteInfoOf, withSite } from './pipeline';
-import { resolve as resolveLocale } from './i18n/locale';
+import { resolve as resolveLocale, DEFAULT_LOCALE } from './i18n/locale';
+import { i18nKey } from './i18n/translate';
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(typeof data === 'string' ? data : JSON.stringify(data), {
@@ -40,9 +41,8 @@ async function tiers(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   // どちらを返すかは KV のモードで決まる。キャッシュ（2 分）は同じ URL で持つので、切り替わりは最大 2 分遅れる
   const q = new URL(req.url).searchParams;
   const live = q.get('live') === '1';
-  // 表示言語（?lang=。今は ja だけ。対応していない言語は ja）。キャッシュは言語ごと
-  const lang = resolveLocale(q.get('lang'), null);
-  const key = new Request(new URL(`/api/tiers?${live ? 'live=1&' : ''}lang=${lang}`, req.url).toString());
+  // 中身は言語に依らない（日本語の欄と、言語に依らないコード）。画面が /api/i18n と合わせて訳す。?lang= は見ない
+  const key = new Request(new URL(`/api/tiers${live ? '?live=1' : ''}`, req.url).toString());
   const hit = await cache.match(key);
   if (hit) return hit;
   const fk = live ? null : await servedFinal(env, nowSec());
@@ -50,6 +50,21 @@ async function tiers(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   // 画面がモード（待機・アクティブ・アーカイブ）と、モードを決めたセールを知れるよう、先頭に site を足す
   const site = siteInfoOf(await env.KV.get(MODE_KEY));
   const res = json(withSite(body ?? JSON.stringify(demo), site), 200, { 'Cache-Control': 'public, max-age=120' });
+  ctx.waitUntil(cache.put(key, res.clone()));
+  return res;
+}
+
+// 商品の訳（名前・タグ・説明・仕様）。KV の i18n:<言語> をそのまま返す（クロールが訳したときだけ書き換える）。
+// 日本語・対応していない言語・まだ訳が無いときは空（画面は日本語のまま出す）
+async function i18n(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const lang = resolveLocale(new URL(req.url).searchParams.get('lang'), null);
+  if (lang === DEFAULT_LOCALE) return json({ lang, items: {} }, 200, { 'Cache-Control': 'public, max-age=3600' });
+  const cache = caches.default;
+  const key = new Request(new URL(`/api/i18n?lang=${lang}`, req.url).toString());
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const body = await env.KV.get(i18nKey(lang));
+  const res = json(body ?? JSON.stringify({ lang, items: {} }), 200, { 'Cache-Control': 'public, max-age=300' });
   ctx.waitUntil(cache.put(key, res.clone()));
   return res;
 }
@@ -148,6 +163,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     // 検索エンジンに載せない姉妹サイト（ゲーム版のプレビューなど）
     if (path === '/robots.txt' && env.NOINDEX === '1') return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     if (path === '/api/tiers' && req.method === 'GET') return await tiers(req, env, ctx);
+    if (path === '/api/i18n' && req.method === 'GET') return await i18n(req, env, ctx);
     if (path === '/api/vote' && req.method === 'POST') return await vote(req, env);
     if (path === '/api/recap' && req.method === 'GET') {
       // 答え合わせ（アーカイブ中のセールの、終了時点の S・A・TRAP のその後の値段）。アーカイブでなければ 404

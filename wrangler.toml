@@ -75,6 +75,8 @@ CRAWL_IN_WORKER = "false"
 REFRESH_PER_RUN = "900"
 DISCOVER_GENRES_PER_RUN = "16"
 ENRICH_PER_RUN = "20"
+# 商品の訳（英語・中国語）を 1 回に何件まで進めるか（0 で止める。OpenAI の bulk の枠と、D1 の書き込みの余りの範囲で）
+TRANSLATE_PER_RUN = "200"
 # 楽天なしの探索で、1 ジャンル 1 回に使う検索語の数（1 語 = Yahoo! 1 回）
 DISCOVER_WORDS_PER_GENRE = "2"
 # 解決・価格更新を 1 メッセージに何件まとめるか（Queues の無料枠 1 日 1 万 ops 対策）。

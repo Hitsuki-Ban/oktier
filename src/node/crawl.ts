@@ -11,7 +11,8 @@ import { dayIndexOfDay, jstDay, nowSec } from '../engine';
 import { redact } from '../lib/http';
 import { aiUsage, buildInput, enrich, PROMPT_VERSION, type AiInfo, type Effort, type Route } from '../ai';
 import { domainFrom } from '../domain';
-import { aiRoutes, assess, buildAndStore, buildRows, factsOf, runJob, scheduleCrawl, type ProductRow } from '../pipeline';
+import { aiRoutes, assess, buildAndStore, buildRows, factsOf, runJob, scheduleCrawl, servedFinal, type ProductRow } from '../pipeline';
+import { I18N_LANGS, i18nKey, i18nMap, srcOf, translateStage, type Src } from '../i18n/translate';
 import { budgetReport } from '../aiBudget';
 import { reconcileOnce } from '../aiReconcile';
 import { contentShown } from '../engine/content';
@@ -52,6 +53,7 @@ export function loadPlan(now: number): [string, string][] {
     ['size_check', '1'],
     ['sale_events', '1'],
     ['votes', '1'],
+    ['product_i18n', '1'],
     ['rank_daily', `day >= '${d3}'`],
     ['sale_signals', `day >= '${d3}'`],
     ['market_daily', `day >= '${jstDay(now - 40 * 86400)}'`],
@@ -1086,6 +1088,39 @@ async function main() {
   for (const [k, v] of [...kv.puts].sort(([a], [b]) => Number(isFinalKey(b)) - Number(isFinalKey(a)))) {
     if (!dry) await kvPut(cf, k, v);
     log(`KV ${k}: ${v.length} バイト${dry ? '（dry なので置かない）' : ''}`);
+  }
+  // 4. 商品の訳（英語・中国語。一覧を置いた後で、回の残りの時間に）。今日の D1 書き込みに TRANSLATE_D1_MARGIN 行以上の余りがあるときだけ、TRANSLATE_PER_RUN 件まで
+  const perRun = Number(over('TRANSLATE_PER_RUN') ?? 0);
+  if ((mode === 'crawl' || mode === 'build') && perRun > 0 && env.OPENAI_API_KEY) {
+    const left = budget - counter.add(today(), 0).n;
+    const margin = Number(e.TRANSLATE_D1_MARGIN ?? 5000);
+    if (left < margin) log(`訳：今日の D1 書き込みの残りが ${left} 行なので休む（${margin} 行以上で回す）`);
+    else {
+      // 画面に出ている一覧（アーカイブ中は終了時点の順位）を先に、Tier の上から
+      const fk = await servedFinal(env, now);
+      const lists = [fk ? kv.puts.get(fk) ?? await env.KV.get(fk) : null, kv.puts.get('tiers') ?? await env.KV.get('tiers')];
+      const order: Record<string, number> = { S: 0, A: 1, T: 2, B: 3, C: 4 };
+      const srcs: Src[] = [];
+      for (const raw of lists) {
+        if (!raw) continue;
+        const its = (JSON.parse(raw) as { items?: Parameters<typeof srcOf>[0][] & { t: string }[] }).items ?? [];
+        for (const it of [...its].sort((a, b) => (order[a.t] ?? 9) - (order[b.t] ?? 9))) { const x = srcOf(it); if (x) srcs.push(x); }
+      }
+      const { bulk, budget: aiBudget } = aiRoutes(env);
+      const r = await translateStage({
+        db: env.DB, apiKey: env.OPENAI_API_KEY, route: bulk, budget: aiBudget, srcs, now, log,
+        // 回の時間（crawl.yml の timeout 60 分）を越えないよう、始めてから TRANSLATE_END 分（既定 53）までで切る
+        maxItems: Math.min(perRun, Math.floor((left - margin) / 6)),
+        deadline: Math.min(Date.now() + Number(e.TRANSLATE_MINUTES ?? 8) * 60_000, started + Number(e.TRANSLATE_END ?? 53) * 60_000)
+      });
+      log(`訳: ${JSON.stringify(r)}`);
+      await flush('訳');
+      const ids = new Set(srcs.map((x) => x.id));
+      for (const lang of I18N_LANGS) {
+        const map = await i18nMap(env.DB, lang, ids);
+        if (map !== await env.KV.get(i18nKey(lang))) { await kvPut(cf, i18nKey(lang), map); log(`KV ${i18nKey(lang)}: ${map.length} バイト`); }
+      }
+    }
   }
   // 長期の要約（表示だけ）：一覧に 1 年の最安が付いた件数・「1年で最安」・食い違いで出さなかった記録
   {
