@@ -209,6 +209,27 @@ export function keepaLong(p: KeepaProduct, now: number): LongSummary | undefined
   return out;
 }
 
+/**
+ * 売れた日：売れ筋順位（csv[3]）が前の値より良くなった日（JST の日の始まりの UNIX 秒、古い順）。直近 days 日、今日を除く。
+ * 服・靴はサイズ違いで順位を共有するので「どれかのサイズが売れた日」。追加のトークンはかからない
+ */
+export function keepaSoldDays(p: KeepaProduct, now: number, days = HISTORY_DAYS): number[] {
+  const s = p.csv?.[3];
+  if (!s || s.length < 4) return [];
+  const today = Math.floor((now + JST) / DAY);
+  const out = new Set<number>();
+  let prev = -1;
+  for (let i = 0; i + 1 < s.length; i += 2) {
+    const v = s[i + 1];
+    if (v > 0 && prev > 0 && v < prev) {
+      const d = Math.floor((keepaMinToUnix(s[i]) + JST) / DAY);
+      if (d >= today - days && d < today) out.add(d * DAY - JST);
+    }
+    if (v > 0) prev = v;
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
 /** 売れた形跡（売れ筋順位の下がった回数）とレビュー数（rating=1 のときだけ csv[17] が来る）。追加のトークンはかからない */
 export function keepaEvidence(p: KeepaProduct): AmzStats {
   const s = p.stats ?? {};
@@ -294,16 +315,16 @@ export class KeepaAdapter implements ShopAdapter {
   }
 
   /** ASIN から JAN と商品名を引く（1 件 1 トークン。履歴は取らない）。JAN が無い物は返さない */
-  async byAsin(asins: string[]): Promise<{ asin: string; jan: string; title: string }[]> {
+  async byAsin(asins: string[]): Promise<{ asin: string; jan: string; title: string; parent?: string }[]> {
     if (!asins.length) return [];
     if ((await this.available()) < this.reserve + asins.length) return [];
     usage.keepa.dealAsins += asins.length;
     const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), asin: asins.join(',') });
     const data = await this.call<KeepaResp>(`${this.url}?${q}`);
-    const out: { asin: string; jan: string; title: string }[] = [];
+    const out: { asin: string; jan: string; title: string; parent?: string }[] = [];
     for (const p of data.products ?? []) {
       const jan = pickEan(p.eanList);
-      if (p.asin && jan) out.push({ asin: p.asin, jan, title: p.title ?? '' });
+      if (p.asin && jan) out.push({ asin: p.asin, jan, title: p.title ?? '', ...(p.parentAsin && p.parentAsin !== p.asin ? { parent: p.parentAsin } : {}) });
     }
     return out;
   }
@@ -391,7 +412,7 @@ export class KeepaAdapter implements ShopAdapter {
       ...(long ? { long } : {}),
       // サイズ・色違いの親（自分自身が親なら付けない）
       ...(p.parentAsin && p.parentAsin !== p.asin ? { parent: p.parentAsin } : {}),
-      amz: { ...keepaEvidence(p), ...(own ? { body: true } : {}) },
+      amz: { ...keepaEvidence(p), ...(own ? { body: true } : {}), ...(() => { const sold = keepaSoldDays(p, nowS); return sold.length ? { sold } : {}; })() },
       // 入数が 2 以上なら、まとめ売りとして別に比べる（-1 や 0 は不明）
       ...(p.lastUpdate && p.lastUpdate > 0 ? { at: keepaMinToUnix(p.lastUpdate) } : {}),
       qty: Math.max(p.numberOfItems ?? 0, p.packageQuantity ?? 0) > 1 ? Math.max(p.numberOfItems ?? 0, p.packageQuantity ?? 0) : undefined

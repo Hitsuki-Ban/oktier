@@ -183,6 +183,7 @@ export const UI_JA = {
   'calc.colon': '：',
   'calc.off': '割引',
   'calc.off_text': '普段 {usual} に対して、今いちばん安い {shop} の {price} → ',
+  'calc.off_text_cs': '普段 {usual} に対して、多くのサイズの値段 {cs}（いちばん安いサイズは {shop} の {price}） → ',
   'calc.off_pct': '-{pct}%',
   'calc.off_none': '値下げなし',
   'calc.shown': 'ショップ表示の割引',

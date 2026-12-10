@@ -324,7 +324,9 @@ function render() {
   let html = '';
   for (const k of ['S', 'A', 'B', 'C', 'T']) {
     // Tier の中は割引の大きい順（同じなら元の並び）
-    const list = vis.filter((it) => it.t === k).map((it, i) => [it, i]).sort((a, b) => off(b[0].c) - off(a[0].c) || a[1] - b[1]).map(([it]) => it);
+    // 根拠の弱い割引（wk、「?」付き）は並びでは 0% 扱い（Tier の判定と同じ）
+    const key = (c) => (c.wk ? 0 : off(c));
+    const list = vis.filter((it) => it.t === k).map((it, i) => [it, i]).sort((a, b) => key(b[0].c) - key(a[0].c) || a[1] - b[1]).map(([it]) => it);
     if (!list.length) continue;
     const T = k === 'T' ? { name: t('tier.T_name'), desc: t('tier.T') } : TIERS[k];
     const fold = k === 'C' && foldC;
@@ -412,7 +414,8 @@ function calcHtml(it) {
   const rows = shopsOf(c);
   const best = rows[0];
   const u = usualBasis(c);
-  const real = Math.round((1 - best.eff / c.usual) * 100);
+  // 服・靴でサイズの中央の値段（cs）があれば、カードと同じくその値段で測った割引
+  const real = c.cs ? Math.round(c.real) : Math.round((1 - best.eff / c.usual) * 100);
   const shop = (r) => `<tr><th scope="row">${esc(r.nm)}</th><td>${yen(r.p)}</td><td>${r.sk ? (r.s ? t('calc.ship_add', { price: yen(r.s) }) : t('calc.ship_free')) : `<span class="unk">${r.s ? t('calc.ship_est', { price: yen(r.s) }) : t('calc.ship_unknown')}</span>`}</td>${st.pts ? `<td>${r.pt ? t('calc.back_minus', { price: yen(r.pt) }) : '0'}</td>` : ''}<td><b>${yen(r.eff)}</b>${r.sk ? '' : r.s ? `<small>${t('calc.est')}</small>` : `<small>${t('calc.atleast')}</small>`}</td></tr>`;
   return `<details class="calc"${st.calcOpen ? ' open' : ''}><summary>${t('calc.title')}</summary>
     <table><caption>${st.pts ? t('calc.caption_pts') : t('calc.caption_nopts')}</caption>
@@ -421,7 +424,7 @@ function calcHtml(it) {
     <p class="cn">${st.pts ? t('calc.note_pts') : ''}${t('calc.note_ship')}${rows.some((r) => !r.sk && r.s) ? t('calc.note_est') : ''}${rows.some((r) => !r.sk && !r.s) ? `<b>${t('calc.note_unknown')}</b>` : ''}</p>
     <dl>
       <dt>${t('calc.usual')}${u.est ? `<em>${t('calc.est')}</em>` : ''}</dt><dd><b>${yen(c.usual)}</b>${t('calc.colon')}${esc(u.t)}</dd>
-      <dt>${t('calc.off')}</dt><dd>${esc(t('calc.off_text', { usual: yen(c.usual), shop: best.nm, price: yen(best.eff) }))}<b>${real > 0 ? t('calc.off_pct', { pct: real }) : t('calc.off_none')}</b>${c.wk && real > 0 ? `<button type="button" class="wq" data-act="wq" aria-expanded="false" aria-label="${WK_TIP}">?<span class="tip" role="tooltip">${WK_TIP}</span></button>` : ''}</dd>
+      <dt>${t('calc.off')}</dt><dd>${esc(c.cs ? t('calc.off_text_cs', { usual: yen(c.usual), cs: yen(c.cs), shop: best.nm, price: yen(best.eff) }) : t('calc.off_text', { usual: yen(c.usual), shop: best.nm, price: yen(best.eff) }))}<b>${real > 0 ? t('calc.off_pct', { pct: real }) : t('calc.off_none')}</b>${c.wk && real > 0 ? `<button type="button" class="wq" data-act="wq" aria-expanded="false" aria-label="${WK_TIP}">?<span class="tip" role="tooltip">${WK_TIP}</span></button>` : ''}</dd>
       ${c.shown ? `<dt>${t('calc.shown')}</dt><dd>${t('calc.shown_text', { pct: c.shown, list: c.list ? t('calc.shown_list', { price: yen(c.list) }) : '' })}</dd>` : ''}
     </dl></details>`;
 }
