@@ -104,6 +104,8 @@ export const UI_JA = {
   'card.weak_tip': '比べた元の価格が怪しいので参考程度に',
   'card.size': '一部サイズのみ',
   'card.size_title': 'この値段で買えるのは一部のサイズ・色だけ',
+  'card.size_cs': '・多くは{price}',
+  'card.size_title_cs': '。割引は多くのサイズの値段（{price}前後）で測っています',
   'card.mori': '盛り',
   'card.mori_shown': '表示 -{pct}%',
   'card.rec_first_short': '記録上最安',

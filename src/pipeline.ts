@@ -3,7 +3,7 @@
 import { enrich, KINDS, PROMPT_VERSION, PV_KEEP, type Effort, type EnrichOptions, type Facts, type Route } from './ai';
 import { domainFrom, scoringOf } from './domain';
 import {
-  AMZ_STALE_SEC, sizeOddOf, buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, isFashion, isAmazonBrand, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
+  AMZ_STALE_SEC, sizeOddOf, sizeCoreOf, scaleNow, buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, isFashion, isAmazonBrand, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
   mergeEvent, nowSec, windows, siteState, buildRecap, type Recap, type RecapTier, type SiteMode, type SiteState, type BuildRow, type PriorityLists, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
@@ -515,18 +515,19 @@ export function reenrichIds(v: string | undefined): number[] {
 }
 
 /** Tier の組み立てに使う行（お得度の高い順・TRAP 優先で BUILD_LIMIT 件）。実体のない物・付属品の見当つき */
-export async function buildRows(env: Env, now: number) {
+export async function buildRows(env: Env, now: number, opts: { size?: boolean } = {}) {
   const d = domainFrom(env);
   const { results } = await env.DB.prepare(
     `SELECT p.id, COALESCE(p.root_genre, 'その他') AS genre, p.metrics, p.card, p.ai, p.ser, p.title, p.leaf_genre AS leaf,
             COALESCE(json_extract(p.card, '$.rc'), 0) AS reviews, COALESCE(v.n, 0) AS votes, COALESCE(json_array_length(p.card, '$.sh'), 1) AS shops, json_extract(p.card, '$.sh[0].k') AS sh0, json_extract(p.card, '$.sh[0].at') AS sh0at,
-            z.priced AS zpriced, z.ok AS zok, z.checked_at AS zat, p.long AS long, p.parent_asin AS parent
+            z.priced AS zpriced, z.ok AS zok, z.checked_at AS zat, z.price AS zprice, z.sample AS zsample, json_array_length(z.kids) AS zkn, p.long AS long, p.parent_asin AS parent
        FROM products p LEFT JOIN (SELECT product_id, COUNT(*) AS n FROM votes GROUP BY product_id) v ON v.product_id = p.id
        LEFT JOIN size_check z ON z.product_id = p.id
       WHERE p.last_refresh > ? AND p.card IS NOT NULL AND p.metrics IS NOT NULL AND json_extract(p.card, '$.oos') IS NULL
       ORDER BY (json_extract(p.metrics, '$.trap') IS NOT NULL) DESC, json_extract(p.metrics, '$.D') DESC
       LIMIT ?`
-  ).bind(now - 3 * 86400, num(env.BUILD_LIMIT, 1500)).all<BuildRow & { title: string; leaf: string | null; sh0: string | null; sh0at: number | null; zpriced: number | null; zok: number | null; zat: number | null }>();
+  ).bind(now - 3 * 86400, num(env.BUILD_LIMIT, 1500)).all<BuildRow & { title: string; leaf: string | null; sh0: string | null; sh0at: number | null; zpriced: number | null; zok: number | null; zat: number | null; zprice: number | null; zsample: string | null; zkn: number | null }>();
+  const cfg = scoringOf(d);
   // 実体のない物・付属品の見当（AI の判定があれば優先）
   for (const r of results) {
     const k = d.classify?.({ title: r.title, leaf: r.leaf, ai: r.ai ? JSON.parse(r.ai) : null });
@@ -535,8 +536,15 @@ export async function buildRows(env: Env, now: number) {
     if (isFashion(r.genre, r.leaf, r.title, r.ai ? (JSON.parse(r.ai) as { kind?: string }).kind : null)) r.fashion = true;
     if ((r.shops ?? 1) <= 1 && r.sh0 === 'a') r.amzOnly = true;
     if (r.sh0 === 'a' && r.sh0at && now - r.sh0at >= AMZ_STALE_SEC) r.amzStale = true;
-    // 一部サイズのみ（1 日 1 回の確かめ。48 時間より古い結果は使わない）。服・バッグ・靴だけ
-    if (r.fashion && sizeOddOf({ priced: r.zpriced, ok: r.zok, at: r.zat }, now)) r.sizeOdd = true;
+    if (!r.fashion || opts.size === false) continue;
+    // 服・バッグ・靴（普段が Amazon などの履歴のとき）：今の値段はサイズの中央（1 日 1 回の確かめ。48 時間より古い結果は使わない）。
+    // 確かめていなければ S に置かない。中央の値段が表示より高ければ、その値段で割引とお得を測り直す
+    const m = JSON.parse(r.metrics) as Metrics;
+    if (m.usualSrc === 'history' && !m.trap) {
+      const core = sizeCoreOf({ price: r.zprice, sample: r.zsample, kids: r.zkn, at: r.zat }, now);
+      if (!core) r.sizeUnseen = true;
+      else if (core.ratio > 1) { r.metrics = JSON.stringify(scaleNow(m, core.ratio, cfg)); r.cs = core.core; }
+    } else if (sizeOddOf({ priced: r.zpriced, ok: r.zok, at: r.zat }, now)) r.sizeOdd = true;   // 普段が相場の品は今までどおり（一部サイズのみは B まで）
   }
   return results;
 }

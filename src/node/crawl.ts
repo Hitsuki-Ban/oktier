@@ -1025,7 +1025,7 @@ async function main() {
 
   // 1b. 一部サイズのみ（巡回の前、Keepa の残りが多いうちに）：服・バッグ・靴の S/A 候補のサイズ・色違いを 1 日 1 回（1 日 SIZE_TOKENS_PER_DAY トークンまで、Keepa の残りが SIZE_FLOOR を割りそうなら飛ばす）
   if (mode === 'crawl' && e.SIZE_CHECK !== '0') {
-    const r = await sizeCheck(env, { now, write: true, perDay: Number(e.SIZE_TOKENS_PER_DAY ?? 610), perRun: Number(e.SIZE_TOKENS_PER_RUN ?? 120), floor: Number(e.SIZE_FLOOR ?? 300), log }).catch((err) => { log(`サイズ違い：失敗 ${redact(String(err)).slice(0, 200)}`); return null; });
+    const r = await sizeCheck(env, { now, write: true, perDay: Number(e.SIZE_TOKENS_PER_DAY ?? 800), perRun: Number(e.SIZE_TOKENS_PER_RUN ?? 150), floor: Number(e.SIZE_FLOOR ?? 300), log }).catch((err) => { log(`サイズ違い：失敗 ${redact(String(err)).slice(0, 200)}`); return null; });
     if (r) {
       const odd = r.results.filter((x) => x.priced >= 2 && x.ok * 2 < x.priced);
       log(`サイズ違い：候補 ${r.cands} 件、この回に調べた ${r.results.length} 件、うち一部サイズのみ ${odd.length} 件${odd.length ? `（${odd.slice(0, 8).map((x) => `#${x.product_id}`).join(' ')}）` : ''}・Keepa ${r.used} トークン${r.skipped ? `・${r.skipped}` : ''}`);
