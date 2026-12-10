@@ -108,7 +108,7 @@ export interface Trap { kind: 'hike' | 'list'; weeks: number }
  *  win = 比べる期間の記録の中央値、all = 記録全体（直近 7 日を除く）の中央値、
  *  reg = ショップの通常価格、mkt = 他店の出品価格の中央値（相場）、now = 比べる物が無く今の価格
  */
-export interface UsualBasis { how: 'win' | 'all' | 'reg' | 'mkt' | 'now' | 'stable'; n: number; from?: number; to?: number; /** 上限で抑えた（相場の 1.5 倍・参考価格の 1.2 倍） */ cap?: 'market' | 'list' }
+export interface UsualBasis { how: 'win' | 'all' | 'reg' | 'mkt' | 'now' | 'stable'; n: number; from?: number; to?: number; /** 上限で抑えた（相場の 1.5 倍・参考価格の 1.2 倍） */ cap?: 'market' | 'list'; /** 売れたと見られる日の値段の中央値の方が安く、それを普段にした（その日数。服・バッグ・靴だけ、作る時に） */ sold?: number }
 
 export interface Metrics {
   usual: number;
@@ -410,6 +410,28 @@ export function soldOf(hist: [number, number][], soldDays: number[], win: readon
   const sold = new Set(soldDays);
   const ps = hist.filter(([d, p]) => d >= win[0] && d < win[1] && p > 0 && sold.has(d)).map(([, p]) => p);
   return ps.length ? { n: ps.length, med: Math.round(med(ps)) } : null;
+}
+
+/**
+ * 服・バッグ・靴：売れたと見られる日（Amazon の売れ筋順位が上がった日）の値段の中央値が、普段の価格より安ければそれを普段にする。
+ * 「普段の価格」が売れない高い値段（ほぼ誰も買わない定価）に引っ張られているときに、割引を実際に買われていた値段から測る。
+ * 売れた日が minN 日以上あり、普段が自分の価格履歴で、見せかけ（trap）でないときだけ。下げる向きだけで、上げはしない
+ */
+export function soldUsual(m: Metrics, cfg: ScoringConfig = DEFAULT_SCORING, minN = 5): Metrics {
+  const s = m.sold;
+  if (!s || s.n < minN || !(s.med > 0) || m.usualSrc !== 'history' || m.trap || !(s.med < m.usual)) return m;
+  const now = m.usual * (1 - m.real);
+  const usual = s.med;
+  const real = 1 - now / usual;
+  const discount = Math.min(100, Math.max(0, real) * 250);
+  let D: number;
+  if (m.pct !== undefined) {
+    const posW = Math.min(1, ((m.high - m.low) / usual) / cfg.flatSpread);
+    D = clamp(0.6 * posW * (100 - m.pct) + (1 - 0.6 * posW) * discount);
+  } else D = clamp(0.85 * discount);
+  const out: Metrics = { ...m, usual: Math.round(usual), real, D, ...(m.ub ? { ub: { ...m.ub, sold: s.n } } : {}) };
+  if (real < cfg.bonus.recMinReal) delete out.rec;
+  return out;
 }
 
 export function sizeCoreOf(z: { price?: number | null; sample?: string | null; kids?: number | null; at?: number | null }, now: number, maxAge = 48 * 3600): { ratio: number; core: number } | null {

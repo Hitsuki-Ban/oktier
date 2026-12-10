@@ -455,7 +455,8 @@ function usualBasis(c) {
   if (!ub) return c.us === 'history' ? { t: t('basis.hist'), est: false } : { t: t('basis.market_fallback'), est: true };
   const cap = ub.cap === 'market' ? t('basis.cap_market') : ub.cap === 'list' ? t('basis.cap_list') : '';
   const b = baseBasis(ub, span, kp);
-  return { t: b.t + cap, est: b.est };
+  const sold = ub.sold ? t('basis.sold', { n: ub.sold }) : '';
+  return { t: b.t + cap + sold, est: b.est };
 }
 function baseBasis(ub, span, kp) {
   switch (ub.how) {

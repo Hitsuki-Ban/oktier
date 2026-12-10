@@ -104,6 +104,8 @@ export interface BuildRow {
   sizeUnseen?: boolean;
   /** 服・バッグ・靴のサイズの中央の値段（表示の値段より高いときだけ。metrics はこの値段で測り直してある） */
   cs?: number;
+  /** 服・バッグ・靴で普段の価格を売れた日の値段の中央値に下げた（metrics は下げた普段で測り直してある） */
+  su?: boolean;
   /** Amazon の長期の価格の要約（products.long の JSON。表示だけ） */
   long?: string | null;
   /** Amazon の親 ASIN（服・バッグ・靴は同じ親を 1 行にまとめる） */
@@ -135,18 +137,25 @@ export function priorityLists(xs: { id: number; tier: Tier; S: number }[], at: n
 /** 作った時のカードを、今の決まりに合わせて直す（取り直しを待たずに効かせる）
  *  - 普段の価格の根拠が弱い品（wk）：割引は出すが「?」付きの参考扱い。最安の記録・値動きの見出しは出さない
  *  - 量あたりの価格：入れ物の大きさ（スーツケースの 40L など）なら外す（contentShown） */
-function patchCard(x: { card: string; ai: string | null; weak?: string; resale?: boolean; amzStale?: boolean; packOdd?: boolean; sizeOdd?: boolean; reviews?: number; m?: Metrics; long?: string | null; vn?: number; cs?: number }, today = 0): string {
+function patchCard(x: { card: string; ai: string | null; weak?: string; resale?: boolean; amzStale?: boolean; packOdd?: boolean; sizeOdd?: boolean; reviews?: number; m?: Metrics; long?: string | null; vn?: number; cs?: number; su?: boolean }, today = 0): string {
   const ct = x.card.includes('"ct":');
   const packName = /\d\s*(?:本|個|缶|袋|箱|パック|ケース)/.test(x.card.slice(0, 400));
   const krc = x.m?.ev?.rc ?? 0;
   const moreRc = krc > (x.reviews ?? 0);
-  if (!x.weak && !x.resale && !ct && !x.amzStale && !moreRc && !packName && !x.packOdd && !x.sizeOdd && !x.long && !x.vn && !x.cs) return x.card;
+  if (!x.weak && !x.resale && !ct && !x.amzStale && !moreRc && !packName && !x.packOdd && !x.sizeOdd && !x.long && !x.vn && !x.cs && !x.su) return x.card;
   const c = JSON.parse(x.card) as Record<string, unknown> & { ct?: { n: number; u: string }; leaf?: string; on?: string; n?: string };
   if (x.weak) { c.wk = 1; delete c.rec; delete c.tr; }
   if (x.resale) { c.real = 0; delete c.rec; delete c.tr; }
   if (x.amzStale) c.stl = 1;
   // 一部サイズのみ（サイズの名前は出さない）
   if (x.sizeOdd) c.ps = 1;
+  // 普段の価格を売れた日の値段の中央値に下げた（割引・最安の記録も下げた普段で）
+  if (x.su && x.m) {
+    c.usual = x.m.usual;
+    c.real = Math.round(x.m.real * 100);
+    if (c.ub && x.m.ub?.sold) c.ub = { ...(c.ub as object), sold: x.m.ub.sold };
+    if (!x.m.rec) delete c.rec;
+  }
   // サイズの中央の値段（表示の値段は一部のサイズだけ）。割引はサイズの中央で測った値（並べ替えも同じ値を読む）
   if (x.cs) {
     c.cs = x.cs;

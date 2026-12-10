@@ -812,3 +812,38 @@ describe('服・靴の売れた日の価格（記録だけ）', () => {
     expect(soldOf([[10, 9000]], [5], [10, 45])).toBeNull();
   });
 });
+
+import { soldUsual } from '../src/engine/scoring';
+describe('服・靴：売れたと見られる日の値段の中央値で普段の価格を抑える', () => {
+  const m0 = { usual: 10000, usualSrc: 'history', low: 6000, high: 12000, histDays: 120, real: 0.4, D: 90, Q: 70, P: 50, trap: null, trend: '', rec: { since: 120, first: true }, ub: { how: 'win', n: 60 }, sold: { n: 8, med: 7000 } } as unknown as Metrics;
+  it('売れた日が 5 日以上で、中央値の方が安ければ普段をそれに下げ、割引を測り直す。根拠の種類は変えない', () => {
+    const m = soldUsual(m0);
+    expect(m.usual).toBe(7000);
+    expect(m.real).toBeCloseTo(1 - 6000 / 7000);
+    expect(m.D).toBeLessThan(m0.D);
+    expect(m.ub).toEqual({ how: 'win', n: 60, sold: 8 });
+    expect(m.rec).toBeDefined();
+  });
+  it('売れた日が少ない・中央値の方が高い・相場基準・見せかけなら変えない', () => {
+    const few = { ...m0, sold: { n: 4, med: 7000 } } as Metrics; expect(soldUsual(few)).toBe(few);
+    const hi = { ...m0, sold: { n: 9, med: 11000 } } as Metrics; expect(soldUsual(hi)).toBe(hi);
+    const mk = { ...m0, usualSrc: 'market' } as Metrics; expect(soldUsual(mk)).toBe(mk);
+    const tp = { ...m0, trap: { kind: 'hike', weeks: 1 } } as Metrics; expect(soldUsual(tp)).toBe(tp);
+    const none = { ...m0, sold: undefined } as Metrics; expect(soldUsual(none)).toBe(none);
+  });
+  it('下げた普段で割引が 5% を切れば最安の記録を外す', () => {
+    const m = soldUsual({ ...m0, real: 0.35, sold: { n: 6, med: 6700 } } as Metrics);
+    expect(m.real).toBeLessThan(0.05);
+    expect(m.rec).toBeUndefined();
+  });
+  it('カードの普段・割引・根拠を下げた普段に合わせる', () => {
+    const m = soldUsual(m0);
+    const card = { n: 'x', usual: 10000, real: 40, rec: '過去最安', ub: { how: 'win', n: 60 }, sh: [{ k: 'a', p: 6000 }] };
+    const out = JSON.parse(bt([{ id: 1, genre: 'g', metrics: JSON.stringify(m), card: JSON.stringify(card), ai: null, ser: null, reviews: 10, votes: 0, shops: 2, su: true }], null, 1));
+    const c = out.items[0].c;
+    expect(c.usual).toBe(7000);
+    expect(c.real).toBe(14);
+    expect(c.ub).toEqual({ how: 'win', n: 60, sold: 8 });
+    expect(c.rec).toBe('過去最安');
+  });
+});
