@@ -22,6 +22,9 @@ import { dayIndex } from '../engine/time';
 import { scoringOf } from '../domain';
 import { d1Bookmark, d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
 import { LocalD1, LocalKV, LocalQueue, longShownSame, packSql } from './localD1';
+
+/** セール終了時点の順位を置く KV のキー（tiers・mode より先に置く） */
+const isFinalKey = (k: string) => k === 'tiers_final' || k.startsWith('final:');
 import { KeepaAdapter, keepaDaily, keepaLong } from '../domains/shopping/adapters/keepa';
 import { applyLong } from '../engine/tiers';
 import { sizeCandidates, sizeCheck } from './sizeCheck';
@@ -102,7 +105,7 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe', 'longprobe', 'steamprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe', 'longprobe', 'steamprobe', 'oosprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   if (mode === 'steamprobe') {
@@ -189,6 +192,30 @@ async function main() {
     REENRICH_IDS: e.REENRICH_IDS || undefined
   } as unknown as Env;
 
+  if (mode === 'oosprobe') {
+    // 確かめる用（書かない・外部 API を呼ばない）：本番の行で、値段の取れなかった品（最後の取り直しの日より offers_daily の最後の日が古い）に
+    // oos を付けたとして、Tier の組み立てがどう変わるか
+    const tierOf = async () => {
+      await buildAndStore(env);
+      const t = JSON.parse(kv.puts.get('tiers') ?? '{}') as { items?: { t: string; c: { id: number } }[] };
+      return new Map((t.items ?? []).map((x) => [x.c.id, x.t]));
+    };
+    const dist = (m: Map<number, string>) => { const o: Record<string, number> = {}; for (const t of m.values()) o[t] = (o[t] ?? 0) + 1; return o; };
+    const before = await tierOf();
+    const miss = db.db.prepare(`SELECT p.id, p.last_refresh AS t, json_array_length(p.card, '$.sh') AS n, json_extract(p.card, '$.sh[0].k') AS k0,
+        (SELECT MAX(day) FROM offers_daily o WHERE o.product_id = p.id) AS last
+      FROM products p WHERE p.card IS NOT NULL AND p.last_refresh > ?`).all(now - 3 * 86400) as { id: number; t: number; n: number; k0: string; last: string | null }[];
+    const oos = miss.filter((r) => !r.last || r.last < jstDay(r.t));
+    const st = db.db.prepare(`UPDATE products SET card = json_set(card, '$.oos', ?) WHERE id = ?`);
+    for (const r of oos) st.run(r.t, r.id);
+    const after = await tierOf();
+    log(`OOS|oos が付く品 ${oos.length} 件（Amazon だけ ${oos.filter((r) => r.n === 1 && r.k0 === 'a').length}）`);
+    log(`OOS|一覧から外れる品 ${[...before.keys()].filter((id) => !after.has(id)).length} 件: ${JSON.stringify(Object.fromEntries(Object.entries(dist(new Map([...before].filter(([id]) => !after.has(id)))))))}`);
+    for (const [id, t] of before) if (!after.has(id)) log(`OOS|  #${id} ${t}`);
+    log(`OOS|分布 前 ${JSON.stringify(dist(before))} → 後 ${JSON.stringify(dist(after))}`);
+    log(`OOS|#1517 前 ${before.get(1517) ?? '一覧に無い'} → 後 ${after.get(1517) ?? '一覧に無い'}`);
+    return;
+  }
   if (mode === 'dealprobe') {
     // 確かめる用（書かない）：Keepa Deals を何ページか取り、知らない ASIN を数え、10 件を今の採点に乗せてみる
     const { KeepaAdapter } = await import('../domains/shopping/adapters/keepa');
@@ -1024,9 +1051,8 @@ async function main() {
         // 組み立てが積んだ AI 補足は、いつもどおり回の終わりの組み立てで積み直す（巡回の途中では呼ばない）
         q.items.splice(0, q.items.length, ...q.items.filter((j) => j.type !== 'enrich'));
         await flush('途中の組み立て');
-        // 終了時点の順位（tiers_final）を写していれば、tiers を置き換える前に置く
-        const f = kv.puts.get('tiers_final');
-        if (f && !dry) { await kvPut(cf, 'tiers_final', f); log(`KV tiers_final（セール終了時点の順位）: ${f.length} バイト`); }
+        // 終了時点の順位（final:<セールID>・前のやり方の tiers_final）を写していれば、tiers を置き換える前に置く
+        for (const [fk, f] of kv.puts) if (isFinalKey(fk) && !dry) { await kvPut(cf, fk, f); log(`KV ${fk}（セール終了時点の順位）: ${f.length} バイト`); }
         const t = kv.puts.get('tiers');
         if (t && !dry) { await kvPut(cf, 'tiers', t); log(`KV tiers（途中）: ${t.length} バイト`); }
       }
@@ -1056,8 +1082,8 @@ async function main() {
   q.items.length = 0; // 組み立て直しで積まれた AI 補足は次の回に回す
   await flush('組み立て');
 
-  // 終了時点の順位（tiers_final）は tiers より先に置く（置き換わった後の一覧が「終了時点」として出ないように）
-  for (const [k, v] of [...kv.puts].sort(([a], [b]) => Number(b === 'tiers_final') - Number(a === 'tiers_final'))) {
+  // 終了時点の順位（final:<セールID>・tiers_final）は tiers・mode より先に置く（置き換わった後の一覧が「終了時点」として出ないように）
+  for (const [k, v] of [...kv.puts].sort(([a], [b]) => Number(isFinalKey(b)) - Number(isFinalKey(a)))) {
     if (!dry) await kvPut(cf, k, v);
     log(`KV ${k}: ${v.length} バイト${dry ? '（dry なので置かない）' : ''}`);
   }

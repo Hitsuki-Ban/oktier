@@ -400,10 +400,24 @@ export function sizeOddOf(r: { priced?: number | null; ok?: number | null; at?: 
 /** Amazon の価格（Keepa の最終更新）がこれより古ければ、S に置かない（カードは「確認中」） */
 export const AMZ_STALE_SEC = 3 * 3600;
 
-/** 服・バッグ・靴か（AI の種類、大ジャンル、細かいジャンル・商品名の言葉で見る） */
+/**
+ * 服・バッグ・靴か。
+ * 1. AI の種類がファッション・バッグ・靴なら服靴
+ * 2. 掃除機の「コードレス」（→ドレス）、「ウェアラブル」、おむつ、ピアノなどの言葉の誤一致は外す（靴の言葉があれば外さない）
+ * 3. AI の種類があれば、商品名に服・靴の強い言葉があり、種類が服靴と取り違えやすい物（家電・カメラなど）でなければ服靴
+ *    （ゴルフスカート・陸上スパイク・ゲームパンツのように種類が「スポーツ用品」の服・靴を拾う）
+ * 4. AI の種類が無ければ、大ジャンル・細かいジャンル・商品名の言葉で見る
+ */
+const FASHION_STRONG = /セーター|カーディガン|ニット|サンダル|スニーカー|シューズ|パンプス|ブーツ|スパイク|Tシャツ|シャツ|パンツ|スカート|ワンピース|ブラジャー|ジャケット|パーカー|レギンス|タイツ|ソックス|靴下|ショーツ|ラッシュガード/;
+const FASHION_FALSE = /コードレス|ウェアラブル|おむつ|オムツ|ピアノ|センスウェア/;
+const SHOE_WORDS = /サンダル|スニーカー|シューズ/;
+const NOT_FASHION_KINDS = /家電|掃除機|ベビー用品|楽器|カメラ|キッチン|工具|カー用品|PC周辺機器|化粧品|ケーブル/;
 const FASHION_WORDS = /服|ウェア|ジャケット|コート|パーカー|フーディ|シャツ|ブラウス|ニット|セーター|カーディガン|パンツ|スカート|ワンピース|スーツ|ドレス|下着|ブラジャー|ショーツ|靴下|ソックス|バッグ|リュック|バックパック|財布|コインケース|ポーチ|靴|シューズ|スニーカー|パンプス|サンダル|ブーツ|ローファー|帽子|キャップ|サングラス|ベルト|マフラー|手袋/;
 export function isFashion(rootGenre: string | null | undefined, leaf?: string | null, title?: string | null, kind?: string | null): boolean {
   if (kind && ['ファッション', 'バッグ', '靴'].includes(kind)) return true;
+  const t = (title ?? '').normalize('NFKC');
+  if (FASHION_FALSE.test(t) && !SHOE_WORDS.test(t)) return false;
+  if (kind) return FASHION_STRONG.test(t) && !NOT_FASHION_KINDS.test(kind);
   if (rootGenre && /ファッション|バッグ|靴|服|下着|腕時計・アクセサリー/.test(rootGenre)) return true;
   return FASHION_WORDS.test(`${leaf ?? ''} ${title ?? ''}`);
 }

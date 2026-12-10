@@ -173,6 +173,7 @@ export function aggregate(all: Offer[]): Collected {
     // 長期の要約は、Amazon の出品を比べているとき（売り手に Amazon がいる）だけ
     ...(() => { const a = ok.find((o) => o.shop === 'a' && o.long); return a?.long && shops.some((s) => s.seller === 'a') ? { long: a.long as unknown as Record<string, unknown> } : {}; })(),
     ...(() => { const a = all.find((o) => o.shop === 'a')?.url.match(/\/dp\/([A-Z0-9]{10})/); return a ? { asin: a[1] } : {}; })(),
+    ...(() => { const a = all.find((o) => o.shop === 'a' && o.parent); return a?.parent ? { parentAsin: a.parent } : {}; })(),
     guard: { ...stats, ...(weakNowDropped ? { weakNowDropped: true as const } : {}) },
     detail: mergeDetail(ok),
     ...(qty > 1 ? { packQty: qty } : {}),

@@ -41,6 +41,8 @@ export interface Offer {
   past?: PastDay[];
   /** 長期の価格の要約（Keepa の全期間から。表示だけで採点には使わない） */
   long?: import('./keepa').LongSummary;
+  /** Amazon の親 ASIN（サイズ・色違いをまとめる親。Keepa の parentAsin） */
+  parent?: string;
   /** 今の価格が出品者価格だけで、裏付けが無い（Yahoo! の相場で確かめられなければ比べない） */
   weak?: boolean;
   /** 商品の事実（ブランド・型番・特徴など。出どころ付き） */

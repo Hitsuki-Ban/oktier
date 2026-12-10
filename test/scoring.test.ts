@@ -545,6 +545,20 @@ describe('1 店（Amazon だけ）のまま S に入れる条件（soloSOf）', 
     expect(isFashion('その他', null, '65973803_teamADDITIONS フーディー パーカー')).toBe(true);
     expect(isFashion('バッグ', null, 'A5 口金')).toBe(true);
     expect(isFashion('家電', 'イヤホン', 'ノイズキャンセリング イヤホン', 'イヤホン')).toBe(false);
+    // 種類が「スポーツ用品」の服・靴は商品名の言葉で拾う
+    expect(isFashion('スポーツ', null, 'GOLF COLLECTION ゴルフスカート レディース', 'スポーツ用品')).toBe(true);
+    expect(isFashion('スポーツ', null, 'FootJoy ゴルフセーター メンズ 白', 'スポーツ用品')).toBe(true);
+    expect(isFashion('スポーツ', null, 'MIZUNO 陸上スパイク 短距離', 'スポーツ用品')).toBe(true);
+    expect(isFashion('その他', null, 'Crocs クラシック クロッグ サンダル', '靴')).toBe(true);
+    // 言葉の誤一致は外す（コードレス→ドレス、おむつ、ピアノ）
+    expect(isFashion('家電', '掃除機', 'コードレス掃除機 サイクロン', '掃除機')).toBe(false);
+    expect(isFashion('家電', '掃除機', 'コードレス クリーナー ドレス', null)).toBe(false);
+    expect(isFashion('ベビー', null, 'パンパース おむつ パンツ Lサイズ', 'ベビー用品')).toBe(false);
+    expect(isFashion('楽器', null, '電子ピアノ 88鍵 ペダル', '楽器')).toBe(false);
+    // 服と取り違えやすい種類は、服の言葉があっても服靴にしない
+    expect(isFashion('カメラ', null, 'カメラ ストラップ シャツクリップ付き', 'カメラ')).toBe(false);
+    // 種類が服靴以外で、服・靴の強い言葉が無ければ服靴にしない
+    expect(isFashion('バッグ・小物', null, 'スマホ ショルダー ストラップ', 'スマホアクセサリー')).toBe(false);
   });
 });
 
@@ -728,5 +742,23 @@ describe('同じ名前と値段の別 ASIN（12/6）', () => {
     expect(dedupeRows(rows, { twins: false }).rows).toHaveLength(2);
     // 値段が違えば別
     expect(dedupeRows([rows[0], { id: 3032, card: c(3032, 'B0F1MB82YY', 6200), reviews: 9 }]).rows).toHaveLength(2);
+  });
+});
+
+import { mergeVariants } from '../src/engine/tiers';
+describe('服・靴のサイズ・色違い（同じ親 ASIN）を 1 行にまとめる', () => {
+  const r = (id: number, D: number, reviews: number, parent: string | null, fashion = true): { id: number; metrics: string; reviews: number; parent: string | null; fashion: boolean; vn?: number } => ({ id, metrics: JSON.stringify({ D }), reviews, parent, fashion });
+  it('お得の高い方を残し、まとめた数を vn に', () => {
+    const out = mergeVariants([r(1, 70, 5, 'P1'), r(2, 90, 3, 'P1'), r(3, 80, 9, 'P1'), r(4, 60, 1, 'P2')]);
+    expect(out.map((x) => x.id)).toEqual([2, 4]);
+    expect(out[0].vn).toBe(3);
+    expect(out[1].vn).toBeUndefined();
+  });
+  it('お得が同じならレビューの多い方', () => {
+    expect(mergeVariants([r(1, 80, 5, 'P1'), r(2, 80, 12, 'P1')]).map((x) => x.id)).toEqual([2]);
+  });
+  it('服靴でない物・親の分からない物はまとめない', () => {
+    const out = mergeVariants([r(1, 80, 5, 'P1', false), r(2, 90, 3, 'P1', false), r(3, 70, 1, null), r(4, 75, 1, null)]);
+    expect(out.map((x) => x.id)).toEqual([1, 2, 3, 4]);
   });
 });
