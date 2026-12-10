@@ -24,7 +24,9 @@ const round = (prefix: string, back: (s: string) => Code | undefined, s: string)
 
 describe('言語の決め方', () => {
   it('?lang= → 保存 → 端末の言語の順。対応していなければ日本語', () => {
-    expect(resolve(null, null, ['en-US', 'ja'])).toBe('ja');
+    expect(resolve(null, null, ['en-US', 'ja'])).toBe('en');
+    expect(resolve(null, null, ['fr-FR', 'de'])).toBe('ja');
+    expect(resolve(null, null, ['zh-TW'])).toBe('zh-Hans');
     expect(resolve('en', 'ja', [], ['ja', 'en'])).toBe('en');
     expect(resolve(null, 'en', ['ja'], ['ja', 'en'])).toBe('en');
     expect(resolve(null, null, ['fr', 'zh-TW', 'en'], ['ja', 'en', 'zh-Hans'])).toBe('zh-Hans');

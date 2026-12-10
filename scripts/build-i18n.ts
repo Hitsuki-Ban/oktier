@@ -9,10 +9,15 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 import { buildSync } from 'esbuild';
 import { UI_JA } from '../src/i18n/ui';
 import { JA } from '../src/i18n/ja';
+import { EN, ZH } from '../src/i18n/words';
+import { UI_EN, UI_ZH } from '../src/i18n/ui-langs';
 
-/** 画面で使う言葉：画面のカタログと、tiers の値動き・記録（app.js がデータの言葉と比べる） */
-export function frontCatalog(): Record<string, string> {
-  const pick = Object.fromEntries(Object.entries(JA).filter(([k]) => /^(trend|rec)\./.test(k)));
+/** 画面で使う言葉：画面のカタログと、tiers の値動き・記録・長期の価格・順位（app.js がデータの言葉と比べる・作り直す）。
+ *  英語・中国語は、データの言葉（理由・種類・ジャンルなど）も全部持つ（tiers は日本語なので、画面で訳す） */
+export function frontCatalog(locale = 'ja'): Record<string, string> {
+  if (locale === 'en') return { ...UI_EN, ...EN };
+  if (locale === 'zh-Hans') return { ...UI_ZH, ...ZH };
+  const pick = Object.fromEntries(Object.entries(JA).filter(([k]) => /^(trend|rec|long)\.|^rank$/.test(k)));
   return { ...UI_JA, ...pick };
 }
 
@@ -20,7 +25,7 @@ export function i18nJs(): string {
   const r = buildSync({
     entryPoints: [join(ROOT, 'src/i18n/front.ts')],
     bundle: true, format: 'esm', target: 'es2020', write: false, legalComments: 'none', charset: 'utf8',
-    define: { __CATALOGS__: JSON.stringify({ ja: frontCatalog() }) }
+    define: { __CATALOGS__: JSON.stringify({ ja: frontCatalog('ja'), en: frontCatalog('en'), 'zh-Hans': frontCatalog('zh-Hans') }) }
   });
   return `// 自動生成（scripts/build-i18n.ts。元は src/i18n）。手で直さない\n${r.outputFiles[0].text}`;
 }
