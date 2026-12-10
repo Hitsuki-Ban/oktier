@@ -83,7 +83,7 @@ jobs:
           CRAWL_ENRICH_PER_RUN: '60'
           CRAWL_BUILD_LIMIT: '20000'
           # D1 の無料枠（アカウントで 1 日 10 万行）をゲーム版（15,000）と分ける。買いアリは 70,000 まで
-          D1_WRITES_PER_DAY: '70000'
+          D1_WRITES_PER_DAY: '66000'
           D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
           KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
