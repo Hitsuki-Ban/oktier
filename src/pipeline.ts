@@ -3,7 +3,7 @@
 import { enrich, KINDS, PROMPT_VERSION, PV_KEEP, type Effort, type EnrichOptions, type Facts, type Route } from './ai';
 import { domainFrom, scoringOf } from './domain';
 import {
-  AMZ_STALE_SEC, sizeOddOf, sizeCoreOf, scaleNow, buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, isFashion, isAmazonBrand, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
+  AMZ_STALE_SEC, sizeOddOf, sizeCoreOf, soldOf, scaleNow, buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, isFashion, isAmazonBrand, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
   mergeEvent, nowSec, windows, siteState, buildRecap, type Recap, type RecapTier, type SiteMode, type SiteState, type BuildRow, type PriorityLists, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
@@ -305,18 +305,19 @@ export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected,
   const rankPrev = ranks.results[1]?.rank;
 
   const sale = await saleState(env);
+  const win = windows(sale, today, sale ? dayIndex(sale.start) : undefined);
   const m = computeMetrics({
     hist, today, now: bestEff, nowBody: best.price,
     marketMedian: col.marketMedian, usualCap, listCap, regular, listPrice,
     rating: col.rating, reviews: col.reviews, rank, rankPrev,
-    windows: windows(sale, today, sale ? dayIndex(sale.start) : undefined)
+    windows: win
   }, scoringOf(d));
   // Amazon（Keepa）の裏付け：比べる期間のうち Amazon 本体の価格があった日と、その日が普段の ±10% に入ったか（十分な履歴の判定に使う）
   if (col.amz && m.ub?.from !== undefined && m.ub.to !== undefined) {
     const own = new Set(col.amz.ownDays.map(dayIndex));
     const win = hist.filter(([x]) => x >= m.ub!.from! && x <= m.ub!.to!);
     const ownWin = win.filter(([x]) => own.has(x));
-    const { ownDays: _o, ...st } = col.amz;
+    const { ownDays: _o, sold: _s, ...st } = col.amz;
     const near = ([, v]: [number, number]) => Math.abs(v / m.usual - 1) <= 0.1;
     // 直近 120 日で、Amazon 本体の価格が普段の ±10% だった日数（1 店で大きな割引の裏付け。thinAmz）
     const in120 = hist.filter(([x]) => x > today - 120 && own.has(x)).filter(near).length;
@@ -325,6 +326,11 @@ export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected,
   }
   const ai = p.ai ? (JSON.parse(p.ai) as { name?: string; desc?: string; kind?: string }) : null;
   const rootGenre = p.root_genre ?? col.rootGenre ?? 'その他';
+  // 服・靴：比べる期間の売れた日の価格（記録だけ。採点には使わない）
+  if (col.amz?.sold?.length && m.usualSrc === 'history' && isFashion(rootGenre, col.leafGenre ?? p.leaf_genre, p.title, ai?.kind ?? null)) {
+    const s = soldOf(hist, col.amz.sold.map(dayIndex), win.baseline);
+    if (s) m.sold = s;
+  }
   const card = makeCard({
     id: p.id, key: p.item_key, title: ai?.name || p.title, originalTitle: p.title, image: col.image ?? p.image ?? undefined, rootGenre,
     leafGenre: col.leafGenre ?? p.leaf_genre ?? undefined, firstSeen: p.first_seen, now,
