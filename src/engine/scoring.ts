@@ -378,6 +378,8 @@ export interface Scored {
   packOdd?: boolean;
   /** 服・バッグ・靴で、表示の値段で買えるサイズ・色違いが、値段の分かる物の半分に満たない（一部サイズだけの値下げ）。S/A に置かず B まで */
   sizeOdd?: boolean;
+  /** 服・バッグ・靴で、サイズ・色違いの値段を 48 時間以内に確かめていない（サイズの中央で測れていない）。S に置かず A まで */
+  sizeUnseen?: boolean;
 }
 
 // 一部サイズのみ（服・バッグ・靴のサイズ・色違いの値段。調べるのは src/node/sizeCheck.ts）
@@ -392,6 +394,45 @@ export function judgeSizes(price: number, prices: number[]): SizeJudge {
 }
 
 /** 保存した結果から「一部サイズのみ」か（maxAge 秒より古い結果は使わない） */
+/**
+ * サイズの中央：服・バッグ・靴は、見た子の値段の中央値を「今の値段」とみなす（いちばん安いサイズだけの値下げを割引と言わない）。
+ * price = 確かめたときの表示の値段。sample = size_check.sample（[[ASIN, 円, 属性], …]）。kids = 子の数（1 以下ならサイズ違いが無い）。
+ * 中央値が表示の値段より安ければ表示の値段のまま（比 1）。値段の分かる子が 2 つ未満でサイズ違いがあれば分からない（null）。
+ * 48 時間より古い結果も null
+ */
+export function sizeCoreOf(z: { price?: number | null; sample?: string | null; kids?: number | null; at?: number | null }, now: number, maxAge = 48 * 3600): { ratio: number; core: number } | null {
+  if (!z.at || now - z.at > maxAge || !z.price || z.price <= 0) return null;
+  let ps: number[] = [];
+  try { ps = (JSON.parse(z.sample ?? '[]') as [string, number, string][]).map((x) => x[1]).filter((p) => p > 0); } catch { return null; }
+  if (ps.length < 2) return (z.kids ?? 0) <= 1 && ps.length === 1 ? { ratio: 1, core: z.price } : null;
+  const s = [...ps].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  const med = s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  const core = Math.max(med, z.price);
+  return { ratio: core / z.price, core: Math.round(core) };
+}
+
+/**
+ * 今の値段を ratio 倍にしたときのお得 D・実質割引（computeMetrics と同じ式）。
+ * 過去の中の位置 pct は表示しているサイズの値段の位置なので、ratio が SIZE_NEAR を超えたら使わない（履歴が短いときと同じ、割引だけで見る）。
+ * ratio が 1 以下なら元のまま
+ */
+export function scaleNow(m: Metrics, ratio: number, cfg: ScoringConfig = DEFAULT_SCORING): Metrics {
+  if (!(ratio > 1) || !(m.usual > 0)) return m;
+  const now = m.usual * (1 - m.real) * ratio;
+  const real = 1 - now / m.usual;
+  const discount = Math.min(100, Math.max(0, real) * 250);
+  let D: number;
+  if (m.pct !== undefined && ratio <= SIZE_NEAR) {
+    const spread = (m.high - m.low) / m.usual;
+    const posW = Math.min(1, spread / cfg.flatSpread);
+    D = clamp(0.6 * posW * (100 - m.pct) + (1 - 0.6 * posW) * discount);
+  } else D = clamp(0.85 * discount);
+  const out: Metrics = { ...m, real, D };
+  if (real < cfg.bonus.recMinReal) delete out.rec;
+  return out;
+}
+
 export function sizeOddOf(r: { priced?: number | null; ok?: number | null; at?: number | null }, now: number, maxAge = 48 * 3600): boolean {
   if (!r.at || now - r.at > maxAge || !r.priced) return false;
   return r.priced >= 2 && (r.ok ?? 0) * 2 < r.priced;
@@ -474,7 +515,7 @@ export function strongOf(it: Pick<Scored, 'm' | 'shops' | 'resale'>, cfg: Scorin
  *  - S は価格履歴があり、2 店以上で比べられた物だけ（それ以外は最高 A）
  *  - 普段の価格が相場基準で、1 店だけの物は最高 B（1 店の値段との差は値下げの裏付けにならない）
  */
-export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm' | 'strong' | 'soloS' | 'fashion' | 'amzOnly' | 'amzStale' | 'packOdd' | 'sizeOdd'> & { reviews?: number }, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
+export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'shops' | 'm' | 'strong' | 'soloS' | 'fashion' | 'amzOnly' | 'amzStale' | 'packOdd' | 'sizeOdd' | 'sizeUnseen'> & { reviews?: number }, cfg: ScoringConfig = DEFAULT_SCORING): Tier {
   if (t === 'T' || t === 'C') return t;
   // 服・バッグ・靴で根拠が Amazon だけ・大きな割引：出品者の「参考価格」や一時的な高値で割引が膨らみやすいので、Amazon 本体が売る品でなければ B まで
   if (it.fashion && it.amzOnly && it.m.real >= cfg.strong.fashionAmzReal && !it.m.ev?.body && (t === 'S' || t === 'A')) return 'B';
@@ -491,6 +532,8 @@ export function capTier(t: Tier, it: Pick<Scored, 'virtual' | 'accessory' | 'sho
   if (t === 'S' && (it.m.usualSrc !== 'history' || ((it.shops ?? 1) < 2 && !it.soloS))) return 'A';
   // いちばん安い Amazon の価格が古い（Keepa の更新から 3 時間以上）：今もその値段か分からないので S に置かない
   if (t === 'S' && it.amzStale) return 'A';
+  // 服・バッグ・靴でサイズの中央を確かめていない：いちばん安いサイズだけの値下げかもしれないので S に置かない
+  if (t === 'S' && it.sizeUnseen) return 'A';
   return t;
 }
 export interface Final {

@@ -1,6 +1,6 @@
 // 一部サイズのみ：服・バッグ・靴の S/A 候補について、1 日 1 回、サイズ・色違いの今の値段を Keepa で最大 10 個見る。
-// 結果は size_check に置き、組み立て（buildRows）が読んで、当たった品を B までにしてカードに「一部サイズのみ」を付ける。
-// 1 日のトークンは SIZE_TOKENS_PER_DAY（約 610）まで。Keepa の残りが SIZE_FLOOR（300）を割りそうなら、その回は調べない。
+// 結果は size_check に置き、組み立て（buildRows）が読んで、見た子の値段の中央値（サイズの中央）で割引を測り直す。確かめていない品は S にしない。
+// 1 日のトークンは SIZE_TOKENS_PER_DAY（約 800）まで。Keepa の残りが SIZE_FLOOR（300）を割りそうなら、その回は調べない。
 import type { Env } from '../env';
 import { domainFrom, scoringOf } from '../domain';
 import { buildRows } from '../pipeline';
@@ -17,8 +17,8 @@ const AGAIN = 22 * 3600;
 const KIDS_DAYS = 7;
 /** 服・バッグ・靴のうち、サイズ違いを見ない物 */
 const NOT_SIZED = /時計|アクセサリー|ジュエリー|サングラス|メガネ|眼鏡|タイヤ/;
-/** サイズ違いを見る AI の種類 */
-const SIZED_KINDS = ['ファッション', 'バッグ', '靴'];
+/** A のいちばん低い総合点からこの点数下までの B も調べる（次の取り直しで A に上がりうる品） */
+const BORDER = 5;
 
 export interface SizeRow {
   product_id: number; checked_at: number; price: number; asin: string | null; kids: string | null; kids_at: number | null;
@@ -29,18 +29,17 @@ export interface SizeResult extends SizeRow { name: string; tier: string; S: num
 type Card = { n?: string; sh?: { k: string; p: number; u: string }[] };
 const asinOf = (u: string) => u.match(/amazon\.co\.jp\/dp\/(\w{10})/)?.[1];
 
-/** 調べる候補：服・バッグ・靴（時計・アクセサリーを除く）で、このサイズの判定を除いた Tier が S/A、Amazon の売り手がある物 */
+/** 調べる候補：服・バッグ・靴（PR1 の isFashion。時計・アクセサリーを除く）で、サイズの判定を入れない Tier が S/A か A 境界の B、Amazon の売り手がある物 */
 export async function sizeCandidates(env: Env, now: number) {
-  const rows = await buildRows(env, now);
-  for (const r of rows) r.sizeOdd = undefined;
+  const rows = await buildRows(env, now, { size: false });
   const fin = finalize(rows.map((r) => ({ id: r.id, genre: r.genre, m: JSON.parse(r.metrics) as Metrics, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly, amzStale: r.amzStale, packOdd: r.packOdd })), scoringOf(domainFrom(env)));
+  const aS = [...fin.values()].filter((f) => f.tier === 'A').map((f) => f.S);
+  const floorS = aS.length ? Math.min(...aS) - BORDER : Infinity;
   const out: { id: number; tier: string; S: number; price: number; amz?: string; name: string; noAmz: boolean }[] = [];
   for (const r of rows) {
     const f = fin.get(r.id);
-    if (!r.fashion || !f || (f.tier !== 'S' && f.tier !== 'A')) continue;
+    if (!r.fashion || !f || !(f.tier === 'S' || f.tier === 'A' || (f.tier === 'B' && f.S >= floorS))) continue;
     const kind = r.ai ? (JSON.parse(r.ai) as { kind?: string }).kind ?? '' : '';
-    // 靴・服・バッグだけ（AI の種類があればそれで。タイヤ・楽器・カメラ・香水などが言葉で服などに入るのを外す）
-    if (kind && !SIZED_KINDS.includes(kind)) continue;
     if (NOT_SIZED.test(`${r.genre} ${(r as unknown as { leaf?: string }).leaf ?? ''} ${kind} ${(r as unknown as { title?: string }).title ?? ''}`)) continue;
     const c = JSON.parse(r.card) as Card;
     const sh = c.sh ?? [];
