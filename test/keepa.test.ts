@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createShoppingDomain } from '../src/domains/shopping';
-import { KeepaAdapter, keepaDaily } from '../src/domains/shopping/adapters/keepa';
+import { KeepaAdapter, keepaDaily, keepaSoldDays } from '../src/domains/shopping/adapters/keepa';
 
 const t = (s: string) => Math.floor(Date.parse(s) / 1000);
 const km = (unix: number) => unix / 60 - 21564000; // UNIX 秒 → Keepa 分
@@ -135,5 +135,19 @@ describe('レビュー数を取るときだけ rating=1', () => {
     expect(urls[1]).toContain('rating=1');
     expect(a[0].amz).toEqual({ d30: undefined, d90: 6, d180: undefined, body: true });
     expect(b[0].amz?.rc).toBe(12);
+  });
+});
+
+describe('keepaSoldDays（売れ筋順位が良くなった日）', () => {
+  const DAYs = 86400, JSTs = 9 * 3600;
+  const now = Date.UTC(2026, 11, 10, 3) / 1000; // 12/10 12:00 JST
+  const dayStart = (daysAgo: number) => (Math.floor((now + JSTs) / DAYs) - daysAgo) * DAYs - JSTs;
+  it('順位が下がった（良くなった）日だけ、同じ日は 1 回、今日は除く', () => {
+    const at = (daysAgo: number, h: number) => km(dayStart(daysAgo) + h * 3600);
+    const p = { csv: [null, null, null, [at(10, 1), 5000, at(10, 5), 3000, at(10, 9), 2000, at(8, 1), 4000, at(6, 1), -1, at(5, 1), 3500, at(0, 1), 100]] };
+    expect(keepaSoldDays(p as never, now)).toEqual([dayStart(10), dayStart(5)]);
+  });
+  it('順位が無ければ空', () => {
+    expect(keepaSoldDays({ csv: [] } as never, now)).toEqual([]);
   });
 });

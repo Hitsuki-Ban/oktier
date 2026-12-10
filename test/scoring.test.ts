@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Metrics } from '../src/engine/scoring';
-import { computeMetrics, dropUntrusted, finalize, trustCap, popularityScore, qualityScore, recBonus, recLabel, recordOf, tierOf, yenBonus, type MetricsInput } from '../src/engine/scoring';
+import { computeMetrics, dropUntrusted, finalize, trustCap, popularityScore, qualityScore, recBonus, recLabel, recordOf, tierOf, yenBonus, soldOf, type MetricsInput } from '../src/engine/scoring';
 
 const today = 2500;
 const w = { baseline: [today - 90, today - 28] as const, pre: [today - 28, today] as const };
@@ -800,5 +800,15 @@ describe('服・靴のサイズの中央（PR2）', () => {
     const c = JSON.parse(bt([{ ...row, cs: 8000 }], null, 1)).items[0].c;
     expect([c.cs, c.real, c.ps]).toEqual([8000, 20, 1]);
     expect(JSON.parse(bt([{ ...row, cs: 5200 }], null, 1)).items[0].c.ps).toBeUndefined();
+  });
+});
+
+describe('服・靴の売れた日の価格（記録だけ）', () => {
+  it('比べる期間の売れた日だけの中央値と日数', () => {
+    const hist: [number, number][] = [[10, 9000], [11, 5000], [12, 6000], [13, 9000], [40, 4000], [50, 3000]];
+    expect(soldOf(hist, [11, 12, 40, 50, 99], [10, 45])).toEqual({ n: 3, med: 5000 });
+  });
+  it('売れた日が期間に無ければ null', () => {
+    expect(soldOf([[10, 9000]], [5], [10, 45])).toBeNull();
   });
 });

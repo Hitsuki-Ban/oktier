@@ -131,6 +131,9 @@ export interface Metrics {
   rec?: Rec;
   /** Amazon（Keepa）の裏付け。assess が Keepa の応答から付ける */
   ev?: AmzEvidence;
+  /** 服・靴だけ：比べる期間のうち売れた日（Keepa の売れ筋順位が良くなった日）の数と、その日の価格の中央値。
+   *  今は記録だけ（採点には使わない）。普段の価格をこれで抑えるかは本番の値を見てから決める */
+  sold?: { n: number; med: number };
 }
 /** 比べる期間の日数 n、うち Amazon 本体の日 own、その日が普段の ±10% に入った日 in、
  *  売れ筋順位の下がった回数（30・90・180 日）、レビュー数（Keepa。取っていなければ無し） */
@@ -400,6 +403,15 @@ export function judgeSizes(price: number, prices: number[]): SizeJudge {
  * 中央値が表示の値段より安ければ表示の値段のまま（比 1）。値段の分かる子が 2 つ未満でサイズ違いがあれば分からない（null）。
  * 48 時間より古い結果も null
  */
+/**
+ * 比べる期間（[from, to) の日インデックス）のうち売れた日の価格の数と中央値。日の価格は hist（今日を除く）から。売れた日が無ければ null
+ */
+export function soldOf(hist: [number, number][], soldDays: number[], win: readonly [number, number]): { n: number; med: number } | null {
+  const sold = new Set(soldDays);
+  const ps = hist.filter(([d, p]) => d >= win[0] && d < win[1] && p > 0 && sold.has(d)).map(([, p]) => p);
+  return ps.length ? { n: ps.length, med: Math.round(med(ps)) } : null;
+}
+
 export function sizeCoreOf(z: { price?: number | null; sample?: string | null; kids?: number | null; at?: number | null }, now: number, maxAge = 48 * 3600): { ratio: number; core: number } | null {
   if (!z.at || now - z.at > maxAge || !z.price || z.price <= 0) return null;
   let ps: number[] = [];

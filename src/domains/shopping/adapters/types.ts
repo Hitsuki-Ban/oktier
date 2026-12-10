@@ -8,7 +8,7 @@ export type ShopKey = 'r' | 'y' | 'a';
 export const PAST = { own: 0, sellerOk: 1, sellerWeak: 2, drop: 3 } as const;
 export type PastDay = [number, number] | [number, number, number];
 /** 売れ筋順位の下がった回数（30・90・180 日）と、レビュー数（取ったときだけ） */
-export interface AmzStats { d30?: number; d90?: number; d180?: number; rc?: number; r?: number; /** 今の価格が Amazon 本体 */ body?: boolean }
+export interface AmzStats { d30?: number; d90?: number; d180?: number; rc?: number; r?: number; /** 今の価格が Amazon 本体 */ body?: boolean; /** 売れた日（売れ筋順位が良くなった日の始まりの UNIX 秒） */ sold?: number[] }
 
 /** ある出品 1 件 */
 export interface Offer {
