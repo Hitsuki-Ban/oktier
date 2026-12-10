@@ -102,6 +102,10 @@ export interface BuildRow {
   sizeOdd?: boolean;
   /** Amazon の長期の価格の要約（products.long の JSON。表示だけ） */
   long?: string | null;
+  /** Amazon の親 ASIN（服・バッグ・靴は同じ親を 1 行にまとめる） */
+  parent?: string | null;
+  /** まとめたサイズ・色違いの数（自分を含む。2 以上のときだけ） */
+  vn?: number;
 }
 
 const ORDER: Tier[] = ['S', 'A', 'B', 'C', 'T'];
@@ -127,18 +131,20 @@ export function priorityLists(xs: { id: number; tier: Tier; S: number }[], at: n
 /** 作った時のカードを、今の決まりに合わせて直す（取り直しを待たずに効かせる）
  *  - 普段の価格の根拠が弱い品（wk）：割引は出すが「?」付きの参考扱い。最安の記録・値動きの見出しは出さない
  *  - 量あたりの価格：入れ物の大きさ（スーツケースの 40L など）なら外す（contentShown） */
-function patchCard(x: { card: string; ai: string | null; weak?: string; resale?: boolean; amzStale?: boolean; packOdd?: boolean; sizeOdd?: boolean; reviews?: number; m?: Metrics; long?: string | null }, today = 0): string {
+function patchCard(x: { card: string; ai: string | null; weak?: string; resale?: boolean; amzStale?: boolean; packOdd?: boolean; sizeOdd?: boolean; reviews?: number; m?: Metrics; long?: string | null; vn?: number }, today = 0): string {
   const ct = x.card.includes('"ct":');
   const packName = /\d\s*(?:本|個|缶|袋|箱|パック|ケース)/.test(x.card.slice(0, 400));
   const krc = x.m?.ev?.rc ?? 0;
   const moreRc = krc > (x.reviews ?? 0);
-  if (!x.weak && !x.resale && !ct && !x.amzStale && !moreRc && !packName && !x.packOdd && !x.sizeOdd && !x.long) return x.card;
+  if (!x.weak && !x.resale && !ct && !x.amzStale && !moreRc && !packName && !x.packOdd && !x.sizeOdd && !x.long && !x.vn) return x.card;
   const c = JSON.parse(x.card) as Record<string, unknown> & { ct?: { n: number; u: string }; leaf?: string; on?: string; n?: string };
   if (x.weak) { c.wk = 1; delete c.rec; delete c.tr; }
   if (x.resale) { c.real = 0; delete c.rec; delete c.tr; }
   if (x.amzStale) c.stl = 1;
   // 一部サイズのみ（サイズの名前は出さない）
   if (x.sizeOdd) c.ps = 1;
+  // まとめたサイズ・色違いの数
+  if (x.vn) c.vn = x.vn;
   if (x.long) applyLong(c, x.long, today);
   // レビュー数はカード（ショップ）と Keepa（Amazon）の多い方
   if (moreRc) c.rc = krc;
@@ -201,6 +207,37 @@ export function applyLong(c: Record<string, unknown>, long: string, today: numbe
 export type TierCodes = (x: { reason: string; short: string; ai: string | null }, card: string) => { top: string; card: string };
 
 /** 売り手の URL（Amazon の ASIN・ショップの商品ページ）が同じ行は同じ品。レビューの多い方（同じなら総合の前の方）だけ残す */
+/**
+ * 服・バッグ・靴で、Amazon の親 ASIN が同じ行（サイズ・色違い）を 1 行にまとめる。
+ * お得（metrics の D）の高い方、同じならレビューの多い方を残し、まとめた数を vn に（2 以上のときだけ）。
+ * 服・靴でない物や親の分からない物はそのまま
+ */
+export function mergeVariants<T extends { metrics: string; reviews: number; fashion?: boolean; parent?: string | null; vn?: number }>(rows: T[]): T[] {
+  const dOf = new Map<T, number>();
+  const D = (r: T) => {
+    let d = dOf.get(r);
+    if (d === undefined) { d = (JSON.parse(r.metrics) as { D?: number }).D ?? 0; dOf.set(r, d); }
+    return d;
+  };
+  const best = new Map<string, T>();
+  const count = new Map<string, number>();
+  for (const r of rows) {
+    if (!r.fashion || !r.parent) continue;
+    count.set(r.parent, (count.get(r.parent) ?? 0) + 1);
+    const b = best.get(r.parent);
+    if (!b || D(r) > D(b) || (D(r) === D(b) && r.reviews > b.reviews)) best.set(r.parent, r);
+  }
+  if (!best.size) return rows;
+  const out: T[] = [];
+  for (const r of rows) {
+    if (!r.fashion || !r.parent) { out.push(r); continue; }
+    if (best.get(r.parent) !== r) continue;
+    const n = count.get(r.parent) ?? 1;
+    out.push(n > 1 ? { ...r, vn: n } : r);
+  }
+  return out;
+}
+
 export function dedupeRows<T extends { card: string; reviews: number }>(rows: T[], opts: { twins?: boolean } = {}): { rows: T[]; dropped: [T, T][] } {
   // 見るのは売り手（sh）の URL だけ。価格を取らない検索リンク（ex）は品が違っても同じ形なので見ない。
   // Amazon は ASIN、ほかは URL そのまま（? の後ろを落とすと、楽天のアフィリエイトのように別の品が同じになる）
@@ -240,7 +277,7 @@ export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: 
   /** 多言語のコードを足す（src/i18n/tiers.ts の addCodes）。エンジンはドメインの表を知らないので外から渡す */
   codes?: TierCodes;
 } = {}): string {
-  const parsed = dedupeRows(rows).rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics, packOdd: r.packOdd ?? packOddOf(r.card, r.ai) }));
+  const parsed = dedupeRows(mergeVariants(rows)).rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics, packOdd: r.packOdd ?? packOddOf(r.card, r.ai) }));
   const fin = finalize(parsed.map((r) => ({
     id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly, amzStale: r.amzStale, packOdd: r.packOdd, sizeOdd: r.sizeOdd
   })), opts.scoring ?? DEFAULT_SCORING);

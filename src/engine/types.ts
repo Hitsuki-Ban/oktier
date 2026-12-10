@@ -69,6 +69,8 @@ export interface Collected {
   detail?: Detail;
   /** Amazon の長期の価格の要約（JSON の元。表示だけ）。Amazon の出品を比べているときだけ */
   long?: Record<string, unknown>;
+  /** Amazon の親 ASIN（サイズ・色違いをまとめる親） */
+  parentAsin?: string;
 }
 
 /** 探索で見つかった候補（まだ品目の同一性が決まっていない） */
