@@ -762,3 +762,43 @@ describe('服・靴のサイズ・色違い（同じ親 ASIN）を 1 行にま�
     expect(out.map((x) => x.id)).toEqual([1, 2, 3, 4]);
   });
 });
+import { sizeCoreOf, scaleNow } from '../src/engine/scoring';
+describe('服・靴のサイズの中央（PR2）', () => {
+  const sample = (ps: number[]) => JSON.stringify(ps.map((p, i) => [`A${i}`, p, `サイズ: ${i}`]));
+  it('見た子の値段の中央値。表示より安ければ表示のまま、48 時間より古ければ分からない', () => {
+    expect(sizeCoreOf({ price: 5000, sample: sample([5000, 9000, 10000]), kids: 12, at: 1000 }, 1000)).toEqual({ ratio: 1.8, core: 9000 });
+    expect(sizeCoreOf({ price: 5000, sample: sample([5000, 9000, 10000, 12000]), kids: 12, at: 1000 }, 1000)!.core).toBe(9500);
+    expect(sizeCoreOf({ price: 5000, sample: sample([4000, 4500, 5000]), kids: 12, at: 1000 }, 1000)).toEqual({ ratio: 1, core: 5000 });
+    expect(sizeCoreOf({ price: 5000, sample: sample([5000, 9000]), kids: 12, at: 1000 }, 1000 + 49 * 3600)).toBeNull();
+  });
+  it('サイズ違いが無い品は分かったとみなし、兄弟の値段が分からなければ分からない', () => {
+    expect(sizeCoreOf({ price: 5000, sample: sample([5000]), kids: 1, at: 1000 }, 1000)).toEqual({ ratio: 1, core: 5000 });
+    expect(sizeCoreOf({ price: 5000, sample: sample([5000, 0, 0]), kids: 8, at: 1000 }, 1000)).toBeNull();
+    expect(sizeCoreOf({ price: 5000, sample: null, kids: null, at: null }, 1000)).toBeNull();
+  });
+  it('今の値段を中央に上げて割引とお得を測り直す（式は computeMetrics と同じ）', () => {
+    const m = { usual: 10000, usualSrc: 'history', low: 5000, high: 11000, histDays: 120, pct: 0, real: 0.5, D: 90, Q: 70, P: 50, trap: null, trend: '', rec: { since: 200, first: true } } as unknown as Metrics;
+    const x = scaleNow(m, 1.6);
+    expect(x.real).toBeCloseTo(0.2);
+    expect(x.D).toBeLessThan(m.D);
+    expect(x.rec).toBeDefined();
+    expect(scaleNow(m, 1.95).rec).toBeUndefined();   // 割引 2.5% は最安の記録なし
+    expect(scaleNow(m, 1)).toBe(m);
+    // 1.1 倍を超えたら過去の中の位置を使わず割引だけで（表示のサイズが最安でも、中央の値段の位置は分からない）
+    expect(scaleNow(m, 1.6).D).toBeCloseTo(0.85 * 50);
+    expect(scaleNow(m, 1.05).D).toBeGreaterThan(0.85 * 100 * 0.5);
+  });
+  it('サイズを確かめていない服・靴は S に置かず A まで', () => {
+    const m = { usual: 10000, usualSrc: 'history', low: 5000, high: 11000, histDays: 120, real: 0.5, D: 90, Q: 70, P: 50, trap: null, trend: '' } as Metrics;
+    expect(capTier('S', { m, shops: 2, sizeUnseen: true })).toBe('A');
+    expect(capTier('A', { m, shops: 2, sizeUnseen: true })).toBe('A');
+  });
+  it('カードにサイズの中央の値段 cs を出し、割引は測り直した値。表示の 1.1 倍を超えれば「一部サイズのみ」', () => {
+    const m = { usual: 10000, usualSrc: 'history', low: 5000, high: 11000, histDays: 120, real: 0.2, D: 60, Q: 70, P: 50, trap: null, trend: '' } as Metrics;
+    const card = { id: 1, n: 'スニーカー', real: 50, sh: [{ k: 'a', p: 5000 }] };
+    const row = { id: 1, genre: '靴', metrics: JSON.stringify(m), card: JSON.stringify(card), ai: null, ser: null, reviews: 100, votes: 0, shops: 2, fashion: true };
+    const c = JSON.parse(bt([{ ...row, cs: 8000 }], null, 1)).items[0].c;
+    expect([c.cs, c.real, c.ps]).toEqual([8000, 20, 1]);
+    expect(JSON.parse(bt([{ ...row, cs: 5200 }], null, 1)).items[0].c.ps).toBeUndefined();
+  });
+});

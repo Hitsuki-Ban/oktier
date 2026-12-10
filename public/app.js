@@ -192,7 +192,8 @@ const offLv = (it) => (it.t === 'T' ? 'T' : off(it.c) >= 40 ? 'l3' : off(it.c) >
 function saveOf(it, best) {
   const c = it.c;
   if (it.t === 'T' || !(c.real > 0) || !(c.us === 'history' || c.sh.length >= 2)) return 0;
-  const s = Math.round(c.usual - best.eff);
+  // 服・靴でサイズの中央の値段（cs）があれば、割引と同じくサイズの中央で測った金額
+  const s = c.cs ? Math.round((c.usual * c.real) / 100) : Math.round(c.usual - best.eff);
   return s > 0 ? s : 0;
 }
 // 札を押す（ホバー）と「¥x お得」に変わる。金額が出せないときは押せない札
@@ -251,7 +252,7 @@ function cardHtml(it) {
         <span class="pb"><b class="num">${yen(best.eff)}</b><span class="osp" aria-hidden="true"></span>${CHEV}</span>
       </button>
       ${offHtml(it, save)}
-      ${c.ps || checkedAt(c) ? `<small class="ck">${c.ps ? '<b class="ps" title="この値段で買えるのは一部のサイズ・色だけ">一部サイズのみ</b>' : ''}${checkedAt(c)}</small>` : ''}
+      ${c.ps || checkedAt(c) ? `<small class="ck">${c.ps ? `<b class="ps" title="この値段で買えるのは一部のサイズ・色だけ${c.cs ? `。割引は多くのサイズの値段（${yen(c.cs)}前後）で測っています` : ''}">一部サイズのみ${c.cs ? `・多くは${yen(c.cs)}` : ''}</b>` : ''}${checkedAt(c)}</small>` : ''}
       <div class="hov" aria-hidden="true">${shopRows(it, shopsOf(c), true)}</div>
     </div>
   </article>`;
