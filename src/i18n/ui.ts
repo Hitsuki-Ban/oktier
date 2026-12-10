@@ -211,6 +211,7 @@ export const UI_JA = {
   'basis.market_fallback': '他店の出品価格・ショップの通常価格から（履歴が足りないため）',
   'basis.cap_market': '。ただし今日の他店の相場の 1.5 倍までに抑えた',
   'basis.cap_list': '。ただし参考価格の 1.2 倍までに抑えた',
+  'basis.sold': '。ただし売れたと見られる {n} 日の値段の中央値の方が安いので、そちらを普段の価格にした',
   'basis.keepa': '。うち {n} 日分は Amazon の価格履歴（Keepa）で補った値',
   'basis.span': '{from}〜{to}',
   'basis.stable': '直近 28 日のうち {n} 日（{span}）が今の値段とほぼ同じかそれより安いので、その日たちの値段が普段の価格',

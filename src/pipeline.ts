@@ -3,7 +3,7 @@
 import { enrich, KINDS, PROMPT_VERSION, PV_KEEP, type Effort, type EnrichOptions, type Facts, type Route } from './ai';
 import { domainFrom, scoringOf } from './domain';
 import {
-  AMZ_STALE_SEC, sizeOddOf, sizeCoreOf, soldOf, scaleNow, buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, isFashion, isAmazonBrand, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
+  AMZ_STALE_SEC, sizeOddOf, sizeCoreOf, soldOf, soldUsual, scaleNow, buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, isFashion, isAmazonBrand, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
   mergeEvent, nowSec, windows, siteState, buildRecap, type Recap, type RecapTier, type SiteMode, type SiteState, type BuildRow, type PriorityLists, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
@@ -552,7 +552,10 @@ export async function buildRows(env: Env, now: number, opts: { size?: boolean } 
     if (!r.fashion || opts.size === false) continue;
     // 服・バッグ・靴（普段が Amazon などの履歴のとき）：今の値段はサイズの中央（1 日 1 回の確かめ。48 時間より古い結果は使わない）。
     // 確かめていなければ S に置かない。中央の値段が表示より高ければ、その値段で割引とお得を測り直す
-    const m = JSON.parse(r.metrics) as Metrics;
+    let m = JSON.parse(r.metrics) as Metrics;
+    // 売れたと見られる日の値段の中央値の方が普段より安ければ、それを普段にする（サイズの中央で測り直す前に）
+    const ms = soldUsual(m, cfg);
+    if (ms !== m) { m = ms; r.metrics = JSON.stringify(m); r.su = true; }
     if (m.usualSrc === 'history' && !m.trap) {
       const core = sizeCoreOf({ price: r.zprice, sample: r.zsample, kids: r.zkn, at: r.zat }, now);
       if (!core) r.sizeUnseen = true;
