@@ -1,16 +1,33 @@
 // 買いアリRANKING フロント。/api/tiers を 1 回取って、全部手元で描く。
 import { CATS, catOf } from './cats.js';
+import { t, yen, num, date, resolve, setLocale, savedLang, DEFAULT_LOCALE } from './i18n.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const safeUrl = (u) => (/^https?:\/\//.test(String(u)) ? esc(u) : '#');
-const yen = (n) => '¥' + Math.round(n).toLocaleString('ja-JP');
+// 表示言語：?lang= → 保存した選択（localStorage の oktier.lang・cookie の lang）→ 端末の言語。今は ja だけ（切り替えのボタンは出さない）
+const LANG = (() => {
+  let stored = null;
+  try { stored = localStorage.getItem('oktier.lang'); } catch {}
+  return resolve(new URLSearchParams(location.search).get('lang'), savedLang(stored, document.cookie), navigator.languages ?? []);
+})();
+setLocale(LANG);
+document.documentElement.lang = LANG;
+// HTML に最初から書いてある言葉（data-i18n＝中身、data-i18n-attr＝「属性:キー;…」）。サイトの名前は書かない（ゲーム版は Worker が差し替える）
+for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
+for (const el of document.querySelectorAll('[data-i18n-attr]')) {
+  for (const pair of el.dataset.i18nAttr.split(';')) { const [a, k] = pair.split(':'); el.setAttribute(a, t(k)); }
+}
+// 分類の画面の言葉（絞り込みの値は日本語の名前のまま）
+const catLabel = (c) => t(`cat.${(CATS[c] ?? CATS['その他']).code}`);
+// 月/日（日本時間）
+const mdOf = (ms) => date(ms, LANG, { month: 'numeric', day: 'numeric' });
 
 const TIERS = {
-  S: { name: 'TIER S', desc: '迷わず買い', line: '#D8361C' },
-  A: { name: 'TIER A', desc: 'かなり良い', line: '#A67100' },
-  B: { name: 'TIER B', desc: '条件つきで買い', line: '#2563C9' },
-  C: { name: 'TIER C', desc: '急がなくていい', line: '#8A8578' }
+  S: { name: t('tier.name', { t: 'S' }), desc: t('tier.S'), line: '#D8361C' },
+  A: { name: t('tier.name', { t: 'A' }), desc: t('tier.A'), line: '#A67100' },
+  B: { name: t('tier.name', { t: 'B' }), desc: t('tier.B'), line: '#2563C9' },
+  C: { name: t('tier.name', { t: 'C' }), desc: t('tier.C'), line: '#8A8578' }
 };
 const ARROW = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>';
 const CHEV = '<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
@@ -24,6 +41,8 @@ const ANT = '<svg class="ic ant" width="20" height="20" viewBox="0 0 24 24" aria
 const SWIRL = '<svg class="swirl" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 12.2c.6-.6 1.4 0 1.2.8-.3 1.2-2 1.4-2.8.4-1.1-1.4-.1-3.5 1.6-3.7 2.3-.3 4 1.9 3.5 4.1-.6 2.9-3.9 4.2-6.5 3-3.3-1.5-4.1-5.8-2.1-8.6 2.4-3.4 7.5-3.7 10.4-.9"/></svg>';
 const tkMark = (t) => (t === 'T' ? SWIRL : t);
 
+// 絞り込みの値（URL の ?g= に出る。言語に依らず日本語の名前のまま）
+const ALL = 'すべて';
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
@@ -31,7 +50,7 @@ const store = {
 
 const st = {
   data: null,
-  flt: 'すべて',    // 種類の軸（すべて・NEW・最安値更新・急落・分類）。1 つだけ選ぶ
+  flt: ALL,        // 種類の軸（すべて・NEW・最安値更新・急落・分類）。1 つだけ選ぶ
   cap: null,       // 予算の軸（上限の円。null = 指定なし）。種類の軸と AND
   pts: store.get('oktier.pts', true),
   virt: store.get('oktier.virt', false),
@@ -62,7 +81,7 @@ function kindBtn(it, cls = '') {
   if (!kind) return '';
   const cat = catOfIt(it);
   const col = CATS[cat] ?? CATS['その他'];
-  return `<button type="button" class="kind${cls}" data-flt="${esc(cat)}" style="--kb:${col.bg};--kf:${col.fg}" aria-label="${esc(kind)}（${esc(cat)}で絞り込む）">${esc(kind)}</button>`;
+  return `<button type="button" class="kind${cls}" data-flt="${esc(cat)}" style="--kb:${col.bg};--kf:${col.fg}" aria-label="${esc(t('card.kind', { kind, cat: catLabel(cat) }))}">${esc(kind)}</button>`;
 }
 // 量あたりを出してよいか（家電・道具などは出さない）は、組み立てのときに src/engine/content.ts の contentShown で決め、出さない品のカードには ct が無い
 // 中身の量あたりの価格（src/domains/shopping/unit.ts の unitPrice と同じ決め方）。ml・g は 100 あたり、枚・錠などは 1 あたり
@@ -74,31 +93,34 @@ function unitOf(c, price, it) {
   if (ct.n < base / 10) return '';
   const v = (price / ct.n) * base;
   // まとめ売り（q 個）の価格なら、何個分の量かが分かるように個数も出す（「24個・100mlあたり ¥7」）
-  return `${c.q > 1 ? `${c.q}個・` : ''}${base}${ct.u}あたり ¥${v < 10 ? (Math.round(v * 10) / 10).toLocaleString('ja-JP') : Math.round(v).toLocaleString('ja-JP')}`;
+  return `${c.q > 1 ? t('unit.pack', { q: c.q }) : ''}${t('unit.per', { base, u: ct.u, price: '¥' + (v < 10 ? num(Math.round(v * 10) / 10, LANG, 1) : num(v, LANG)) })}`;
 }
 // カードの店名の横：中身の量が分かれば量あたり、まとめ売りなら 1 個あたり
-const perOf = (c, price, it) => unitOf(c, price, it) || (c.q ? `${c.q}個・1個 ¥${Math.round(price / c.q).toLocaleString('ja-JP')}` : '');
+const perOf = (c, price, it) => unitOf(c, price, it) || (c.q ? t('unit.each', { q: c.q, price: yen(price / c.q) }) : '');
 const votes = (it) => it.v + (st.voted.has(it.c.id) ? 1 : 0);
 const off = (c) => Math.max(0, c.real);
 
 const NEST = '巣';
+// [絞り込みの値, 当てはまるか, 分類の色, 画面の言葉]
 const FIXED = [
-  ['すべて', () => true],
-  [NEST, (it) => st.voted.has(it.c.id)],
-  ['NEW', (it) => it.c.nw],
-  ['最安記録', (it) => !!it.c.rec || it.c.tr === '最安値を更新'],
-  ['急落', (it) => it.c.tr === '直近で急落']
+  [ALL, () => true, null, t('filter.all')],
+  [NEST, (it) => st.voted.has(it.c.id), null, t('filter.nest')],
+  ['NEW', (it) => it.c.nw, null, t('filter.new')],
+  ['最安記録', (it) => !!it.c.rec || it.c.tr === t('trend.new_low'), null, t('filter.rec')],
+  ['急落', (it) => it.c.tr === t('trend.plunge'), null, t('filter.drop')]
 ];
 // 予算の軸。種類の軸とは別に選べる（同じ軸の中では 1 つだけ）
-const CAPS = [[5000, '〜5千円'], [10000, '〜1万円']];
+const CAPS = [[5000, t('cap.5000')], [10000, t('cap.10000')]];
 const capOk = (it) => st.cap == null || bestOf(it).eff <= st.cap;
 const capName = (v) => CAPS.find(([x]) => x === v)?.[1] ?? '';
+// 種類の軸の値 → 画面の言葉（決まった物はカタログ、分類は cat.<code>。知らない値はそのまま）
+const fltLabel = (g) => FIXED.find(([x]) => x === g)?.[3] ?? (CATS[g] ? catLabel(g) : g);
 
 // 絞り込みを URL に残す（再読み込み・共有で同じ条件を出す）。?g=種類&max=上限の円。条件なしは / のまま
 function syncUrl() {
   const q = new URLSearchParams(location.search);
   q.delete('g'); q.delete('max');
-  if (st.flt !== 'すべて') q.set('g', st.flt);
+  if (st.flt !== ALL) q.set('g', st.flt);
   if (st.cap != null) q.set('max', String(st.cap));
   const s = q.toString();
   const url = location.pathname + (s ? '?' + s : '') + location.hash;
@@ -106,7 +128,7 @@ function syncUrl() {
 }
 function readUrl() {
   const q = new URLSearchParams(location.search);
-  st.flt = q.get('g') || 'すべて';
+  st.flt = q.get('g') || ALL;
   const m = Number(q.get('max'));
   st.cap = CAPS.some(([x]) => x === m) ? m : null;
 }
@@ -117,7 +139,7 @@ function filters(items) {
   for (const it of items) if (it.t !== 'T') { const c = catOfIt(it); count.set(c, (count.get(c) ?? 0) + 1); }
   const cats = [...count.entries()]
     .sort((a, b) => (a[0] === 'その他') - (b[0] === 'その他') || b[1] - a[1])
-    .map(([c]) => [c, (it) => catOfIt(it) === c, CATS[c]]);
+    .map(([c]) => [c, (it) => catOfIt(it) === c, CATS[c], catLabel(c)]);
   return [...FIXED, ...cats];
 }
 
@@ -133,8 +155,8 @@ function sparkPaths(c) {
 // カウントダウン：開催中は終了まで、セール前は開始まで
 function target(sale, now = Date.now() / 1000) {
   const m = siteMode(sale, now);
-  if (m === 'active' && sale.end) return { label: 'のこり', t: sale.end };
-  if (m === 'waiting') return { label: '開始まで', t: sale.start };
+  if (m === 'active' && sale.end) return { label: t('cd.left'), t: sale.end };
+  if (m === 'waiting') return { label: t('cd.until'), t: sale.start };
   return null;
 }
 function cdHtml(sale) {
@@ -146,7 +168,7 @@ function cdHtml(sale) {
   const m = Math.floor(s / 60); s %= 60;
   const u = (v, l, cls = '', pad = true) => `<span class="u${cls}"><b class="num">${pad ? String(v).padStart(2, '0') : v}</b><small>${l}</small></span>`;
   // 1 時間を切ったら「時間」を消し、分・秒だけを大きく
-  return `<span class="cl">${urgency(sale) ? 'まもなく終了' : tg.label}</span>${d ? u(d, '日', '', false) : ''}${d || h ? u(h, '時間') : ''}${u(m, '分')}${u(s, '秒', ' us')}`;
+  return `<span class="cl">${urgency(sale) ? t('cd.soon') : tg.label}</span>${d ? u(d, t('cd.day'), '', false) : ''}${d || h ? u(h, t('cd.hour')) : ''}${u(m, t('cd.min'))}${u(s, t('cd.sec'), ' us')}`;
 }
 // 終わりが近いか：開催中で 24 時間を切ったら soon、1 時間を切ったら last（開始までのカウントダウンは急がせない）
 function urgency(sale, now = Date.now() / 1000) {
@@ -154,17 +176,16 @@ function urgency(sale, now = Date.now() / 1000) {
   const left = sale.end - now;
   return left < 3600 ? 'last' : left < 86400 ? 'soon' : '';
 }
-function rel(t) {
-  const s = Date.now() / 1000 - t;
-  if (s < 60) return 'たった今更新';
-  if (s < 3600) return `${Math.floor(s / 60)}分前に更新`;
-  if (s < 86400) return `${Math.floor(s / 3600)}時間前に更新`;
-  const d = new Date(t * 1000);
-  return `${d.getMonth() + 1}/${d.getDate()} 更新`;
+function rel(at) {
+  const s = Date.now() / 1000 - at;
+  if (s < 60) return t('upd.now');
+  if (s < 3600) return t('upd.min', { n: Math.floor(s / 60) });
+  if (s < 86400) return t('upd.hour', { n: Math.floor(s / 3600) });
+  return t('upd.date', { date: mdOf(at * 1000) });
 }
 
 // サイトのモード（src/engine/sale.ts の siteMode と同じ判定）
-const MODE_LABEL = { active: '開催中', waiting: 'まもなく', archive: '終了・結果を表示中' };
+const MODE_LABEL = { active: t('mode.active'), waiting: t('mode.waiting'), archive: t('mode.archive') };
 function siteMode(sale, now = Date.now() / 1000) {
   if (!sale) return 'archive';
   if (sale.start > now) return 'waiting';
@@ -177,15 +198,15 @@ function shopRows(it, rows, mouseOnly = false) {
   const ti = mouseOnly ? ' tabindex="-1"' : '';
   const shops = rows.map((r, i) =>
     `<a class="row${i === 0 ? ' best' : ''}" href="${safeUrl(r.u)}" target="_blank" rel="noopener sponsored"${ti}>
-      <span class="rn"><span class="rs">${esc(r.nm)}</span>${i === 0 ? '<em class="lo">表示中</em>' : ''}${r.sk ? '' : '<em>送料目安</em>'}</span>
+      <span class="rn"><span class="rs">${esc(r.nm)}</span>${i === 0 ? `<em class="lo">${t('row.shown')}</em>` : ''}${r.sk ? '' : `<em>${t('row.ship_est')}</em>`}</span>
       <span class="rp">${unitOf(it.c, r.eff, it) ? `<small class="ru">${unitOf(it.c, r.eff, it)}</small>` : ''}<span class="num">${yen(r.eff)}</span>${ARROW}</span></a>`).join('');
   const extra = (it.c.ex ?? []).map(({ nm, u }) =>
-    `<a class="row sub" href="${safeUrl(u)}" target="_blank" rel="noopener"${ti}><span class="rn">${esc(nm)}</span><span class="rp">で検索${ARROW}</span></a>`).join('');
-  return `${shops}${extra}<p class="cap">${st.pts ? 'ポイント・送料込みの実質価格' : '送料込み・ポイント除く'}</p>`;
+    `<a class="row sub" href="${safeUrl(u)}" target="_blank" rel="noopener"${ti}><span class="rn">${esc(nm)}</span><span class="rp">${t('row.search')}${ARROW}</span></a>`).join('');
+  return `${shops}${extra}<p class="cap">${st.pts ? t('row.cap_pts') : t('row.cap_nopts')}</p>`;
 }
 
 // TRAP の「盛り」：ショップが出している見せかけの値段（参考価格）を取り消し線で。無ければ見せかけの割引率
-const moriHtml = (c) => (c.list ? `<span class="mori was"><b>盛り</b><s>${yen(c.list)}</s></span>` : c.shown ? `<span class="mori was"><b>盛り</b><s>表示 -${c.shown}%</s></span>` : '');
+const moriHtml = (c) => (c.list ? `<span class="mori was"><b>${t('card.mori')}</b><s>${yen(c.list)}</s></span>` : c.shown ? `<span class="mori was"><b>${t('card.mori')}</b><s>${t('card.mori_shown', { pct: c.shown })}</s></span>` : '');
 // 割引の札：割引の大きさで 3 段（20% 未満は線だけ、20〜39% は黒、40% 以上は赤）。TRAP は見せかけなので TRAP の色
 const offLv = (it) => (it.t === 'T' ? 'T' : off(it.c) >= 40 ? 'l3' : off(it.c) >= 20 ? 'l2' : 'l1');
 // 安くなった金額。普段の価格が当てになるとき（価格の履歴がある、または 2 店以上の相場）だけ
@@ -199,29 +220,29 @@ function saveOf(it, best) {
 // 札を押す（ホバー）と「¥x お得」に変わる。金額が出せないときは押せない札
 // 割引が 1% 未満（四捨五入で 0%）なら札を出さない（「-0%」は割引に見えて紛らわしい）
 // 普段の価格の根拠が弱い品（wk）：割引は出すが、薄い色と小さな「?」。ホバー・タップで一言
-const WK_TIP = '比べた元の価格が怪しいので参考程度に';
+const WK_TIP = t('card.weak_tip');
 /** 価格の確認時刻（もとのデータの時刻。Amazon は Keepa の最終更新、Yahoo! は取得時刻）。店が複数なら古い方 */
 function checkedAt(c) {
   // いちばん安い Amazon の価格（Keepa）が 3 時間以上古い：今もその値段か確かめているところ
   const s0 = (c.sh || [])[0];
-  if (c.stl || (s0 && s0.k === 'a' && s0.at > 0 && Date.now() / 1000 - s0.at >= 3 * 3600)) return '確認中';
+  if (c.stl || (s0 && s0.k === 'a' && s0.at > 0 && Date.now() / 1000 - s0.at >= 3 * 3600)) return t('ck.checking');
   const ts = (c.sh || []).map((s) => s.at).filter((t) => t > 0);
   if (!ts.length) return '';
   const s = Math.max(0, Date.now() / 1000 - Math.min(...ts));
-  if (s < 60) return 'たった今確認';
-  if (s < 3600) return `${Math.floor(s / 60)}分前に確認`;
-  if (s < 86400) return `${Math.floor(s / 3600)}時間前に確認`;
-  return `${Math.floor(s / 86400)}日前に確認`;
+  if (s < 60) return t('ck.now');
+  if (s < 3600) return t('ck.min', { n: Math.floor(s / 60) });
+  if (s < 86400) return t('ck.hour', { n: Math.floor(s / 3600) });
+  return t('ck.day', { n: Math.floor(s / 86400) });
 }
 
 function offHtml(it, save) {
   if (off(it.c) < 1) return '';
-  if (it.c.wk) return `<button type="button" class="off wk" data-act="wq" aria-expanded="false" aria-label="${off(it.c)}%安い。${WK_TIP}"><span class="num op">-${off(it.c)}%</span><span class="wq" aria-hidden="true">?</span><span class="tip" role="tooltip">${WK_TIP}</span></button>`;
+  if (it.c.wk) return `<button type="button" class="off wk" data-act="wq" aria-expanded="false" aria-label="${t('card.off_weak', { pct: off(it.c), tip: WK_TIP })}"><span class="num op">-${off(it.c)}%</span><span class="wq" aria-hidden="true">?</span><span class="tip" role="tooltip">${WK_TIP}</span></button>`;
   const cls = `off ${offLv(it)}`;
   const pct = `<span class="num op">-${off(it.c)}%</span>`;
   if (!save) return `<span class="${cls}" aria-hidden="true">${pct}</span>`;
   const on = st.sv.has(it.c.id);
-  return `<button type="button" class="${cls}" data-act="sv" aria-pressed="${on}" aria-label="普段より${yen(save)}お得（${off(it.c)}%安い）">${pct}<span class="num os">${yen(save)} お得</span></button>`;
+  return `<button type="button" class="${cls}" data-act="sv" aria-pressed="${on}" aria-label="${t('card.save_label', { save: yen(save), pct: off(it.c) })}">${pct}<span class="num os">${t('card.save', { save: yen(save) })}</span></button>`;
 }
 
 function cardHtml(it) {
@@ -236,23 +257,23 @@ function cardHtml(it) {
   const img = c.img ? `<img src="${safeUrl(c.img)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : TAG;
   const open = st.open === c.id;
   return `<article class="card t${it.t}${open ? ' open' : ''}" data-id="${c.id}">
-    <a class="go" href="${safeUrl(best.u)}" target="_blank" rel="noopener sponsored" aria-label="${esc(qname(it))}を${esc(best.nm)}で見る（新しいタブ）">
+    <a class="go" href="${safeUrl(best.u)}" target="_blank" rel="noopener sponsored" aria-label="${esc(t('card.go', { name: qname(it), shop: best.nm }))}">
       <span class="ph">${img}
-        ${trap ? '<span class="flag">TRAP</span>' : c.nw ? '<span class="flag new">NEW</span>' : ''}
+        ${trap ? `<span class="flag">${t('card.trap')}</span>` : c.nw ? `<span class="flag new">${t('card.new')}</span>` : ''}
       </span>
       <span class="ttl"><span class="nm">${esc(qname(it))}</span></span>
     </a>
     ${kindBtn(it, ' kb')}
-    <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${ariLabel(n, it.t === 'T')}" data-tip="巣に保存"><span class="ab">${ANT}<span class="at">${ariWord(it.t === 'T')}</span><span class="an num">${n || ''}</span></span></button>
+    <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${ariLabel(n, it.t === 'T')}" data-tip="${t('ari.tip')}"><span class="ab">${ANT}<span class="at">${ariWord(it.t === 'T')}</span><span class="an num">${n || ''}</span></span></button>
     <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p></div>
     <div class="pw${st.sv.has(c.id) ? ' saved' : ''}" style="--pl:${[...yen(best.eff)].length}">
-      <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(best.nm)}で${yen(best.eff)}${rowsLen(c) > 1 ? `（ほか${rowsLen(c) - 1}店）` : ''}${off(c) >= 1 ? `、実質${off(c)}%安い` : ''}。店舗別の価格と詳しい情報を${open ? '閉じる' : '開く'}">
-        <span class="pt"><small class="sh"><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 && !mori ? `<span class="sx">+${rowsLen(c) - 1}店</span>` : ''}</small>${mori}${save ? `<small class="bl" aria-hidden="true"><span class="blw">普段 <s>${yen(c.usual)}</s></span><b class="bln">${yen(save)} お得</b></small>` : ''}</span>
+      <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(t('card.price', { shop: best.nm, price: yen(best.eff) }))}${rowsLen(c) > 1 ? t('card.price_more', { n: rowsLen(c) - 1 }) : ''}${off(c) >= 1 ? t('card.price_off', { pct: off(c) }) : ''}${open ? t('card.price_close') : t('card.price_open')}">
+        <span class="pt"><small class="sh"><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 && !mori ? `<span class="sx">${t('card.more_shops', { n: rowsLen(c) - 1 })}</span>` : ''}</small>${mori}${save ? `<small class="bl" aria-hidden="true"><span class="blw">${t('card.usual')}<s>${yen(c.usual)}</s></span><b class="bln">${t('card.save', { save: yen(save) })}</b></small>` : ''}</span>
         ${perOf(c, best.eff, it) ? `<span class="pu">${perOf(c, best.eff, it)}</span>` : ''}
         <span class="pb"><b class="num">${yen(best.eff)}</b><span class="osp" aria-hidden="true"></span>${CHEV}</span>
       </button>
       ${offHtml(it, save)}
-      ${c.ps || checkedAt(c) ? `<small class="ck">${c.ps ? `<b class="ps" title="この値段で買えるのは一部のサイズ・色だけ${c.cs ? `。割引は多くのサイズの値段（${yen(c.cs)}前後）で測っています` : ''}">一部サイズのみ${c.cs ? `・多くは${yen(c.cs)}` : ''}</b>` : ''}${checkedAt(c)}</small>` : ''}
+      ${c.ps || checkedAt(c) ? `<small class="ck">${c.ps ? `<b class="ps" title="${t('card.size_title')}${c.cs ? t('card.size_title_cs', { price: yen(c.cs) }) : ''}">${t('card.size')}${c.cs ? t('card.size_cs', { price: yen(c.cs) }) : ''}</b>` : ''}${checkedAt(c)}</small>` : ''}
       <div class="hov" aria-hidden="true">${shopRows(it, shopsOf(c), true)}</div>
     </div>
   </article>`;
@@ -260,9 +281,9 @@ function cardHtml(it) {
 const rowsLen = (c) => c.sh.length;
 const LINE = { S: '#D8361C', A: '#A67100', B: '#2563C9', C: '#8A8578', T: '#2B2233' };
 // 最安の記録のバッジ。幅の狭いカード（2 列の 320px など）では短い形にする
-const REC_SHORT = { '記録開始以来最安': '記録上最安' };
+const REC_SHORT = { [t('rec.first')]: t('card.rec_first_short') };
 const recBadge = (r) => REC_SHORT[r] ? `<b class="rec"><span class="rl">${esc(r)}</span><span class="rs">${esc(REC_SHORT[r])}</span></b>` : `<b class="rec">${esc(r)}</b>`;
-const HOT = new Set(['最安値を更新', '直近で急落', 'じわじわ下落', '値上げ→値下げ']);
+const HOT = new Set([t('trend.new_low'), t('trend.plunge'), t('trend.gradual'), t('trend.hike')]);
 // カードの小さな価格推移（履歴があるときだけ）。点線 = 普段の価格
 function miniSpark(it) {
   const c = it.c;
@@ -277,17 +298,17 @@ function render() {
   const items = d.items.filter((it) => st.virt || !it.vr);
   const F = filters(items);
   // URL の種類が今のデータに無ければ「すべて」に戻す
-  if (!F.some(([g]) => g === st.flt)) st.flt = 'すべて';
+  if (!F.some(([g]) => g === st.flt)) st.flt = ALL;
   const f = F.find(([g]) => g === st.flt)[1];
   const vis = items.filter((it) => f(it) && capOk(it));
   syncUrl();
 
   // チップの数は、もう一方の軸の選択を効かせた件数。0 件のチップは出さない（「すべて」と、いま選んでいるものは残す）
-  const kinds = F.map(([g, fn, col]) => {
+  const kinds = F.map(([g, fn, col, label]) => {
     const n = items.filter((it) => it.t !== 'T' && fn(it) && capOk(it)).length;
-    if (!n && g !== 'すべて' && g !== st.flt) return '';
-    const on = g === 'すべて' ? st.flt === 'すべて' && st.cap == null : g === st.flt;
-    return `<button type="button" class="chip${col ? ' cat' : ''}" data-flt="${esc(g)}" aria-pressed="${on}"${col ? ` style="--kb:${col.bg};--kf:${col.fg}"` : ''}>${esc(g)}<span class="num">${n}</span></button>`;
+    if (!n && g !== ALL && g !== st.flt) return '';
+    const on = g === ALL ? st.flt === ALL && st.cap == null : g === st.flt;
+    return `<button type="button" class="chip${col ? ' cat' : ''}" data-flt="${esc(g)}" aria-pressed="${on}"${col ? ` style="--kb:${col.bg};--kf:${col.fg}"` : ''}>${esc(label)}<span class="num">${n}</span></button>`;
   });
   const caps = CAPS.map(([v, name]) => {
     const n = items.filter((it) => it.t !== 'T' && f(it) && bestOf(it).eff <= v).length;
@@ -307,21 +328,21 @@ function render() {
     const key = (c) => (c.wk ? 0 : off(c));
     const list = vis.filter((it) => it.t === k).map((it, i) => [it, i]).sort((a, b) => key(b[0].c) - key(a[0].c) || a[1] - b[1]).map(([it]) => it);
     if (!list.length) continue;
-    const T = k === 'T' ? { name: 'TRAP — アリジゴク', desc: '見せかけの割引' } : TIERS[k];
+    const T = k === 'T' ? { name: t('tier.T_name'), desc: t('tier.T') } : TIERS[k];
     const fold = k === 'C' && foldC;
     const show = !fold || st.cOpen;
     html += `<section aria-label="${T.name}"${k === 'T' ? ' id="trap" tabindex="-1"' : ''}><div class="th"><span class="tk ${k}">${tkMark(k)}</span><span class="tn"><small>${T.name}</small><b>${T.desc}</b></span>
-      ${fold ? `<button type="button" class="fold" data-act="fold" aria-expanded="${st.cOpen}">${st.cOpen ? '閉じる' : list.length + '件を見る'}</button>` : `<span class="tc">${list.length}<small> 件</small></span>`}</div>
+      ${fold ? `<button type="button" class="fold" data-act="fold" aria-expanded="${st.cOpen}">${st.cOpen ? t('tier.fold_close') : t('tier.fold_open', { n: list.length })}</button>` : `<span class="tc">${list.length}<small>${t('tier.count')}</small></span>`}</div>
       ${show ? `<div class="grid${k === 'S' ? ' gS' : ''}">${list.map((it) => cardHtml(it) + (st.open === it.c.id ? dtlHtml(it) : '')).join('')}</div>` : ''}</section>`;
   }
   if (!vis.length) {
     // 0 件：どちらかの条件を外す・すべてに戻す
     const off = [];
-    if (st.flt !== 'すべて' && st.cap != null) {
-      off.push(`<button type="button" class="chip" data-cap="${st.cap}">「${esc(capName(st.cap))}」を外す</button>`);
-      off.push(`<button type="button" class="chip" data-flt="${esc(st.flt)}" data-off="1">「${esc(st.flt)}」を外す</button>`);
+    if (st.flt !== ALL && st.cap != null) {
+      off.push(`<button type="button" class="chip" data-cap="${st.cap}">${esc(t('empty.remove', { name: capName(st.cap) }))}</button>`);
+      off.push(`<button type="button" class="chip" data-flt="${esc(st.flt)}" data-off="1">${esc(t('empty.remove', { name: fltLabel(st.flt) }))}</button>`);
     }
-    html = `<div class="empty"><p>この条件の商品はありません</p><div class="eacts">${off.join('')}<button type="button" class="chip" data-flt="すべて">すべてに戻す</button></div></div>`;
+    html = `<div class="empty"><p>${t('empty.none')}</p><div class="eacts">${off.join('')}<button type="button" class="chip" data-flt="${ALL}">${t('empty.reset')}</button></div></div>`;
   }
   $('#main').innerHTML = html;
   placeDetail();
@@ -330,7 +351,7 @@ function render() {
 // ───────── 詳細（カードの下に開く） ─────────
 function sparkHtml(c, color) {
   const sp = sparkPaths(c);
-  return `<div class="spark" style="color:${color}"><div class="sl"><b>${esc(c.rec || c.ylt || c.tr)}</b><span>普段 ${yen(c.usual)}</span>${c.y1t ? `<span class="y1">${esc(c.y1t)}</span>` : ''}</div>
+  return `<div class="spark" style="color:${color}"><div class="sl"><b>${esc(c.rec || c.ylt || c.tr)}</b><span>${t('gr.usual', { price: yen(c.usual) })}</span>${c.y1t ? `<span class="y1">${esc(c.y1t)}</span>` : ''}</div>
     <span class="sv"><svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path d="${sp.u}" fill="none" stroke="#B8B2A3" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><span class="dot" style="top:${sp.top};background:${color}"></span></span></div>`;
 }
 
@@ -338,32 +359,32 @@ function dtlHtml(it) {
   const c = it.c;
   const T = it.t === 'T' ? { name: 'TRAP', line: '#2B2233' } : TIERS[it.t];
   const ai = it.ai || {};
-  const ser = it.ser === 'old' ? '旧モデル（後継機あり）' : it.ser === 'new' ? '最新モデル' : '';
+  const ser = it.ser === 'old' ? t('dtl.old') : it.ser === 'new' ? t('dtl.new') : '';
   const hasHist = c.us === 'history' && c.h.length > 2;
-  const ax = ['お得', '品質', '人気', '同類比'].map((l, i) => {
+  const ax = [t('dtl.ax.deal'), t('dtl.ax.quality'), t('dtl.ax.popular'), t('dtl.ax.peer')].map((l, i) => {
     const v = it.ax[i];
     return `<span class="ax${v < 35 ? ' low' : ''}"><span><span>${l}</span><b>${v}</b></span><i><i style="width:${v}%"></i></i></span>`;
   }).join('');
   const img = c.img ? `<img src="${safeUrl(c.img)}" alt="" decoding="async" referrerpolicy="no-referrer">` : TAG;
-  return `<section class="dtl t${it.t}" id="dtl-${c.id}" data-id="${c.id}" aria-label="${esc(qname(it))}の詳細"><div class="sh-in">
+  return `<section class="dtl t${it.t}" id="dtl-${c.id}" data-id="${c.id}" aria-label="${esc(t('dtl.label', { name: qname(it) }))}"><div class="sh-in">
     <header class="sh-h">
       <span class="sh-ph">${img}</span>
       <div class="sh-t">
         <span class="sh-k"><span class="tk ${it.t}">${tkMark(it.t)}</span>${kindBtn(it)}</span>
         <h2>${esc(qname(it))}</h2>
       </div>
-      <button type="button" class="x" data-act="det" aria-label="詳細を閉じる">${CLOSE}</button>
+      <button type="button" class="x" data-act="det" aria-label="${t('dtl.close')}">${CLOSE}</button>
     </header>
     <p class="why${it.ax[1] < 35 || it.ser === 'old' || it.t === 'T' ? ' warn' : ''}">${esc(it.why)}</p>
-    <div class="rows" role="group" aria-label="ショップ別の実質価格">${shopRows(it, shopsOf(c))}</div>
+    <div class="rows" role="group" aria-label="${t('dtl.rows')}">${shopRows(it, shopsOf(c))}</div>
     ${graphHtml(it, T.line, hasHist)}
     ${calcHtml(it)}
     <div class="axes">${ax}</div>
     ${ai.tags?.length ? `<div class="tags">${ai.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
     ${c.desc || ai.desc ? `<p class="desc">${esc(ai.desc || c.desc)}</p>` : ''}
     ${ai.specs?.length ? `<div class="specs">${ai.specs.map(([k, v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join('')}</div>` : ''}
-    <p class="meta2">${c.r ? `★${c.r.toFixed(1)}（${c.rc.toLocaleString('ja-JP')}件）` : 'レビューなし'}${c.rk ? '・' + esc(c.rk) : ''}${ser ? '・' + ser : ''}・総合 ${it.s}</p>
-    ${c.on ? `<p class="orig"><small>ショップでの商品名</small>${esc(c.on)}</p>` : ''}
+    <p class="meta2">${c.r ? t('dtl.rating', { r: c.r.toFixed(1), n: num(c.rc, LANG) }) : t('dtl.no_review')}${c.rk ? t('dtl.sep') + esc(c.rk) : ''}${ser ? t('dtl.sep') + ser : ''}${t('dtl.sep')}${t('dtl.score', { s: it.s })}</p>
+    ${c.on ? `<p class="orig"><small>${t('dtl.orig')}</small>${esc(c.on)}</p>` : ''}
   </div></section>`;
 }
 
@@ -371,21 +392,21 @@ function dtlHtml(it) {
 // 実質価格（商品価格＋送料−ポイント）と、普段の価格をどこから出したか。分からない値は 0 円や確定値として見せない
 function usualBasis(c) {
   const ub = c.ub;
-  const span = ub && ub.from != null ? `${md(ub.from)}〜${md(ub.to)}` : '';
-  const kp = ub?.kp ? `。うち ${ub.kp} 日分は Amazon の価格履歴（Keepa）で補った値` : '';
-  if (!ub) return c.us === 'history' ? { t: 'このサイトの価格記録の中央値', est: false } : { t: '他店の出品価格・ショップの通常価格から（履歴が足りないため）', est: true };
-  const cap = ub.cap === 'market' ? '。ただし今日の他店の相場の 1.5 倍までに抑えた' : ub.cap === 'list' ? '。ただし参考価格の 1.2 倍までに抑えた' : '';
+  const span = ub && ub.from != null ? t('basis.span', { from: md(ub.from), to: md(ub.to) }) : '';
+  const kp = ub?.kp ? t('basis.keepa', { n: ub.kp }) : '';
+  if (!ub) return c.us === 'history' ? { t: t('basis.hist'), est: false } : { t: t('basis.market_fallback'), est: true };
+  const cap = ub.cap === 'market' ? t('basis.cap_market') : ub.cap === 'list' ? t('basis.cap_list') : '';
   const b = baseBasis(ub, span, kp);
   return { t: b.t + cap, est: b.est };
 }
 function baseBasis(ub, span, kp) {
   switch (ub.how) {
-    case 'stable': return { t: `直近 28 日のうち ${ub.n} 日（${span}）が今の値段とほぼ同じかそれより安いので、その日たちの値段が普段の価格`, est: false };
-    case 'win': return { t: `${span} の価格記録 ${ub.n} 日分の中央値${kp}`, est: false };
-    case 'all': return { t: `${span} の価格記録 ${ub.n} 日分の中央値（直近 7 日を除く）${kp}`, est: false };
-    case 'reg': return { t: 'ショップの通常価格（価格記録が足りないため）', est: true };
-    case 'mkt': return { t: '他店の出品価格の中央値＝相場（価格記録が足りないため）', est: true };
-    default: return { t: '比べる価格が無い（今の価格のまま。割引は 0% 扱い）', est: true };
+    case 'stable': return { t: t('basis.stable', { n: ub.n, span }), est: false };
+    case 'win': return { t: t('basis.win', { span, n: ub.n, kp }), est: false };
+    case 'all': return { t: t('basis.all', { span, n: ub.n, kp }), est: false };
+    case 'reg': return { t: t('basis.reg'), est: true };
+    case 'mkt': return { t: t('basis.mkt'), est: true };
+    default: return { t: t('basis.none'), est: true };
   }
 }
 function calcHtml(it) {
@@ -395,16 +416,16 @@ function calcHtml(it) {
   const u = usualBasis(c);
   // 服・靴でサイズの中央の値段（cs）があれば、カードと同じくその値段で測った割引
   const real = c.cs ? Math.round(c.real) : Math.round((1 - best.eff / c.usual) * 100);
-  const shop = (r) => `<tr><th scope="row">${esc(r.nm)}</th><td>${yen(r.p)}</td><td>${r.sk ? (r.s ? '＋' + yen(r.s) : '無料') : `<span class="unk">${r.s ? '＋' + yen(r.s) + '（推定）' : '不明'}</span>`}</td>${st.pts ? `<td>${r.pt ? '−' + yen(r.pt) : '0'}</td>` : ''}<td><b>${yen(r.eff)}</b>${r.sk ? '' : r.s ? '<small>推定</small>' : '<small>以上</small>'}</td></tr>`;
-  return `<details class="calc"${st.calcOpen ? ' open' : ''}><summary>価格の計算</summary>
-    <table><caption>実質価格（${st.pts ? '商品価格＋送料−ポイント' : '商品価格＋送料。ポイントは除く'}）</caption>
-      <thead><tr><th scope="col">ショップ</th><th scope="col">価格</th><th scope="col">送料</th>${st.pts ? '<th scope="col">還元</th>' : ''}<th scope="col">実質</th></tr></thead>
+  const shop = (r) => `<tr><th scope="row">${esc(r.nm)}</th><td>${yen(r.p)}</td><td>${r.sk ? (r.s ? t('calc.ship_add', { price: yen(r.s) }) : t('calc.ship_free')) : `<span class="unk">${r.s ? t('calc.ship_est', { price: yen(r.s) }) : t('calc.ship_unknown')}</span>`}</td>${st.pts ? `<td>${r.pt ? t('calc.back_minus', { price: yen(r.pt) }) : '0'}</td>` : ''}<td><b>${yen(r.eff)}</b>${r.sk ? '' : r.s ? `<small>${t('calc.est')}</small>` : `<small>${t('calc.atleast')}</small>`}</td></tr>`;
+  return `<details class="calc"${st.calcOpen ? ' open' : ''}><summary>${t('calc.title')}</summary>
+    <table><caption>${st.pts ? t('calc.caption_pts') : t('calc.caption_nopts')}</caption>
+      <thead><tr><th scope="col">${t('calc.shop')}</th><th scope="col">${t('calc.price')}</th><th scope="col">${t('calc.ship')}</th>${st.pts ? `<th scope="col">${t('calc.back')}</th>` : ''}<th scope="col">${t('calc.real')}</th></tr></thead>
       <tbody>${rows.map(shop).join('')}</tbody></table>
-    <p class="cn">${st.pts ? 'ポイントは通常会員の付与見込み（キャンペーン分は含めない）。' : ''}送料は東京都宛ての目安。${rows.some((r) => !r.sk && r.s) ? '送料が「推定」の店は、ショップの条件から見積もった送料を足しています。' : ''}${rows.some((r) => !r.sk && !r.s) ? '<b>送料が「不明」の店は送料を足していないので、実際はもっと高くなります。</b>' : ''}</p>
+    <p class="cn">${st.pts ? t('calc.note_pts') : ''}${t('calc.note_ship')}${rows.some((r) => !r.sk && r.s) ? t('calc.note_est') : ''}${rows.some((r) => !r.sk && !r.s) ? `<b>${t('calc.note_unknown')}</b>` : ''}</p>
     <dl>
-      <dt>普段の価格${u.est ? '<em>推定</em>' : ''}</dt><dd><b>${yen(c.usual)}</b>：${esc(u.t)}</dd>
-      <dt>割引</dt><dd>普段 ${yen(c.usual)} に対して、${c.cs ? `多くのサイズの値段 ${yen(c.cs)}（いちばん安いサイズは ${esc(best.nm)} の ${yen(best.eff)}）` : `今いちばん安い ${esc(best.nm)} の ${yen(best.eff)}`} → <b>${real > 0 ? `-${real}%` : '値下げなし'}</b>${c.wk && real > 0 ? `<button type="button" class="wq" data-act="wq" aria-expanded="false" aria-label="${WK_TIP}">?<span class="tip" role="tooltip">${WK_TIP}</span></button>` : ''}</dd>
-      ${c.shown ? `<dt>ショップ表示の割引</dt><dd>-${c.shown}%${c.list ? `（参考価格 ${yen(c.list)} に対して）` : ''}。このサイトの判定には使っていません</dd>` : ''}
+      <dt>${t('calc.usual')}${u.est ? `<em>${t('calc.est')}</em>` : ''}</dt><dd><b>${yen(c.usual)}</b>${t('calc.colon')}${esc(u.t)}</dd>
+      <dt>${t('calc.off')}</dt><dd>${esc(c.cs ? t('calc.off_text_cs', { usual: yen(c.usual), cs: yen(c.cs), shop: best.nm, price: yen(best.eff) }) : t('calc.off_text', { usual: yen(c.usual), shop: best.nm, price: yen(best.eff) }))}<b>${real > 0 ? t('calc.off_pct', { pct: real }) : t('calc.off_none')}</b>${c.wk && real > 0 ? `<button type="button" class="wq" data-act="wq" aria-expanded="false" aria-label="${WK_TIP}">?<span class="tip" role="tooltip">${WK_TIP}</span></button>` : ''}</dd>
+      ${c.shown ? `<dt>${t('calc.shown')}</dt><dd>${t('calc.shown_text', { pct: c.shown, list: c.list ? t('calc.shown_list', { price: yen(c.list) }) : '' })}</dd>` : ''}
     </dl></details>`;
 }
 
@@ -415,7 +436,8 @@ document.addEventListener('toggle', (e) => { if (e.target.classList?.contains('c
 // 履歴が無いときは、今の価格の平らな線と「記録はこれから」
 const DAY0 = Date.UTC(2020, 0, 1);  // 日インデックス 0（src/engine/time.ts の dayIndex と同じ）
 const dayOf = (t) => Math.floor((t + 9 * 3600 - DAY0 / 1000) / 86400);
-const md = (d) => { const x = new Date(DAY0 + d * 864e5); return `${x.getUTCMonth() + 1}/${x.getUTCDate()}`; };
+// 日インデックスの日（日本時間の日の始まり）を月/日に
+const md = (d) => mdOf(DAY0 + d * 864e5 - 9 * 3600e3);
 function graphPts(c) {
   const h = c.h;
   const days = c.hd && c.hd.length === h.length ? c.hd.map((x) => c.d0 + x) : h.map((_, i) => i);
@@ -425,10 +447,10 @@ function graphHtml(it, color, hasHist) {
   const c = it.c;
   const now = bestOf(it).eff;
   if (!hasHist) {
-    return `<div class="gr flat" style="color:${color}"><div class="gl"><b>記録はこれから</b><span>${c.us === 'market' ? `他店の相場 ${yen(c.usual)}` : ''}</span></div>
+    return `<div class="gr flat" style="color:${color}"><div class="gl"><b>${t('gr.none')}</b><span>${c.us === 'market' ? t('gr.market', { price: yen(c.usual) }) : ''}</span></div>
       <div class="gp"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${c.us === 'market' ? '<path d="M0 12 H100" class="gu"/>' : ''}<path d="M0 26 H100" class="gline"/></svg>
       <span class="gnow" style="left:100%;top:65%;background:${color}"></span></div>
-      <p class="gc">今 ${yen(now)}・価格の記録が 3 日分たまると、ここに推移が出ます</p></div>`;
+      <p class="gc">${t('gr.none_note', { price: yen(now) })}</p></div>`;
   }
   const pts = graphPts(c);
   const lo = Math.min(...pts.map((x) => x.p), c.usual);
@@ -446,16 +468,16 @@ function graphHtml(it, color, hasHist) {
   }
   const minP = Math.min(...pts.map((x) => x.p));
   const minQ = pts.find((x) => x.p === minP);
-  const label = `価格の推移。今 ${yen(now)}、普段 ${yen(c.usual)}、記録の最安 ${yen(minP)}${minQ.dated ? `（${md(minQ.d)}）` : ''}。左右の矢印キーで日ごとの価格`;
-  return `<div class="gr" style="color:${color}" data-n="${pts.length}"><div class="gl"><b>${esc(c.rec || c.ylt || c.tr)}</b><span>普段 ${yen(c.usual)}</span>${c.y1t ? `<span class="y1">${esc(c.y1t)}</span>` : ''}</div>
-    <div class="gp" tabindex="0" role="slider" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="${pts.length - 1}" aria-valuenow="${pts.length - 1}" aria-valuetext="今 ${yen(now)}"
+  const label = t('gr.label', { now: yen(now), usual: yen(c.usual), min: yen(minP), at: minQ.dated ? t('gr.label_at', { date: md(minQ.d) }) : '' });
+  return `<div class="gr" style="color:${color}" data-n="${pts.length}"><div class="gl"><b>${esc(c.rec || c.ylt || c.tr)}</b><span>${t('gr.usual', { price: yen(c.usual) })}</span>${c.y1t ? `<span class="y1">${esc(c.y1t)}</span>` : ''}</div>
+    <div class="gp" tabindex="0" role="slider" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="${pts.length - 1}" aria-valuenow="${pts.length - 1}" aria-valuetext="${t('gr.now', { price: yen(now) })}"
       data-pts='${JSON.stringify(pts.map((q) => [q.dated ? md(q.d) : '', q.p, +X(q.d).toFixed(2), +((Y(q.p) / 40) * 100).toFixed(1)]))}'>
       <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${band}<path d="M0 ${Y(c.usual).toFixed(2)} H100" class="gu"/><path d="${line}" class="gline"/></svg>
       <span class="gnow" style="left:100%;top:${((Y(pts[pts.length - 1].p) / 40) * 100).toFixed(1)}%;background:${color}"></span>
       <span class="gx" hidden><i></i><b></b></span>
-      ${band ? '<span class="gbl">セール</span>' : ''}
+      ${band ? `<span class="gbl">${t('gr.sale')}</span>` : ''}
     </div>
-    <div class="gax"><span>${pts[0].dated ? md(d0) : ''}</span><span>${pts[0].dated ? md(d1) : '今'}</span></div></div>`;
+    <div class="gax"><span>${pts[0].dated ? md(d0) : ''}</span><span>${pts[0].dated ? md(d1) : t('gr.now_short')}</span></div></div>`;
 }
 // なぞった位置の点を出す
 function scrub(gp, i) {
@@ -576,12 +598,12 @@ function rollCount(el, n, up) {
 function nestToast() {
   if (store.get('oktier.nestToast', false)) return;
   store.set('oktier.nestToast', true);
-  const t = $('#toast');
-  t.textContent = '巣に保存しました。上の「巣」で見られます';
-  t.hidden = false;
-  t.classList.remove('out');
-  setTimeout(() => t.classList.add('out'), 3200);
-  setTimeout(() => { t.hidden = true; }, 3400);
+  const el = $('#toast');
+  el.textContent = t('ari.toast');
+  el.hidden = false;
+  el.classList.remove('out');
+  setTimeout(() => el.classList.add('out'), 3200);
+  setTimeout(() => { el.hidden = true; }, 3400);
 }
 // TRAP のカードでアリを押すと、アリジゴク。訪れた人ごとに初めての 1 回は 900ms、2 回目からは渦だけ 250ms
 function antlion(btn) {
@@ -603,8 +625,8 @@ function antlion(btn) {
 // render() の巣チップと同じ数え方（実体なしの切り替え・予算の軸を効かせる）
 const nestCount = () => st.data.items.filter((it) => (st.virt || !it.vr) && it.t !== 'T' && capOk(it) && st.voted.has(it.c.id)).length;
 // TRAP の品は「アリ？」（押したときの動き・数え方は同じ）
-const ariWord = (trap) => (trap ? 'アリ？' : 'アリ');
-const ariLabel = (n, trap) => `${ariWord(trap)}（巣に保存）${n}件`;
+const ariWord = (trap) => (trap ? t('ari.word_trap') : t('ari.word'));
+const ariLabel = (n, trap) => t('ari.label', { word: ariWord(trap), n });
 function vote(btn, id) {
   const on = !st.voted.has(id);
   if (on) st.voted.add(id);
@@ -636,18 +658,18 @@ function renderHead() {
   const m = siteMode(d.sale);
   const hero = $('#hero');
   hero.className = `hero ${m}`;
-  $('#mode b').textContent = MODE_LABEL[m] + (d.demo ? '・デモデータ' : '');
+  $('#mode b').textContent = MODE_LABEL[m] + (d.demo ? t('mode.demo') : '');
   $('#updated').textContent = rel(d.updatedAt);
-  $('#sale').textContent = d.sale?.name ?? 'いまはセール期間外';
+  $('#sale').textContent = d.sale?.name ?? t('sale.none');
   // セール終了時点の順位を出しているとき（/api/tiers の final = 終了時刻の UNIX 秒）
-  if (d.final) $('#sale').textContent = `${d.sale?.name ?? 'セール'}は終了しました。終了時点（${new Date(d.final * 1000).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}）の順位です`;
+  if (d.final) $('#sale').textContent = t('sale.final', { sale: d.sale?.name ?? t('sale.default'), at: date(d.final * 1000, LANG, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) });
   // Tier ごとの件数（実体のない物を隠しているときは数えない）
   const its = d.items.filter((it) => st.virt || !it.vr);
-  $('#hs').innerHTML = ['S', 'A', 'B', 'T'].map((t) => {
-    const n = its.filter((it) => it.t === t).length;
-    const inner = `<span class="tk ${t}">${tkMark(t)}</span><b class="num">${n}</b><small>${t === 'T' ? 'TRAP' : '件'}</small>`;
+  $('#hs').innerHTML = ['S', 'A', 'B', 'T'].map((k) => {
+    const n = its.filter((it) => it.t === k).length;
+    const inner = `<span class="tk ${k}">${tkMark(k)}</span><b class="num">${n}</b><small>${k === 'T' ? t('hero.trap') : t('hero.count')}</small>`;
     // TRAP の件数は「見せかけの割引」へのリンク（0 件なら出さない）
-    if (t === 'T') return n ? `<a class="hn go-trap" href="#trap" aria-label="TRAP ${n}件（見せかけの割引を見る）">${inner}</a>` : '';
+    if (k === 'T') return n ? `<a class="hn go-trap" href="#trap" aria-label="${t('hero.trap_label', { n })}">${inner}</a>` : '';
     return `<span class="hn">${inner}</span>`;
   }).join('') + trapExample(its);
   tick();
@@ -662,7 +684,7 @@ function trapExample(its) {
     if (gap > 0 && (!best || gap > best.gap)) best = { it, real, gap };
   }
   if (!best) return '';
-  return `<a class="hx" href="#trap">例：ショップ表示 <b>-${best.it.c.shown}%</b> → このサイトの判定 <b>${best.real ? `-${best.real}%` : '実質0%'}</b></a>`;
+  return `<a class="hx" href="#trap">${t('hero.trap_ex', { shown: `<b>-${best.it.c.shown}%</b>`, real: `<b>${best.real ? `-${best.real}%` : t('hero.trap_zero')}</b>` })}</a>`;
 }
 function tick() {
   const d = st.data;
@@ -673,7 +695,9 @@ function tick() {
   cd.hidden = !html;
   cd.dataset.u = urgency(d.sale);
   const tg = target(d.sale);
-  $('#hero').setAttribute('aria-label', `${MODE_LABEL[siteMode(d.sale)]}。${d.sale?.name ?? ''}${tg ? `、${tg.label} ${new Date(tg.t * 1000).toLocaleString('ja-JP')}` : ''}`);
+  const mode = MODE_LABEL[siteMode(d.sale)], sale = d.sale?.name ?? '';
+  // 日時はいつも日本時間（端末の時刻帯に依らない）。形は toLocaleString の既定と同じ（年/月/日 時:分:秒）
+  $('#hero').setAttribute('aria-label', tg ? t('hero.label_cd', { mode, sale, label: tg.label, at: date(tg.t * 1000, LANG, { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }) }) : t('hero.label', { mode, sale }));
 }
 
 // 絞り込みの列：はみ出した側だけ端をぼかし、マウスの環境では矢印を出す
@@ -718,7 +742,7 @@ document.addEventListener('click', (e) => {
   const toTrap = e.target.closest('a[href="#trap"]');
   if (toTrap) {
     e.preventDefault();
-    if (!$('#trap')) { st.flt = 'すべて'; st.cap = null; render(); }
+    if (!$('#trap')) { st.flt = ALL; st.cap = null; render(); }
     const sec = $('#trap');
     if (sec) { sec.scrollIntoView({ block: 'start', behavior: reduced.matches ? 'auto' : 'smooth' }); sec.focus({ preventScroll: true }); }
     return;
@@ -727,8 +751,8 @@ document.addEventListener('click', (e) => {
   if (chip) {
     const g = chip.dataset.flt;
     // 「すべて」は両方の軸を外す。選んでいる種類をもう一度押すと外れる
-    if (g === 'すべて') { st.flt = 'すべて'; st.cap = null; }
-    else st.flt = st.flt === g && !chip.classList.contains('kind') ? 'すべて' : g;
+    if (g === ALL) { st.flt = ALL; st.cap = null; }
+    else st.flt = st.flt === g && !chip.classList.contains('kind') ? ALL : g;
     render();
     // カードのバッジから絞り込んだら、絞り込みの列まで戻して、選んだチップを見せる
     if (chip.classList.contains('kind')) {
@@ -774,7 +798,8 @@ toggle('oktier.virt', $('#virt'), 'virt');
 
 async function load() {
   try {
-    const res = await fetch('/api/tiers');
+    // 日本語は ?lang を付けない（index.html の preload と同じ URL にして、先に読んだ分を使う）
+    const res = await fetch(LANG === DEFAULT_LOCALE ? '/api/tiers' : `/api/tiers?lang=${encodeURIComponent(LANG)}`);
     st.data = await res.json();
     // 追跡を始めたばかり（大半が 3 日以内）のうちは、全部が NEW になって意味が無いので付けない
     const its = st.data.items ?? [];
@@ -782,7 +807,7 @@ async function load() {
     // 投票済みの分はサーバーの数に含まれているので、二重に足さない
     if (!st.data.demo) for (const it of st.data.items) if (st.voted.has(it.c.id) && it.v > 0) it.v -= 1;
   } catch {
-    $('#main').innerHTML = '<p class="empty">読み込めませんでした。少し待ってから開き直してください。</p>';
+    $('#main').innerHTML = `<p class="empty">${t('site.load_error')}</p>`;
     return;
   }
   renderHead();

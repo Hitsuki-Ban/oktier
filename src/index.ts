@@ -6,6 +6,7 @@ import demo from './demo.json';
 import { crawlInWorker, type Env } from './env';
 import type { Job } from './jobs';
 import { buildAndStore, detect, detectSale, MODE_KEY, MODE_OVERRIDE_KEY, recapKeyOf, runJob, scheduleCrawl, servedFinal } from './pipeline';
+import { resolve as resolveLocale } from './i18n/locale';
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(typeof data === 'string' ? data : JSON.stringify(data), {
@@ -37,8 +38,11 @@ async function tiers(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   const cache = caches.default;
   // アーカイブ中（登録したセールが終わってから ARCHIVE_DAYS 日）は、終了時点の順位を返す。?live=1 なら今の一覧。
   // どちらを返すかは KV のモードで決まる。キャッシュ（2 分）は同じ URL で持つので、切り替わりは最大 2 分遅れる
-  const live = new URL(req.url).searchParams.get('live') === '1';
-  const key = new Request(new URL(live ? '/api/tiers?live=1' : '/api/tiers', req.url).toString());
+  const q = new URL(req.url).searchParams;
+  const live = q.get('live') === '1';
+  // 表示言語（?lang=。今は ja だけ。対応していない言語は ja）。キャッシュは言語ごと
+  const lang = resolveLocale(q.get('lang'), null);
+  const key = new Request(new URL(`/api/tiers?${live ? 'live=1&' : ''}lang=${lang}`, req.url).toString());
   const hit = await cache.match(key);
   if (hit) return hit;
   const fk = live ? null : await servedFinal(env, nowSec());

@@ -1,21 +1,22 @@
 // 表示用の大きな分類。AI の種類（src/ai.ts の KINDS）から決め、
 // 無い・一覧に無いときはショップのジャンルから決める。
 // 色：バッジの地と文字。どの組み合わせも文字と地のコントラスト 4.5 以上（test/cats.test.ts で確認）
+// 分類の名前は絞り込みの値（URL の ?g=）なので日本語のまま。画面に出す言葉は code からカタログ（cat.<code>）で引く
 export const CATS = {
-  'PC・スマホ': { bg: '#E3ECFB', fg: '#1D4F9E' },
-  'AV・カメラ': { bg: '#E7E4F8', fg: '#4636A0' },
-  '家電': { bg: '#DCEFF2', fg: '#0D5F6E' },
-  'ゲーム・おもちゃ': { bg: '#FBE3EE', fg: '#9E2259' },
-  '本・音楽': { bg: '#F1E5F7', fg: '#70308A' },
-  '食品・飲料': { bg: '#FCEBD9', fg: '#8F460A' },
-  '美容・健康': { bg: '#FCE4E1', fg: '#A3302A' },
-  '日用品・キッチン': { bg: '#E1F1E4', fg: '#22653A' },
-  '家具・インテリア': { bg: '#F2EBDD', fg: '#6B5120' },
-  'ファッション': { bg: '#E4EAEE', fg: '#324E5D' },
-  'ベビー・ペット': { bg: '#FFF0C7', fg: '#735500' },
-  'スポーツ・車・DIY': { bg: '#E8EED8', fg: '#4A5C12' },
-  'サービス': { bg: '#ECE8F2', fg: '#584C69' },
-  'その他': { bg: '#F1EEE6', fg: '#5E5A50' }
+  'PC・スマホ': { bg: '#E3ECFB', fg: '#1D4F9E', code: 'pc' },
+  'AV・カメラ': { bg: '#E7E4F8', fg: '#4636A0', code: 'av' },
+  '家電': { bg: '#DCEFF2', fg: '#0D5F6E', code: 'appliance' },
+  'ゲーム・おもちゃ': { bg: '#FBE3EE', fg: '#9E2259', code: 'game' },
+  '本・音楽': { bg: '#F1E5F7', fg: '#70308A', code: 'book' },
+  '食品・飲料': { bg: '#FCEBD9', fg: '#8F460A', code: 'food' },
+  '美容・健康': { bg: '#FCE4E1', fg: '#A3302A', code: 'beauty' },
+  '日用品・キッチン': { bg: '#E1F1E4', fg: '#22653A', code: 'daily' },
+  '家具・インテリア': { bg: '#F2EBDD', fg: '#6B5120', code: 'furniture' },
+  'ファッション': { bg: '#E4EAEE', fg: '#324E5D', code: 'fashion' },
+  'ベビー・ペット': { bg: '#FFF0C7', fg: '#735500', code: 'baby' },
+  'スポーツ・車・DIY': { bg: '#E8EED8', fg: '#4A5C12', code: 'sports' },
+  'サービス': { bg: '#ECE8F2', fg: '#584C69', code: 'service' },
+  'その他': { bg: '#F1EEE6', fg: '#5E5A50', code: 'other' }
 };
 
 const BY_KIND = {
