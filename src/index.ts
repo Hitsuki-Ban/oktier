@@ -1,11 +1,11 @@
 import { DISPATCH_CRON, dispatchCrawl } from './dispatch';
 import { redact } from './lib/http';
 import { nowSec } from './engine/time';
-import { siteMode, type SaleState } from './engine/sale';
+import { siteMode, type SaleState, type SiteState } from './engine/sale';
 import demo from './demo.json';
 import { crawlInWorker, type Env } from './env';
 import type { Job } from './jobs';
-import { buildAndStore, detectSale, FINAL_KEY, runJob, scheduleCrawl } from './pipeline';
+import { buildAndStore, detect, detectSale, MODE_KEY, MODE_OVERRIDE_KEY, recapKeyOf, runJob, scheduleCrawl, servedFinal } from './pipeline';
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(typeof data === 'string' ? data : JSON.stringify(data), {
@@ -35,14 +35,14 @@ async function voterId(req: Request, env: Env): Promise<string> {
 
 async function tiers(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const cache = caches.default;
-  // セールが終わった後（FINAL_AT を過ぎた後）は、終了時点の順位を返す。?live=1 なら今の一覧
+  // アーカイブ中（登録したセールが終わってから ARCHIVE_DAYS 日）は、終了時点の順位を返す。?live=1 なら今の一覧。
+  // どちらを返すかは KV のモードで決まる。キャッシュ（2 分）は同じ URL で持つので、切り替わりは最大 2 分遅れる
   const live = new URL(req.url).searchParams.get('live') === '1';
-  const at = Number(env.FINAL_AT) || 0;
-  const final = !live && at > 0 && Date.now() / 1000 >= at;
-  const key = new Request(new URL(final ? '/api/tiers?final=1' : live ? '/api/tiers?live=1' : '/api/tiers', req.url).toString());
+  const key = new Request(new URL(live ? '/api/tiers?live=1' : '/api/tiers', req.url).toString());
   const hit = await cache.match(key);
   if (hit) return hit;
-  const body = (final ? await env.KV.get(FINAL_KEY) : null) ?? await env.KV.get('tiers');
+  const fk = live ? null : await servedFinal(env, nowSec());
+  const body = (fk ? await env.KV.get(fk) : null) ?? await env.KV.get('tiers');
   const res = json(body ?? JSON.stringify(demo), 200, { 'Cache-Control': 'public, max-age=120' });
   ctx.waitUntil(cache.put(key, res.clone()));
   return res;
@@ -86,6 +86,14 @@ async function admin(req: Request, env: Env, path: string): Promise<Response> {
         .bind(b.name, b.origin ?? null, Math.floor(start / 1000), Number.isFinite(end) ? Math.floor(end / 1000) : null, 'manual', nowSec()).run();
     }
     return json({ sale: await detectSale(env) });
+  }
+  if (path === '/api/admin/mode') {
+    // モードの上書き（緊急用）：{ "mode": "active" | "waiting" | "archive" } で固定、{ "mode": "auto" } で登録したセールに戻す
+    const b = (await req.json()) as { mode?: string };
+    if (b.mode === 'auto') await env.KV.delete(MODE_OVERRIDE_KEY);
+    else if (b.mode === 'active' || b.mode === 'waiting' || b.mode === 'archive') await env.KV.put(MODE_OVERRIDE_KEY, b.mode);
+    else return json({ error: 'mode は active / waiting / archive / auto のどれか' }, 400);
+    return json({ state: (await detect(env)).state });
   }
   return json({ error: 'not found' }, 404);
 }
@@ -135,8 +143,17 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (path === '/robots.txt' && env.NOINDEX === '1') return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     if (path === '/api/tiers' && req.method === 'GET') return await tiers(req, env, ctx);
     if (path === '/api/vote' && req.method === 'POST') return await vote(req, env);
+    if (path === '/api/recap' && req.method === 'GET') {
+      // 答え合わせ（アーカイブ中のセールの、終了時点の S・A・TRAP のその後の値段）。アーカイブでなければ 404
+      const st = (await env.KV.get(MODE_KEY, 'json')) as SiteState | null;
+      const body = st?.mode === 'archive' && st.sale?.id != null ? await env.KV.get(recapKeyOf(st.sale.id)) : null;
+      return body ? json(body, 200, { 'Cache-Control': 'public, max-age=300' }) : json({ error: 'not found' }, 404);
+    }
     if (path === '/api/health') {
       // mode：active（セール開催中）/ waiting（セール前）/ archive（セール終了・結果表示中）
+      // モード（KV の mode）が無いうち（入れた直後）は、前のやり方（KV の sale から）で出す
+      const st = (await env.KV.get(MODE_KEY, 'json')) as SiteState | null;
+      if (st) return json({ ok: true, mode: st.mode, sale: st.sale?.name ?? null, until: st.until, override: !!st.override }, 200, { 'Cache-Control': 'no-store' });
       const sale = (await env.KV.get('sale', 'json')) as SaleState | null;
       return json({ ok: true, mode: siteMode(sale, nowSec()), sale: sale?.name ?? null }, 200, { 'Cache-Control': 'no-store' });
     }

@@ -20,7 +20,7 @@ export interface SaleEvent {
   confidence: number;
 }
 export interface MarketDay { day: string; tracked: number; discounted: number }
-export interface SaleState extends SaleEvent { status: 'active' | 'upcoming' }
+export interface SaleState extends SaleEvent { status: 'active' | 'upcoming' | 'ended' }
 
 const H = 3600;
 const D = 86400;
@@ -105,6 +105,51 @@ export function siteMode(sale: Pick<SaleState, 'start' | 'end'> | null | undefin
   if (sale.start > now) return 'waiting';
   if (sale.end && sale.end <= now) return 'archive';
   return 'active';
+}
+
+/**
+ * サイトの 3 つのモード（待機・アクティブ・アーカイブ）。手動で登録したセール（source = 'manual'）だけで決める。
+ * 自動検出（出品の期間・値下がり指数）は誤検出で表示が揺れるので、モードには使わない（カウントダウンの currentSale には使う）。
+ *  - active：開催中の登録セールがある
+ *  - archive：登録セールが終わってから archiveDays 日（終了時点の順位と答え合わせを出す）
+ *  - waiting：それ以外（ふだんの値下がりを出す。7 日以内に始まる登録セールがあれば next に入る）
+ * 上書き（override）は管理 API で入れる緊急用。
+ */
+export interface SiteState {
+  mode: SiteMode;
+  /** active = 開催中、archive = 終わったセール、waiting = 7 日以内に始まるセール（無ければ null） */
+  sale: SaleState | null;
+  /** archive のとき、終了時点の順位を置く KV のキー */
+  finalKey: string | null;
+  /** archive の終わり（UNIX 秒） */
+  until: number | null;
+  /** 上書き中なら true */
+  override?: boolean;
+}
+
+/** セールごとの「終了時点の順位」を置く KV のキー */
+export const finalKeyOf = (id: number) => `final:${id}`;
+
+export function siteState(events: SaleEvent[], now: number, archiveDays = 14, override?: SiteMode | null): SiteState {
+  const manual = events.filter((e) => e.source === 'manual');
+  const latest = <T extends SaleEvent>(xs: T[], by: (e: T) => number) => [...xs].sort((a, b) => by(b) - by(a))[0];
+  const active = latest(manual.filter((e) => e.start <= now && (e.end == null || e.end > now)), (e) => e.start);
+  const ended = manual.filter((e) => e.end != null && e.end <= now);
+  const recent = latest(ended.filter((e) => e.end! > now - archiveDays * D), (e) => e.end!);
+  const soon = [...manual.filter((e) => e.start > now && e.start <= now + 7 * D)].sort((a, b) => a.start - b.start)[0];
+  const archive = (e: SaleEvent | undefined): SiteState => e
+    ? { mode: 'archive', sale: { ...e, status: 'ended' }, finalKey: e.id != null ? finalKeyOf(e.id) : null, until: e.end! + archiveDays * D }
+    : { mode: 'archive', sale: null, finalKey: null, until: null };
+  const waiting: SiteState = { mode: 'waiting', sale: soon ? { ...soon, status: 'upcoming' } : null, finalKey: null, until: null };
+  if (override === 'archive') return { ...archive(recent ?? latest(ended, (e) => e.end!)), override: true };
+  if (override === 'waiting') return { ...waiting, override: true };
+  if (override === 'active') {
+    const e = active ?? soon ?? latest(manual, (x) => x.start);
+    return { mode: 'active', sale: e ? { ...e, status: 'active' } : null, finalKey: null, until: null, override: true };
+  }
+  if (active) return { mode: 'active', sale: { ...active, status: 'active' }, finalKey: null, until: null };
+  if (recent) return archive(recent);
+  return waiting;
 }
 
 /** 新しい検出結果を既存のセールにまとめる（同じセールなら更新、違えば追加） */
