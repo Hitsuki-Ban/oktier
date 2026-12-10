@@ -389,6 +389,8 @@ export class KeepaAdapter implements ShopAdapter {
       jan,
       past,
       ...(long ? { long } : {}),
+      // サイズ・色違いの親（自分自身が親なら付けない）
+      ...(p.parentAsin && p.parentAsin !== p.asin ? { parent: p.parentAsin } : {}),
       amz: { ...keepaEvidence(p), ...(own ? { body: true } : {}) },
       // 入数が 2 以上なら、まとめ売りとして別に比べる（-1 や 0 は不明）
       ...(p.lastUpdate && p.lastUpdate > 0 ? { at: keepaMinToUnix(p.lastUpdate) } : {}),
