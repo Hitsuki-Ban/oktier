@@ -362,7 +362,13 @@ export class KeepaAdapter implements ShopAdapter {
   async offersByJan(jan: string, opts: { rating?: boolean } = {}): Promise<Offer[]> {
     const p = await this.product(jan, opts.rating);
     if (!p?.asin) return [];
-    const nowS = Math.floor(Date.now() / 1000);
+    return amazonOffer(p, jan, Math.floor(Date.now() / 1000));
+  }
+}
+
+/** Keepa の商品 1 件から Amazon の出品を作る（offersByJan と同じ。確かめる用に外へ出した） */
+export function amazonOffer(p: KeepaProduct, jan: string, nowS: number): Offer[] {
+  {
     const past = keepaDaily(p, nowS, HISTORY_DAYS);
     const long = keepaLong(p, nowS);
     // 今の価格も本体を主に使う。本体が無く出品者価格だけのときは、参考価格の 1.2 倍以内か出品者が複数なら使い、

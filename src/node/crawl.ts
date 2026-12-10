@@ -302,7 +302,62 @@ async function main() {
       L(`Amazon の価格の時刻（card.sh.at、Keepa の最終更新）：NULL ${by((r) => (r.aat ? (r.aat >= since ? '12/8 08時以降' : '12/8 08時より前') : 'なし'))}`);
       L(`Amazon の offers_daily の最後の日：NULL ${by((r) => String(r.aday))}・long あり（参考）${(() => { const o: Record<string, number> = {}; for (const r of amz.filter((x) => x.long)) o[String(r.aday)] = (o[String(r.aday)] ?? 0) + 1; return JSON.stringify(o); })()}`);
       // Keepa を 1 品 1 回（いつもの呼び方）：本体が今の価格なのに NULL の品
-      if (e.KEEPA_API_KEY && e.LONG_PROBE_KEEPA === '1') {
+      if (e.KEEPA_API_KEY && (e.LONG_PROBE_KEEPA ?? '1') === '1' && (e.LONG_PROBE_SEL ?? 'today') === 'today') { // この回だけ既定で動く（終わったら戻す）
+        // 12/9（JST）以降に Amazon が取れているのに long が NULL の品：Keepa をいつもの呼び方で 1 品 1 回。
+        // csv・keepaDaily・keepaLong・aggregate（Amazon の出品が残るか・long がカードに渡るか）・takeChanges（書くか飛ばすか）を出す
+        const { amazonOffer } = await import('../domains/shopping/adapters/keepa');
+        const { aggregate } = await import('../domains/shopping/match');
+        const k = new KeepaAdapter(e.KEEPA_API_KEY);
+        const keyOf = new Map((db.db.prepare('SELECT id, item_key FROM products').all() as { id: number; item_key: string }[]).map((r) => [r.id, r.item_key]));
+        const floor = Number(e.LONG_PROBE_FLOOR ?? 300);
+        const kmin = (m: number) => (m + 21564000) * 60;
+        const ymdOf = (t: number) => new Date((t + 9 * 3600) * 1000).toISOString().slice(0, 10);
+        const from = e.LONG_PROBE_FROM ?? '2026-12-09';
+        const set = nul.filter((r) => (r.aday ?? '') >= from);
+        L(`対象：Amazon の offers_daily の最後の日が ${from} 以降で long が NULL ${set.length} 件`);
+        let left = Infinity, rate = 0, used = 0;
+        const reasons: Record<string, number> = {};
+        for (const r of set) {
+          while (left < floor && rate > 0) { const w = Math.ceil((floor + 20 - left) / rate) * 60_000; L(`Keepa の残り ${left}：${Math.round(w / 1000)} 秒待つ`); await new Promise((res) => setTimeout(res, w)); left += rate * (w / 60_000); }
+          const key = keyOf.get(r.id);
+          if (!key) continue;
+          const q = await k.probeHistory(key).catch((err) => { L(`#${r.id} 取得できない：${String(err).slice(0, 120)}`); return null; });
+          if (!q) continue;
+          used += Math.max(0, q.tokens); left = q.left ?? left; rate = q.rate ?? rate;
+          const pr = q.product;
+          if (!pr?.asin) { reasons['Keepa に商品なし'] = (reasons['Keepa に商品なし'] ?? 0) + 1; L(`#${r.id} Keepa に商品なし`); continue; }
+          const ser = (i: number) => { const x = pr.csv?.[i]; return x && x.length >= 2 ? `${ymdOf(kmin(x[0]))}・${x.length >> 1} 点` : 'なし'; };
+          const today = Math.floor((now + 9 * 3600) / 86400);
+          const starts = [pr.csv?.[0], pr.csv?.[1]].filter((x): x is number[] => !!x && x.length >= 2).map((x) => Math.floor((kmin(x[0]) + 9 * 3600) / 86400));
+          const span = starts.length ? today - Math.min(...starts) : 0;
+          const srcOf = (days: number) => { const o: Record<string, number> = {}; for (const [, , c = 0] of days > 0 ? keepaDaily(pr, now, days) : []) { const n = ['own', 'sellerOk', 'sellerWeak', 'drop'][c] ?? String(c); o[n] = (o[n] ?? 0) + 1; } return o; };
+          const lg = keepaLong(pr, now);
+          // aggregate：Amazon の出品（offersByJan と同じ作り方）＋ offers_daily の同じ日の他店の出品
+          const amz = amazonOffer(pr, key, now);
+          const od = db.db.prepare(`SELECT seller, price, ship, points, ship_known FROM offers_daily WHERE product_id = ? AND seller != 'a' AND day = (SELECT MAX(day) FROM offers_daily WHERE product_id = ?)`).all(r.id, r.id) as { seller: string; price: number; ship: number; points: number; ship_known: number }[];
+          const others = od.map((o) => ({ shop: o.seller, title: '', url: '', price: o.price, points: o.points ?? 0, ship: o.ship ?? 0, shipKnown: !!o.ship_known }));
+          let agg = '集計できない';
+          let passed = false;
+          try {
+            const col = aggregate([...amz, ...others] as Parameters<typeof aggregate>[0]);
+            passed = !!col.long;
+            agg = `sellers ${col.sellers.map((x) => x.seller).join(',') || 'なし'}${col.packQty ? `・まとめ ${col.packQty}` : ''}・long ${col.long ? '渡る' : '渡らない'}`;
+          } catch (err) { agg = `集計の失敗 ${String(err).slice(0, 80)}`; }
+          const a0 = amz[0] as (typeof amz)[number] & { qty?: number; weak?: boolean } | undefined;
+          // takeChanges：この品の long を入れたら、本番に書くか飛ばすか（今の card などはそのまま）
+          let tc = '-';
+          if (passed && lg) {
+            db.db.prepare('DELETE FROM _changed').run();
+            db.db.prepare('UPDATE products SET long = ?, last_refresh = last_refresh + 1 WHERE id = ?').run(JSON.stringify(lg), r.id);
+            const ch = db.takeChanges({ markMaxAge: MARK_MAX_AGE });
+            tc = ch.some((c) => c.table === 'products') ? '書く' : db.lastTake.marks.has(r.id) ? '時刻だけ（飛ばす）' : db.lastTake.same ? '同じ（飛ばす）' : '無し';
+          }
+          const why = !amz.length ? 'Amazon の出品にならない（今の価格なし）' : !lg ? (!starts.length ? 'csv[0]・csv[1] が無い' : span <= 0 ? '最初の時刻が今日' : 'own・sellerOk の日が無い') : !passed ? 'aggregate で渡らない' : tc === '書く' ? '今なら書く' : `takeChanges で${tc}`;
+          reasons[why] = (reasons[why] ?? 0) + 1;
+          L(`#${r.id} csv0 ${ser(0)}／csv1 ${ser(1)}／span ${span} 日／keepaDaily(120) ${JSON.stringify(srcOf(120))}・全期間 ${JSON.stringify(srcOf(span))}／keepaLong ${lg ? `y1 ${lg.y1?.lo ?? '-'} n ${lg.y1?.n ?? 0}・all ${lg.all?.lo}` : 'undefined'}／Amazon の出品 ${a0 ? `${a0.price}${a0.weak ? '・weak' : ''}${a0.qty ? `・qty ${a0.qty}` : ''}${a0.long ? '・long あり' : ''}` : 'なし'}・他店 ${others.map((o) => `${o.shop}${o.price}`).join(',') || 'なし'}／${agg}／takeChanges ${tc}（${why}）`);
+        }
+        L(`Keepa ${used} トークン・理由の内訳 ${JSON.stringify(reasons)}`);
+      } else if (e.KEEPA_API_KEY && e.LONG_PROBE_KEEPA === '1') {
         const k = new KeepaAdapter(e.KEEPA_API_KEY);
         const keyOf = new Map((db.db.prepare('SELECT id, item_key FROM products').all() as { id: number; item_key: string }[]).map((r) => [r.id, r.item_key]));
         const floor = Number(e.LONG_PROBE_FLOOR ?? 300);
