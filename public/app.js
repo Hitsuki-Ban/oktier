@@ -58,7 +58,11 @@ const st = {
   cOpen: false,
   open: null,      // 詳細を開いている商品の id（1 件だけ）
   sv: new Set(),   // 割引の札を「¥x お得」にしている商品（タップで切り替え。保存しない）
-  calcOpen: false  // 詳細の「価格の計算」を開いているか（描き直しても保つ）
+  calcOpen: false, // 詳細の「価格の計算」を開いているか（描き直しても保つ）
+  base: null,      // 最初に読んだ一覧（アーカイブ中は終了時点の順位）
+  live: null,      // アーカイブ中に「いまの値下がり」を選んだときの今の一覧（選んだときに読む）
+  view: new URLSearchParams(location.search).get('v') === 'live' ? 'live' : 'final', // アーカイブ中の表示（終了時点・いま）
+  recap: null      // 答え合わせ（/api/recap。アーカイブ中だけ）
 };
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -119,9 +123,11 @@ const fltLabel = (g) => FIXED.find(([x]) => x === g)?.[3] ?? (CATS[g] ? catLabel
 // 絞り込みを URL に残す（再読み込み・共有で同じ条件を出す）。?g=種類&max=上限の円。条件なしは / のまま
 function syncUrl() {
   const q = new URLSearchParams(location.search);
-  q.delete('g'); q.delete('max');
+  q.delete('g'); q.delete('max'); q.delete('v');
   if (st.flt !== ALL) q.set('g', st.flt);
   if (st.cap != null) q.set('max', String(st.cap));
+  // アーカイブ中に今の一覧を見ているとき（?v=live）
+  if (hasFinal() && st.view === 'live') q.set('v', 'live');
   const s = q.toString();
   const url = location.pathname + (s ? '?' + s : '') + location.hash;
   if (url !== location.pathname + location.search + location.hash) history.replaceState(null, '', url);
@@ -184,13 +190,46 @@ function rel(at) {
   return t('upd.date', { date: mdOf(at * 1000) });
 }
 
-// サイトのモード（src/engine/sale.ts の siteMode と同じ判定）
+// セールの日程から見た状態（src/engine/sale.ts の siteMode と同じ判定）。カウントダウンに使う
 const MODE_LABEL = { active: t('mode.active'), waiting: t('mode.waiting'), archive: t('mode.archive') };
 function siteMode(sale, now = Date.now() / 1000) {
   if (!sale) return 'archive';
   if (sale.start > now) return 'waiting';
   if (sale.end && sale.end <= now) return 'archive';
   return 'active';
+}
+// サイトのモード：/api/tiers の site（サーバーが登録したセールから決めた物）。無ければ一覧の sale から
+const modeOf = (d) => d.site?.mode ?? (d.final ? 'archive' : d.sale ? siteMode(d.sale) : 'waiting');
+// カウントダウンと見出しのセール：モードを決めたセール（待機中は 7 日以内に始まるセール。無ければ null）
+const saleOf = (d) => (d.site ? d.site.sale : d.sale);
+// 終了時点の順位を出せるアーカイブか（タブを出す）。いま出しているのが終了時点の順位か
+const hasFinal = () => !!st.base && modeOf(st.base) === 'archive' && !!st.base.final;
+const showingFinal = () => hasFinal() && st.view === 'final';
+
+// 答え合わせ：終了時点の値段と、その後の値段（src/engine/recap.ts の moveOf と同じく 5% 未満は同じ）
+function recapMove(from, to) {
+  const r = (to - from) / from;
+  return r >= 0.05 ? 'up' : r <= -0.05 ? 'down' : 'same';
+}
+function recapHtml(it) {
+  if (!showingFinal()) return '';
+  const r = st.recap?.items?.[it.c.id];
+  if (!r) return '';
+  const [, from, to] = r;
+  if (to == null || !(from > 0)) return `<p class="rcp wait">${t('recap.wait')}</p>`;
+  const m = recapMove(from, to);
+  const txt = m === 'up' ? t('recap.up', { diff: yen(to - from) }) : m === 'down' ? t('recap.down') : t('recap.same');
+  return `<p class="rcp ${m}">${txt}</p>`;
+}
+// 一番上の 1 行：「S の◯割は終了後に値上がりしました」（S が無ければ A）
+function recapSum() {
+  const now = st.recap?.now;
+  if (!showingFinal() || !now || !(st.recap.day >= 1)) return '';
+  const k = now.S?.n ? 'S' : now.A?.n ? 'A' : '';
+  if (!k) return '';
+  const n = Math.round((now[k].up / now[k].n) * 10);
+  if (n < 1) return '';
+  return n >= 10 ? t('recap.sum_all', { tier: k }) : t('recap.sum', { tier: k, n });
 }
 
 // ───────── 描画 ─────────
@@ -276,6 +315,7 @@ function cardHtml(it) {
       ${c.ps || checkedAt(c) ? `<small class="ck">${c.ps ? `<b class="ps" title="${t('card.size_title')}${c.cs ? t('card.size_title_cs', { price: yen(c.cs) }) : ''}">${t('card.size')}${c.cs ? t('card.size_cs', { price: yen(c.cs) }) : ''}</b>` : ''}${checkedAt(c)}</small>` : ''}
       <div class="hov" aria-hidden="true">${shopRows(it, shopsOf(c), true)}</div>
     </div>
+    ${recapHtml(it)}
   </article>`;
 }
 const rowsLen = (c) => c.sh.length;
@@ -655,14 +695,20 @@ function renderHead() {
   $('#pts').setAttribute('aria-pressed', String(st.pts));
   $('#virt').setAttribute('aria-pressed', String(st.virt));
   if (!d) return;
-  const m = siteMode(d.sale);
+  const m = modeOf(st.base ?? d);
+  const sale = saleOf(st.base ?? d);
   const hero = $('#hero');
   hero.className = `hero ${m}`;
-  $('#mode b').textContent = MODE_LABEL[m] + (d.demo ? t('mode.demo') : '');
+  $('#mode b').textContent = modeLabel(m, sale) + (d.demo ? t('mode.demo') : '');
   $('#updated').textContent = rel(d.updatedAt);
-  $('#sale').textContent = d.sale?.name ?? t('sale.none');
-  // セール終了時点の順位を出しているとき（/api/tiers の final = 終了時刻の UNIX 秒）
-  if (d.final) $('#sale').textContent = t('sale.final', { sale: d.sale?.name ?? t('sale.default'), at: date(d.final * 1000, LANG, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) });
+  // 見出し：開催中・まもなくはセールの名前。アーカイブの終了時点は終了の一文。それ以外（待機・終了後のいま）は「いまの値下がり」
+  $('#sale').textContent = m === 'archive' && d.final
+    ? t('sale.final', { sale: d.sale?.name ?? t('sale.default'), at: date(d.final * 1000, LANG, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })
+    : m === 'archive' || !sale ? t('view.live_title') : sale.name;
+  const sum = recapSum();
+  $('#rsum').textContent = sum;
+  $('#rsum').hidden = !sum;
+  viewTabs();
   // Tier ごとの件数（実体のない物を隠しているときは数えない）
   const its = d.items.filter((it) => st.virt || !it.vr);
   $('#hs').innerHTML = ['S', 'A', 'B', 'T'].map((k) => {
@@ -686,16 +732,44 @@ function trapExample(its) {
   if (!best) return '';
   return `<a class="hx" href="#trap">${t('hero.trap_ex', { shown: `<b>-${best.it.c.shown}%</b>`, real: `<b>${best.real ? `-${best.real}%` : t('hero.trap_zero')}</b>` })}</a>`;
 }
+// モードの札：待機中は、7 日以内に始まるセールがあれば「まもなく」、無ければ「セール期間外」。アーカイブで今の一覧を見ているときは「セール終了後」
+function modeLabel(m, sale) {
+  if (m === 'waiting' && !sale) return t('mode.idle');
+  if (m === 'archive' && !showingFinal()) return t('mode.after');
+  return MODE_LABEL[m];
+}
+// アーカイブ中の切り替え（終了時点の順位・いまの値下がり）
+function viewTabs() {
+  const el = $('#vtabs');
+  if (!hasFinal()) { el.hidden = true; return; }
+  el.hidden = false;
+  el.setAttribute('aria-label', t('view.label'));
+  el.innerHTML = [['final', t('view.final')], ['live', t('view.live')]]
+    .map(([v, l]) => `<button type="button" class="chip vt" data-view="${v}" aria-pressed="${st.view === v}">${l}</button>`).join('');
+}
+async function setView(v) {
+  if (v === st.view || !hasFinal()) return;
+  st.view = v;
+  if (v === 'live' && !st.live) {
+    try { st.live = await getTiers(true); } catch { st.view = 'final'; $('#main').innerHTML = `<p class="empty">${t('site.load_error')}</p>`; return; }
+  }
+  st.data = v === 'live' ? st.live : st.base;
+  st.open = null;
+  syncUrl();
+  renderHead();
+  render();
+}
 function tick() {
   const d = st.data;
   if (!d) return;
-  const html = cdHtml(d.sale);
+  const s0 = saleOf(st.base ?? d);
+  const html = s0 ? cdHtml(s0) : '';
   const cd = $('#cd');
   cd.innerHTML = html;
   cd.hidden = !html;
-  cd.dataset.u = urgency(d.sale);
-  const tg = target(d.sale);
-  const mode = MODE_LABEL[siteMode(d.sale)], sale = d.sale?.name ?? '';
+  cd.dataset.u = s0 ? urgency(s0) : '';
+  const tg = s0 ? target(s0) : null;
+  const mode = modeLabel(modeOf(st.base ?? d), s0), sale = $('#sale').textContent;
   // 日時はいつも日本時間（端末の時刻帯に依らない）。形は toLocaleString の既定と同じ（年/月/日 時:分:秒）
   $('#hero').setAttribute('aria-label', tg ? t('hero.label_cd', { mode, sale, label: tg.label, at: date(tg.t * 1000, LANG, { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }) }) : t('hero.label', { mode, sale }));
 }
@@ -731,6 +805,8 @@ function toggleSave(btn, id) {
 
 // ───────── 操作 ─────────
 document.addEventListener('click', (e) => {
+  const vt = e.target.closest('[data-view]');
+  if (vt) { setView(vt.dataset.view); return; }
   const capBtn = e.target.closest('[data-cap]');
   if (capBtn) {
     const v = Number(capBtn.dataset.cap);
@@ -796,16 +872,36 @@ const toggle = (key, el, field) => el.addEventListener('click', () => {
 toggle('oktier.pts', $('#pts'), 'pts');
 toggle('oktier.virt', $('#virt'), 'virt');
 
+// 一覧を読む。live = アーカイブ中の今の一覧（?live=1）
+// 日本語は ?lang を付けない（index.html の preload と同じ URL にして、先に読んだ分を使う）
+async function getTiers(live = false) {
+  const q = [live ? 'live=1' : '', LANG === DEFAULT_LOCALE ? '' : `lang=${encodeURIComponent(LANG)}`].filter(Boolean).join('&');
+  const res = await fetch('/api/tiers' + (q ? '?' + q : ''));
+  const d = await res.json();
+  // 追跡を始めたばかり（大半が 3 日以内）のうちは、全部が NEW になって意味が無いので付けない
+  const its = d.items ?? [];
+  if (its.filter((it) => it.c.nw).length > its.length / 2) for (const it of its) it.c.nw = false;
+  // 投票済みの分はサーバーの数に含まれているので、二重に足さない
+  if (!d.demo) for (const it of its) if (st.voted.has(it.c.id) && it.v > 0) it.v -= 1;
+  return d;
+}
+// 答え合わせ（アーカイブ中だけ）。読めなければ出さない
+async function loadRecap() {
+  try {
+    const res = await fetch('/api/recap');
+    if (!res.ok) return;
+    st.recap = await res.json();
+  } catch { return; }
+  if (showingFinal()) { renderHead(); render(); }
+}
 async function load() {
   try {
-    // 日本語は ?lang を付けない（index.html の preload と同じ URL にして、先に読んだ分を使う）
-    const res = await fetch(LANG === DEFAULT_LOCALE ? '/api/tiers' : `/api/tiers?lang=${encodeURIComponent(LANG)}`);
-    st.data = await res.json();
-    // 追跡を始めたばかり（大半が 3 日以内）のうちは、全部が NEW になって意味が無いので付けない
-    const its = st.data.items ?? [];
-    if (its.filter((it) => it.c.nw).length > its.length / 2) for (const it of its) it.c.nw = false;
-    // 投票済みの分はサーバーの数に含まれているので、二重に足さない
-    if (!st.data.demo) for (const it of st.data.items) if (st.voted.has(it.c.id) && it.v > 0) it.v -= 1;
+    st.base = await getTiers(false);
+    st.data = st.base;
+    if (hasFinal()) {
+      loadRecap();
+      if (st.view === 'live') { st.live = await getTiers(true); st.data = st.live; }
+    } else st.view = 'final';
   } catch {
     $('#main').innerHTML = `<p class="empty">${t('site.load_error')}</p>`;
     return;

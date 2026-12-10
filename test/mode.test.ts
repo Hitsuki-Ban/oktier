@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { siteState, type SaleEvent } from '../src/engine/sale';
-import { FINAL_KEY, keepFinal, MODE_KEY, servedFinal } from '../src/pipeline';
+import { FINAL_KEY, keepFinal, MODE_KEY, servedFinal, siteInfoOf, withSite } from '../src/pipeline';
+import worker from '../src/index';
 import type { Env } from '../src/env';
 
 const D = 86400;
@@ -81,5 +82,35 @@ describe('servedFinal（/api/tiers が返す一覧）', () => {
   it('FINAL_AT が入っていれば前のやり方', async () => {
     expect(await servedFinal(env({}, { FINAL_AT: String(END) }), END + 60)).toBe(FINAL_KEY);
     expect(await servedFinal(env({}, { FINAL_AT: String(END) }), END - 60)).toBe(null);
+  });
+});
+
+describe('/api/tiers の site（画面に渡すモード）', () => {
+  const arch = JSON.stringify(siteState([BF], END + 60));
+  it('モードと、モードを決めたセールだけを渡す', () => {
+    expect(siteInfoOf(arch)).toEqual({ mode: 'archive', sale: { id: 1, name: BF.name, start: BF.start, end: END }, until: END + 14 * D });
+    expect(siteInfoOf(JSON.stringify(siteState([BF], END + 20 * D)))).toEqual({ mode: 'waiting', sale: null, until: null });
+    expect(siteInfoOf(null)).toBe(null);
+    expect(siteInfoOf('not json')).toBe(null);
+  });
+  it('一覧の先頭に足す（中身はそのまま）', () => {
+    const site = siteInfoOf(arch);
+    const out = withSite('{"final":1,"items":[]}', site);
+    expect(JSON.parse(out)).toEqual({ site, final: 1, items: [] });
+    expect(JSON.parse(withSite('{}', site))).toEqual({ site });
+    expect(withSite('{"items":[]}', null)).toBe('{"items":[]}');
+    expect(withSite('[]', site)).toBe('[]');
+  });
+  it('アーカイブ中は終了時点の順位に site を付けて返す', async () => {
+    vi.stubGlobal('caches', { default: { match: async () => undefined, put: async () => {} } });
+    const { KV } = kvOf({ [MODE_KEY]: arch, 'final:1': `{"final":${END},"items":[]}`, tiers: '{"items":[1]}' });
+    const waits: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => waits.push(p) } as unknown as ExecutionContext;
+    const body = await (await worker.fetch(new Request('https://x/api/tiers'), { KV } as unknown as Env, ctx)).json();
+    const live = await (await worker.fetch(new Request('https://x/api/tiers?live=1'), { KV } as unknown as Env, ctx)).json();
+    await Promise.all(waits);
+    vi.unstubAllGlobals();
+    expect(body).toMatchObject({ site: { mode: 'archive' }, final: END, items: [] });
+    expect(live).toMatchObject({ site: { mode: 'archive' }, items: [1] });
   });
 });
