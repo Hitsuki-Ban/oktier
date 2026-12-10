@@ -66,7 +66,7 @@ h1.logo img{display:block;height:48px;width:auto;margin:-4px 0 -4px -6px}
 .hn b{font-size:22px;line-height:1}
 .hn small{font-size:11px;font-weight:900;color:#C9C3B5}
 @media (min-width:720px){.hs{position:absolute;right:22px;bottom:18px;margin:0;gap:18px}.hs{justify-content:flex-end;max-width:52%;row-gap:4px}.hx{text-align:right}.hn .tk,.hn .tk.S{flex-basis:30px;height:30px;font-size:17px}.hn b{font-size:34px}}
-@media (min-width:720px){.hero{padding:16px 22px 18px}.hname{font-size:24px}.u b{font-size:56px}h1.logo img{height:60px}}
+@media (min-width:720px){.hero{padding:16px 22px 18px;min-height:128px}.hname,.rsum{max-width:48%}.hname{font-size:24px}.u b{font-size:56px}h1.logo img{height:60px}}
 
 /* 絞り込み：横に流す。はみ出した側の端をぼかす。マウスでは矢印も */
 .cbar{position:relative;margin:0 -16px;scroll-margin-top:8px}
