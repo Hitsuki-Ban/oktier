@@ -4,7 +4,7 @@ import { enrich, KINDS, PROMPT_VERSION, PV_KEEP, type Effort, type EnrichOptions
 import { domainFrom, scoringOf } from './domain';
 import {
   AMZ_STALE_SEC, sizeOddOf, buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, isFashion, isAmazonBrand, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
-  mergeEvent, nowSec, windows, siteState, type SiteMode, type SiteState, type BuildRow, type PriorityLists, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
+  mergeEvent, nowSec, windows, siteState, buildRecap, type Recap, type RecapTier, type SiteMode, type SiteState, type BuildRow, type PriorityLists, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
 import { d1Budget, makeBudget, type AiBudget, type BudgetDb, type Pool } from './aiBudget';
@@ -49,13 +49,22 @@ export async function scheduleCrawl(env: Env) {
   if (d.canCollect) {
     const ids = await refreshPlan(env);
     for (const c of chunk(ids.all, num(env.JOB_BATCH, 4))) jobs.push({ type: 'refresh', productIds: c });
-    console.log(`取り直し（${ids.mode}）: 優先枠 ${ids.hot} 件 ${JSON.stringify(ids.hotKinds)}（うち Amazon が最安の S/A を先に ${ids.amzHot} 件）・残りの A ${ids.warm} 件・そのほか ${ids.rest} 件（優先枠の候補 ${ids.hotPool} 件）`);
+    console.log(`取り直し（${ids.mode}）: 優先枠 ${ids.hot} 件 ${JSON.stringify(ids.hotKinds)}（うち Amazon が最安の S/A を先に ${ids.amzHot} 件）・残りの A ${ids.warm} 件・答え合わせ ${ids.recap} 件・そのほか ${ids.rest} 件（優先枠の候補 ${ids.hotPool} 件）`);
   }
   await sendAll(env, jobs);
   return { queued: jobs.length };
 }
 
 const PRIORITY_KEY = 'priority';
+
+/** アーカイブ中の答え合わせの品（KV recap:<セールID> の品）。アーカイブでなければ空 */
+async function recapIds(env: Env): Promise<number[]> {
+  if (!env.KV) return [];
+  const st = (await env.KV.get(MODE_KEY, 'json')) as SiteState | null;
+  if (st?.mode !== 'archive' || st.sale?.id == null) return [];
+  const r = (await env.KV.get(recapKeyOf(st.sale.id), 'json')) as Recap | null;
+  return r ? Object.keys(r.items).map(Number) : [];
+}
 
 /**
  * この回に取り直す品。
@@ -105,7 +114,10 @@ export async function refreshPlan(env: Env, now = nowSec()) {
   const hotRows = (await due(hotPool, 3300, amzFirst)).slice(0, limit);
   const hot = hotRows.map((x) => x.id);
   const warm = (await due(warmPool, 3 * 3600)).slice(0, limit - hot.length).map((x) => x.id);
-  const taken = new Set([...hot, ...warm]);
+  // アーカイブ中：答え合わせの品（終了時点の S・A・TRAP）を、20 時間たっていれば取り直す（1 日 1 回は値段を確かめる）
+  const recapPool = legacy ? [] : (await recapIds(env)).filter((id) => !hotSet.has(id) && !warm.includes(id));
+  const recap = (await due(recapPool, 20 * 3600)).slice(0, limit - hot.length - warm.length).map((x) => x.id);
+  const taken = new Set([...hot, ...warm, ...recap]);
   const { results } = await env.DB.prepare(
     `SELECT id FROM products
       WHERE last_refresh < ? OR (last_refresh < ? AND json_extract(metrics, '$.real') >= 0.6 AND json_extract(metrics, '$.usualSrc') = 'history')
@@ -119,7 +131,7 @@ export async function refreshPlan(env: Env, now = nowSec()) {
   const hotKinds: Record<string, number> = { S: 0, アリ: 0, 境のB: 0, A: 0 };
   for (const id of hot) hotKinds[kindOf(id)]++;
   const amzHot = hotRows.filter(amzFirst).length;
-  return { all: [...hot, ...warm, ...rest], hot: hot.length, warm: warm.length, rest: rest.length, hotPool: hotPool.length, hotKinds, amzHot, mode: legacy ? 'legacy' : 'priority' };
+  return { all: [...hot, ...warm, ...recap, ...rest], hot: hot.length, warm: warm.length, recap: recap.length, rest: rest.length, hotPool: hotPool.length, hotKinds, amzHot, mode: legacy ? 'legacy' : 'priority' };
 }
 
 // ───────────────────────── Queue: 1 件ずつ処理 ─────────────────────────
@@ -579,6 +591,36 @@ export async function servedFinal(env: Env, now: number): Promise<string | null>
   return now >= old && now < old + days * 86400 ? FINAL_KEY : null;
 }
 
+/** 答え合わせを置く KV のキー */
+export const recapKeyOf = (saleId: number) => `recap:${saleId}`;
+
+/**
+ * 答え合わせを集計して KV に置く（中身が変わったときだけ。組み立てた時刻だけの違いでは書かない）。
+ * 終了時点の一覧（final:<セールID>）の S・A・TRAP について、D1 の日ごとの実質最安を読む（書き込みはしない）
+ */
+export async function storeRecap(env: Env, state: SiteState, now: number): Promise<string | null> {
+  const id = state.sale?.id;
+  const end = state.sale?.end;
+  if (!state.finalKey || id == null || !end) return null;
+  const body = (await env.KV.get(state.finalKey)) ?? (await env.KV.get(FINAL_KEY));
+  if (!body || finalAtOf(body) !== end) return 'no-final';
+  const picks = ((JSON.parse(body) as { items?: { t: string; c: { id: number } }[] }).items ?? [])
+    .filter((x) => x.t === 'S' || x.t === 'A' || x.t === 'T')
+    .map((x) => ({ id: x.c.id, t: x.t as RecapTier }));
+  const hists = new Map<number, [number, number][]>();
+  for (const c of chunk(picks.map((x) => x.id), 90)) {
+    const { results } = await env.DB.prepare(`SELECT id, hist FROM products WHERE id IN (${c.map(() => '?').join(',')})`).bind(...c).all<{ id: number; hist: string }>();
+    for (const r of results) hists.set(r.id, JSON.parse(r.hist) as [number, number][]);
+  }
+  const r = buildRecap({ id, end }, picks, hists, now);
+  const key = recapKeyOf(id);
+  const prev = await env.KV.get(key);
+  const same = prev && JSON.stringify({ ...(JSON.parse(prev) as Recap), at: r.at }) === JSON.stringify(r);
+  if (!same) await env.KV.put(key, JSON.stringify(r));
+  const s = r.now.S, a = r.now.A;
+  return `${r.day} 日後 S ${s.up}↑${s.same}=${s.down}↓/${s.n}・A ${a.up}↑${a.same}=${a.down}↓/${a.n}${same ? '（変わらず）' : ''}`;
+}
+
 export async function buildAndStore(env: Env) {
   const d = domainFrom(env);
   const now = nowSec();
@@ -602,6 +644,8 @@ export async function buildAndStore(env: Env) {
   const tiersJson = results.length ? buildTiers(results, shown, now, { scoring: scoringOf(d), codes: addCodes, onPriority: (p) => { prio = p; } }) : null;
   // 登録したセールが終わって初めて組み立てるときは、その前に出していた一覧を終了時点の順位として残す
   if (tiersJson) await keepFinal(env, now, state);
+  // アーカイブ中は答え合わせ（終了時点の S・A・TRAP がその後いくらか）を集計して KV recap:<セールID> に置く
+  const recap = state.mode === 'archive' ? await storeRecap(env, state, now) : null;
   if (tiersJson) await env.KV.put('tiers', tiersJson);
   // 次の巡回で優先して取り直す品（S・A・A のすぐ下の B）。値段が同じなら書き込みは増えないよう、中身が変わったときだけ書く。
   // 画面の Tier と食い違わないよう、取り直しのやり方（REFRESH_MODE）や組み立ての出どころ（巡回・管理用の組み立て）にかかわらず毎回そろえる
@@ -620,5 +664,5 @@ export async function buildAndStore(env: Env) {
     const { bulk, budget } = aiRoutes(env);
     if (await budget.open(bulk.model)) await sendAll(env, need.map((r): Job => ({ type: 'enrich', productId: r.id })));
   }
-  return { items: results.length, sale: sale?.name ?? null, mode: state.mode };
+  return { items: results.length, sale: sale?.name ?? null, mode: state.mode, ...(recap ? { recap } : {}) };
 }
