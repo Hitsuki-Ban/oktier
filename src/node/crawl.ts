@@ -22,6 +22,9 @@ import { dayIndex } from '../engine/time';
 import { scoringOf } from '../domain';
 import { d1Bookmark, d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
 import { LocalD1, LocalKV, LocalQueue, longShownSame, packSql } from './localD1';
+
+/** セール終了時点の順位を置く KV のキー（tiers・mode より先に置く） */
+const isFinalKey = (k: string) => k === 'tiers_final' || k.startsWith('final:');
 import { KeepaAdapter, keepaDaily, keepaLong } from '../domains/shopping/adapters/keepa';
 import { applyLong } from '../engine/tiers';
 import { sizeCandidates, sizeCheck } from './sizeCheck';
@@ -1048,9 +1051,8 @@ async function main() {
         // 組み立てが積んだ AI 補足は、いつもどおり回の終わりの組み立てで積み直す（巡回の途中では呼ばない）
         q.items.splice(0, q.items.length, ...q.items.filter((j) => j.type !== 'enrich'));
         await flush('途中の組み立て');
-        // 終了時点の順位（tiers_final）を写していれば、tiers を置き換える前に置く
-        const f = kv.puts.get('tiers_final');
-        if (f && !dry) { await kvPut(cf, 'tiers_final', f); log(`KV tiers_final（セール終了時点の順位）: ${f.length} バイト`); }
+        // 終了時点の順位（final:<セールID>・前のやり方の tiers_final）を写していれば、tiers を置き換える前に置く
+        for (const [fk, f] of kv.puts) if (isFinalKey(fk) && !dry) { await kvPut(cf, fk, f); log(`KV ${fk}（セール終了時点の順位）: ${f.length} バイト`); }
         const t = kv.puts.get('tiers');
         if (t && !dry) { await kvPut(cf, 'tiers', t); log(`KV tiers（途中）: ${t.length} バイト`); }
       }
@@ -1080,8 +1082,8 @@ async function main() {
   q.items.length = 0; // 組み立て直しで積まれた AI 補足は次の回に回す
   await flush('組み立て');
 
-  // 終了時点の順位（tiers_final）は tiers より先に置く（置き換わった後の一覧が「終了時点」として出ないように）
-  for (const [k, v] of [...kv.puts].sort(([a], [b]) => Number(b === 'tiers_final') - Number(a === 'tiers_final'))) {
+  // 終了時点の順位（final:<セールID>・tiers_final）は tiers・mode より先に置く（置き換わった後の一覧が「終了時点」として出ないように）
+  for (const [k, v] of [...kv.puts].sort(([a], [b]) => Number(isFinalKey(b)) - Number(isFinalKey(a)))) {
     if (!dry) await kvPut(cf, k, v);
     log(`KV ${k}: ${v.length} バイト${dry ? '（dry なので置かない）' : ''}`);
   }

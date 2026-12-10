@@ -102,6 +102,8 @@ curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: applicati
   "$SITE_URL/api/admin/sale"
 ```
 
+サイトのモード（待機・アクティブ・アーカイブ）は、ここで登録したセールの日程から決まる。次のセールの日程が分かったら、ここで登録しておけば、終了時点の順位の保存とアーカイブへの切り替えは自動で行われる（`FINAL_AT` は要らない）。表示がおかしいときの一時的な固定は `POST /api/admin/mode`（`{"mode":"waiting"}` など、戻すときは `{"mode":"auto"}`）。
+
 ## ローカル開発
 
 ```sh

@@ -4,7 +4,7 @@ import { enrich, KINDS, PROMPT_VERSION, PV_KEEP, type Effort, type EnrichOptions
 import { domainFrom, scoringOf } from './domain';
 import {
   AMZ_STALE_SEC, sizeOddOf, buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, isFashion, isAmazonBrand, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
-  mergeEvent, nowSec, windows, type BuildRow, type PriorityLists, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
+  mergeEvent, nowSec, windows, siteState, type SiteMode, type SiteState, type BuildRow, type PriorityLists, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
 import { d1Budget, makeBudget, type AiBudget, type BudgetDb, type Pool } from './aiBudget';
@@ -430,7 +430,12 @@ export function factsOf(
 
 // ───────────────────────── cron: セール判定と Tier の組み立て ─────────────────────────
 
-export async function detectSale(env: Env): Promise<SaleState | null> {
+/** いまのモードの置き場所（KV）。/api/tiers・/api/health が読む */
+export const MODE_KEY = 'mode';
+/** 管理 API で入れるモードの上書き（'active' / 'waiting' / 'archive'。無ければ自動） */
+export const MODE_OVERRIDE_KEY = 'mode_override';
+
+export async function detect(env: Env): Promise<{ sale: SaleState | null; state: SiteState }> {
   const d = domainFrom(env);
   const now = nowSec();
   const sig = await env.DB.prepare('SELECT origin, start_at AS start, end_at AS end, SUM(n) AS n FROM sale_signals WHERE day >= ? GROUP BY origin, start_at, end_at')
@@ -457,7 +462,16 @@ export async function detectSale(env: Env): Promise<SaleState | null> {
   }
   const sale = currentSale(events, now);
   await env.KV.put('sale', JSON.stringify(sale));
-  return sale;
+  // サイトのモード（待機・アクティブ・アーカイブ）。手動登録のセールだけで決める。中身が変わったときだけ書く
+  const over = (await env.KV.get(MODE_OVERRIDE_KEY)) as SiteMode | null;
+  const state = siteState(events, now, num(env.ARCHIVE_DAYS, 14), over === 'active' || over === 'waiting' || over === 'archive' ? over : null);
+  const v = JSON.stringify(state);
+  if ((await env.KV.get(MODE_KEY)) !== v) await env.KV.put(MODE_KEY, v);
+  return { sale, state };
+}
+
+export async function detectSale(env: Env): Promise<SaleState | null> {
+  return (await detect(env)).sale;
 }
 
 /**
@@ -515,30 +529,60 @@ export async function buildRows(env: Env, now: number) {
   return results;
 }
 
-/** 終了時点の順位を置く KV のキー */
+/** 終了時点の順位を置く KV のキー（FINAL_AT で動かしていたときのもの。いまはセールごとの final:<セールID>） */
 export const FINAL_KEY = 'tiers_final';
 
+/** KV に置いた一覧の頭から "final":<UNIX 秒> を読む（大きな JSON を全部読まない） */
+const finalAtOf = (body: string | null) => Number(/^\{"final":(\d+)/.exec(body ?? '')?.[1] ?? 0);
+
 /**
- * セール終了時点の順位（S/A/B/C/TRAP）を残す。FINAL_AT（UNIX 秒）を過ぎてから初めて組み立てるとき、
- * それまで出していた一覧（組み立てた時刻が FINAL_AT より前の物）を FINAL_KEY に写す。すでにあれば何もしない。
- * 写した一覧には "final":FINAL_AT を付ける（画面が「終了時点の順位」と出す）
+ * セール終了時点の順位（S/A/B/C/TRAP）を残す。
+ * ふだんは、登録したセールが終わってアーカイブに入った最初の組み立てで、それまで出していた一覧
+ * （組み立てた時刻がセールの終わりより前の物）を final:<セールID> に写す。すでにあれば何もしない。
+ * FINAL_AT で写した tiers_final が同じセールの物なら、それを写す（12/7 のブラックフライデー分の引き継ぎ）。
+ * FINAL_AT（UNIX 秒）が入っていれば、前のやり方（tiers_final に写す）で動く。写した一覧には "final":終了時刻 を付ける
  */
-export async function keepFinal(env: Env, now: number): Promise<'kept' | 'exists' | 'none' | 'off'> {
-  const at = num(env.FINAL_AT, 0);
-  if (!at || now < at) return 'off';
-  if (await env.KV.get(FINAL_KEY)) return 'exists';
+export async function keepFinal(env: Env, now: number, state?: SiteState | null): Promise<'kept' | 'migrated' | 'exists' | 'none' | 'off'> {
+  const legacy = num(env.FINAL_AT, 0);
+  const at = legacy || (state?.mode === 'archive' && state.finalKey ? state.sale?.end ?? 0 : 0);
+  const key = legacy ? FINAL_KEY : state?.finalKey;
+  if (!at || !key || now < at) return 'off';
+  if (await env.KV.get(key)) return 'exists';
+  if (!legacy) {
+    const old = await env.KV.get(FINAL_KEY);
+    if (old && finalAtOf(old) === at) { await env.KV.put(key, old); return 'migrated'; }
+  }
   const cur = await env.KV.get('tiers');
   if (!cur) return 'none';
   const t = (JSON.parse(cur) as { updatedAt?: number }).updatedAt ?? 0;
   if (!t || t >= at) return 'none';
-  await env.KV.put(FINAL_KEY, `{"final":${at},${cur.slice(1)}`);
+  await env.KV.put(key, `{"final":${at},${cur.slice(1)}`);
   return 'kept';
+}
+
+/**
+ * /api/tiers が返す「終了時点の順位」の KV のキー（無ければ null = いまの一覧）。
+ *  - FINAL_AT が入っていれば、前のやり方（過ぎたら tiers_final）
+ *  - アーカイブ中は final:<セールID>。まだ写していなければ、同じセールの tiers_final
+ *  - モードがまだ無い（入れた直後の最初の組み立ての前）ときは、終わって ARCHIVE_DAYS 日以内の tiers_final
+ */
+export async function servedFinal(env: Env, now: number): Promise<string | null> {
+  const legacy = num(env.FINAL_AT, 0);
+  if (legacy) return now >= legacy ? FINAL_KEY : null;
+  const days = num(env.ARCHIVE_DAYS, 14);
+  const state = (await env.KV.get(MODE_KEY, 'json')) as SiteState | null;
+  if (state && state.mode !== 'archive') return null;
+  if (state?.finalKey && (await env.KV.get(state.finalKey))) return state.finalKey;
+  const old = finalAtOf(await env.KV.get(FINAL_KEY));
+  if (!old) return null;
+  if (state) return state.sale?.end === old ? FINAL_KEY : null;
+  return now >= old && now < old + days * 86400 ? FINAL_KEY : null;
 }
 
 export async function buildAndStore(env: Env) {
   const d = domainFrom(env);
   const now = nowSec();
-  const sale = await detectSale(env);
+  const { sale, state } = await detect(env);
   const results = await buildRows(env, now);
   // 追跡が増えても Worker の CPU（無料プランは 10ms）に収まるよう、お得度の高い順・TRAP を優先して BUILD_LIMIT 件だけ読む。
   // 画面に出すのは各 Tier の上限（S120・A200・B200・C150・TRAP40）までなので足りる。
@@ -553,9 +597,11 @@ export async function buildAndStore(env: Env) {
 
   // まだ 1 件も無いうち（最初の取得前）は書き込まず、デモデータを出したままにする
   let prio: PriorityLists | null = null;
-  const tiersJson = results.length ? buildTiers(results, sale, now, { scoring: scoringOf(d), codes: addCodes, onPriority: (p) => { prio = p; } }) : null;
-  // セールの終わり（FINAL_AT）を過ぎて初めて組み立てるときは、その前に出していた一覧を終了時点の順位として残す
-  if (tiersJson) await keepFinal(env, now);
+  // 一覧に載せるセール：開催中・まもなくのもの。アーカイブ中は終わったセール（画面が「終了」と出す）
+  const shown = sale ?? (state.mode === 'archive' ? state.sale : null);
+  const tiersJson = results.length ? buildTiers(results, shown, now, { scoring: scoringOf(d), codes: addCodes, onPriority: (p) => { prio = p; } }) : null;
+  // 登録したセールが終わって初めて組み立てるときは、その前に出していた一覧を終了時点の順位として残す
+  if (tiersJson) await keepFinal(env, now, state);
   if (tiersJson) await env.KV.put('tiers', tiersJson);
   // 次の巡回で優先して取り直す品（S・A・A のすぐ下の B）。値段が同じなら書き込みは増えないよう、中身が変わったときだけ書く。
   // 画面の Tier と食い違わないよう、取り直しのやり方（REFRESH_MODE）や組み立ての出どころ（巡回・管理用の組み立て）にかかわらず毎回そろえる
@@ -574,5 +620,5 @@ export async function buildAndStore(env: Env) {
     const { bulk, budget } = aiRoutes(env);
     if (await budget.open(bulk.model)) await sendAll(env, need.map((r): Job => ({ type: 'enrich', productId: r.id })));
   }
-  return { items: results.length, sale: sale?.name ?? null };
+  return { items: results.length, sale: sale?.name ?? null, mode: state.mode };
 }
