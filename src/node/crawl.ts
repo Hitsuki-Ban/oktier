@@ -302,7 +302,7 @@ async function main() {
       L(`Amazon の価格の時刻（card.sh.at、Keepa の最終更新）：NULL ${by((r) => (r.aat ? (r.aat >= since ? '12/8 08時以降' : '12/8 08時より前') : 'なし'))}`);
       L(`Amazon の offers_daily の最後の日：NULL ${by((r) => String(r.aday))}・long あり（参考）${(() => { const o: Record<string, number> = {}; for (const r of amz.filter((x) => x.long)) o[String(r.aday)] = (o[String(r.aday)] ?? 0) + 1; return JSON.stringify(o); })()}`);
       // Keepa を 1 品 1 回（いつもの呼び方）：本体が今の価格なのに NULL の品
-      if (e.KEEPA_API_KEY && (e.LONG_PROBE_KEEPA ?? '1') === '1' && (e.LONG_PROBE_SEL ?? 'today') === 'today') { // この回だけ既定で動く（終わったら戻す）
+      if (e.KEEPA_API_KEY && e.LONG_PROBE_KEEPA === '1' && e.LONG_PROBE_SEL === 'today') {
         // 12/9（JST）以降に Amazon が取れているのに long が NULL の品：Keepa をいつもの呼び方で 1 品 1 回。
         // csv・keepaDaily・keepaLong・aggregate（Amazon の出品が残るか・long がカードに渡るか）・takeChanges（書くか飛ばすか）を出す
         const { amazonOffer } = await import('../domains/shopping/adapters/keepa');
