@@ -2,6 +2,7 @@
 // エンジンの Domain を実装する。Cloudflare の Env には依存せず、設定値だけを受け取る。
 import { SkipError, sleep } from '../../lib/http';
 import type { Candidate, Collected, Domain } from '../../engine/types';
+import { isFashion } from '../../engine/scoring';
 import { KeepaAdapter, type MissStore, type TokenStore } from './adapters/keepa';
 import { RakutenAdapter } from './adapters/rakuten';
 import type { Offer, ShopAdapter } from './adapters/types';
@@ -113,8 +114,21 @@ export function createShoppingDomain(c: ShoppingConfig): Domain {
       }
       pick.splice(Math.max(0, Math.floor((tokens - spent()) / perItem)));
       const found = await keepa.byAsin(pick);
+      // 服・靴のサイズ・色違い：同じ親は 1 回に 1 つだけ、もう追っている親（parent:親ASIN）は取り込まない（価格の取得と D1 の書き込みを減らす）。
+      // 服・靴以外（容量違いなど）は別の品なので、そのまま
+      const famOf = (f: { parent?: string; title: string }) => (f.parent && isFashion(null, null, f.title, null) ? f.parent : undefined);
+      const parents = [...new Set(found.map(famOf).filter((x): x is string => !!x))];
+      const had = parents.length ? await known(parents.map((x) => 'parent:' + x)) : new Set<string>();
+      const seenP = new Set<string>();
+      const keep = found.filter((f) => {
+        const fp = famOf(f);
+        if (!fp) return true;
+        if (had.has('parent:' + fp) || seenP.has(fp)) return false;
+        seenP.add(fp);
+        return true;
+      });
       return {
-        cands: found.map((f) => ({ code: 'jan:' + f.jan, title: f.title, price: 0, genreId: 'deals' })),
+        cands: keep.map((f) => ({ code: 'jan:' + f.jan, title: f.title, price: 0, genreId: 'deals' })),
         checked: pick.map((a) => 'asin:' + a)
       };
     } : undefined,

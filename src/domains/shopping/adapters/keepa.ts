@@ -315,16 +315,16 @@ export class KeepaAdapter implements ShopAdapter {
   }
 
   /** ASIN から JAN と商品名を引く（1 件 1 トークン。履歴は取らない）。JAN が無い物は返さない */
-  async byAsin(asins: string[]): Promise<{ asin: string; jan: string; title: string }[]> {
+  async byAsin(asins: string[]): Promise<{ asin: string; jan: string; title: string; parent?: string }[]> {
     if (!asins.length) return [];
     if ((await this.available()) < this.reserve + asins.length) return [];
     usage.keepa.dealAsins += asins.length;
     const q = new URLSearchParams({ key: this.apiKey, domain: String(DOMAIN_JP), asin: asins.join(',') });
     const data = await this.call<KeepaResp>(`${this.url}?${q}`);
-    const out: { asin: string; jan: string; title: string }[] = [];
+    const out: { asin: string; jan: string; title: string; parent?: string }[] = [];
     for (const p of data.products ?? []) {
       const jan = pickEan(p.eanList);
-      if (p.asin && jan) out.push({ asin: p.asin, jan, title: p.title ?? '' });
+      if (p.asin && jan) out.push({ asin: p.asin, jan, title: p.title ?? '', ...(p.parentAsin && p.parentAsin !== p.asin ? { parent: p.parentAsin } : {}) });
     }
     return out;
   }

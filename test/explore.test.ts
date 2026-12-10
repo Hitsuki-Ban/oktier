@@ -40,6 +40,29 @@ describe('目玉枠（Keepa Deals）', () => {
     expect(usage.keepa).toMatchObject({ calls: 2, consumed: 7, left: 998, deals: 4, dealAsins: 2 });
   });
 
+  it('同じ親のサイズ違いは 1 回に 1 つだけ、もう追っている親は取り込まない', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => {
+      const url = String(u);
+      if (url.startsWith('https://keepa.example/deal')) {
+        return new Response(JSON.stringify({ tokensLeft: 1000, tokensConsumed: 5, refillRate: 20, deals: { dr: [{ asin: 'B0K1000001' }, { asin: 'B0K1000002' }, { asin: 'B0K2000001' }, { asin: 'B0SOLO0001' }, { asin: 'B0SSD00001' }] } }));
+      }
+      return new Response(JSON.stringify({ tokensLeft: 996, tokensConsumed: 4, refillRate: 20, products: [
+        { asin: 'B0K1000001', parentAsin: 'B0P1000000', title: 'シャツ M', eanList: ['4901234567001'] },
+        { asin: 'B0K1000002', parentAsin: 'B0P1000000', title: 'シャツ L', eanList: ['4901234567002'] },
+        { asin: 'B0K2000001', parentAsin: 'B0P2000000', title: 'ランニングシューズ 25cm', eanList: ['4901234567003'] },
+        { asin: 'B0SOLO0001', parentAsin: 'B0SOLO0001', title: '単品', eanList: ['4901234567004'] },
+        { asin: 'B0SSD00001', parentAsin: 'B0PSSD0000', title: 'SSD 1TB', eanList: ['4901234567005'] }
+      ] }));
+    }));
+    const d = createShoppingDomain({ ...base, yahooClientId: 'y', keepaApiKey: 'k', keepaUrl: 'https://keepa.example/product' });
+    const asked: string[][] = [];
+    const r = await d.deals!(10, async (codes) => { asked.push(codes); return new Set(codes.filter((c) => c === 'parent:B0P2000000')); });
+    expect(asked[1]).toEqual(['parent:B0P1000000', 'parent:B0P2000000']);
+    // 服・靴以外（SSD の容量違いなど）は親が同じでも別の品なので、そのまま
+    expect(r.cands.map((c) => c.code)).toEqual(['jan:4901234567001', 'jan:4901234567004', 'jan:4901234567005']);
+    expect(r.checked).toHaveLength(5); // 調べた ASIN は全部覚える（次は取り込まない）
+  });
+
   it('知らない ASIN が足りなければ次のページへ進み、トークンの上限で止める（ページ 5・1 件 2 の見込み）', async () => {
     const pages: number[] = [];
     vi.stubGlobal('fetch', vi.fn(async (u: string, init?: RequestInit) => {
