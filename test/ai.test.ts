@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AI_SCHEMA, KINDS, PROMPT_VERSION, SYSTEM, brandForms, buildInput, enrich, parseAi, standardsOf, validate, width, type AiInfo, type Facts } from '../src/ai';
+import { AI_SCHEMA, KINDS, PROMPT_VERSION, SYSTEM, brandForms, buildInput, enrich, normalizeKind, parseAi, softIssues, standardsOf, validate, width, type AiInfo, type Facts } from '../src/ai';
 
 const base = { name: 'TP-Link Wi-Fi 6 ルーター', brand: 'TP-Link', kind: 'ルーター', virtual: false, accessory: false, tags: ['Wi-Fi 6'], desc: '家の回線を速くしたい人に', specs: [], ser: 'new', confidence: 'high' };
 const facts: Facts = {
@@ -16,10 +16,13 @@ describe('AI の応答を読む', () => {
     expect(parseAi('{"name":')).toBeNull();
   });
 
-  it('スキーマは strict で、必須の項目がそろい、種類は一覧（その他を含む）から選ぶ', () => {
+  it('スキーマは strict で、必須の項目がそろう。種類は enum にしない（一覧に無い語を頭の字の同じ語に押し込まないよう）', () => {
     expect(AI_SCHEMA.strict).toBe(true);
     expect([...AI_SCHEMA.schema.required].sort()).toEqual(Object.keys(AI_SCHEMA.schema.properties).sort());
-    expect(AI_SCHEMA.schema.properties.kind.enum).toContain('その他');
+    expect(AI_SCHEMA.schema.properties.kind).not.toHaveProperty('enum');
+    expect(KINDS).toContain('その他');
+    expect(SYSTEM).toContain('一字一句');
+    expect(SYSTEM).toContain('"kind":"靴"');
     expect(KINDS.length).toBeGreaterThanOrEqual(55);
     expect(new Set(KINDS).size).toBe(KINDS.length);
   });
@@ -192,5 +195,55 @@ describe('規格名の検査', () => {
     expect(standardsOf('Ｗｉ－Ｆｉ ６ ルーター USB Type-C 充電 IPX7 防水')).toEqual(['USB-C', 'Wi-Fi', 'IP']);
     expect(validate(ai('Anker 充電器 65W'), f('Anker 充電器 USB-C 65W'))).toContain('規格名が抜けた（USB-C）');
     expect(standardsOf('iPhone 15 ケース')).toEqual([]);
+  });
+});
+
+describe('種類（v2.5）', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const reply = (o: object) => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(o) } }], usage: { prompt_tokens: 1200, completion_tokens: 80 } }));
+  const shoe: Facts = { title: 'IFME キッズ サンダル 水陸両用', detail: { brand: { v: 'IFME', src: 'amazon' }, category: { v: 'シューズ > キッズ > サンダル', src: 'amazon' } } };
+  const sandal = { ...base, name: 'IFME キッズサンダル', brand: 'IFME', tags: [], kind: '靴' };
+
+  it('一覧の語はそのまま、別名は一覧の語に、どちらでもなければ undefined', () => {
+    expect(normalizeKind('靴')).toBe('靴');
+    expect(normalizeKind('サンダル')).toBe('靴');
+    expect(normalizeKind('リュック')).toBe('バッグ');
+    expect(normalizeKind('Blu-ray')).toBe('その他');
+    expect(normalizeKind('blu-ray')).toBe('その他');
+    expect(normalizeKind('ポータブル電源')).toBe('モバイルバッテリー');
+    expect(normalizeKind('プロテイン')).toBe('サプリメント');
+    expect(normalizeKind('メモリ')).toBe('PCパーツ');
+    expect(normalizeKind('ノート用メモリ')).toBe('PCパーツ');
+    expect(normalizeKind('メモリーカード')).toBe('メモリーカード');
+    expect(normalizeKind('MIDIキーボード')).toBe('楽器');
+    expect(normalizeKind('シンセサイザー')).toBe('楽器');
+    expect(normalizeKind('ドローン')).toBeUndefined();
+  });
+
+  it('別名で返ってきたら一覧の語に直す（やり直さない）', async () => {
+    const f = vi.fn(async () => reply({ ...sandal, kind: 'サンダル' }));
+    vi.stubGlobal('fetch', f);
+    expect(await enrich('k', { model: 'gpt-6-luna', effort: 'low' }, shoe)).toMatchObject({ kind: '靴', name: 'IFME キッズサンダル' });
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it('一覧にも別名にも無ければ medium で 1 回やり直し、それでも無ければ「その他」。名前は消さない。hard では作り直さない', async () => {
+    const f = vi.fn(async () => reply({ ...base, kind: 'ドローン' }));
+    vi.stubGlobal('fetch', f);
+    const a = await enrich('k', { model: 'gpt-5.6-luna', effort: 'low' }, facts, { hard: { model: 'gpt-6.1-sol', effort: 'low' } });
+    expect(f.mock.calls.map((c) => JSON.parse(String(((c as unknown[])[1] as RequestInit).body))).map((b) => `${b.model}/${b.reasoning_effort}`)).toEqual(['gpt-5.6-luna/low', 'gpt-5.6-luna/medium']);
+    expect(a).toMatchObject({ kind: 'その他', name: 'TP-Link Wi-Fi 6 ルーター', confidence: 'high' });
+    expect(a?.issues?.[0]).toContain('種類が一覧に無い');
+  });
+
+  it('やわらかい検査：カテゴリが靴なのに種類が合わなければ medium で 1 回やり直し、結果はそのまま採用', async () => {
+    expect(softIssues({ ...(sandal as AiInfo), kind: 'サプリメント' }, shoe)).toHaveLength(1);
+    expect(softIssues({ ...(sandal as AiInfo), kind: 'スポーツ用品' }, shoe)).toEqual([]);
+    expect(softIssues({ ...(sandal as AiInfo), kind: 'サービス' }, { title: 'リュック', detail: { category: { v: 'バッグ > リュック', src: 'yahoo' } } })).toHaveLength(1);
+    let n = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => reply(n++ === 0 ? { ...sandal, kind: 'サプリメント' } : { ...sandal, kind: 'ファッション' })));
+    const a = await enrich('k', { model: 'gpt-6-luna', effort: 'low' }, shoe);
+    expect(n).toBe(2);
+    expect(a).toMatchObject({ kind: 'ファッション', effort: 'medium' });
   });
 });
