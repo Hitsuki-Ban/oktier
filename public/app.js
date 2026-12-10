@@ -303,7 +303,9 @@ function render() {
   let html = '';
   for (const k of ['S', 'A', 'B', 'C', 'T']) {
     // Tier の中は割引の大きい順（同じなら元の並び）
-    const list = vis.filter((it) => it.t === k).map((it, i) => [it, i]).sort((a, b) => off(b[0].c) - off(a[0].c) || a[1] - b[1]).map(([it]) => it);
+    // 根拠の弱い割引（wk、「?」付き）は並びでは 0% 扱い（Tier の判定と同じ）
+    const key = (c) => (c.wk ? 0 : off(c));
+    const list = vis.filter((it) => it.t === k).map((it, i) => [it, i]).sort((a, b) => key(b[0].c) - key(a[0].c) || a[1] - b[1]).map(([it]) => it);
     if (!list.length) continue;
     const T = k === 'T' ? { name: 'TRAP — アリジゴク', desc: '見せかけの割引' } : TIERS[k];
     const fold = k === 'C' && foldC;
@@ -391,7 +393,8 @@ function calcHtml(it) {
   const rows = shopsOf(c);
   const best = rows[0];
   const u = usualBasis(c);
-  const real = Math.round((1 - best.eff / c.usual) * 100);
+  // 服・靴でサイズの中央の値段（cs）があれば、カードと同じくその値段で測った割引
+  const real = c.cs ? Math.round(c.real) : Math.round((1 - best.eff / c.usual) * 100);
   const shop = (r) => `<tr><th scope="row">${esc(r.nm)}</th><td>${yen(r.p)}</td><td>${r.sk ? (r.s ? '＋' + yen(r.s) : '無料') : `<span class="unk">${r.s ? '＋' + yen(r.s) + '（推定）' : '不明'}</span>`}</td>${st.pts ? `<td>${r.pt ? '−' + yen(r.pt) : '0'}</td>` : ''}<td><b>${yen(r.eff)}</b>${r.sk ? '' : r.s ? '<small>推定</small>' : '<small>以上</small>'}</td></tr>`;
   return `<details class="calc"${st.calcOpen ? ' open' : ''}><summary>価格の計算</summary>
     <table><caption>実質価格（${st.pts ? '商品価格＋送料−ポイント' : '商品価格＋送料。ポイントは除く'}）</caption>
@@ -400,7 +403,7 @@ function calcHtml(it) {
     <p class="cn">${st.pts ? 'ポイントは通常会員の付与見込み（キャンペーン分は含めない）。' : ''}送料は東京都宛ての目安。${rows.some((r) => !r.sk && r.s) ? '送料が「推定」の店は、ショップの条件から見積もった送料を足しています。' : ''}${rows.some((r) => !r.sk && !r.s) ? '<b>送料が「不明」の店は送料を足していないので、実際はもっと高くなります。</b>' : ''}</p>
     <dl>
       <dt>普段の価格${u.est ? '<em>推定</em>' : ''}</dt><dd><b>${yen(c.usual)}</b>：${esc(u.t)}</dd>
-      <dt>割引</dt><dd>普段 ${yen(c.usual)} に対して、今いちばん安い ${esc(best.nm)} の ${yen(best.eff)} → <b>${real > 0 ? `-${real}%` : '値下げなし'}</b>${c.wk && real > 0 ? `<button type="button" class="wq" data-act="wq" aria-expanded="false" aria-label="${WK_TIP}">?<span class="tip" role="tooltip">${WK_TIP}</span></button>` : ''}</dd>
+      <dt>割引</dt><dd>普段 ${yen(c.usual)} に対して、${c.cs ? `多くのサイズの値段 ${yen(c.cs)}（いちばん安いサイズは ${esc(best.nm)} の ${yen(best.eff)}）` : `今いちばん安い ${esc(best.nm)} の ${yen(best.eff)}`} → <b>${real > 0 ? `-${real}%` : '値下げなし'}</b>${c.wk && real > 0 ? `<button type="button" class="wq" data-act="wq" aria-expanded="false" aria-label="${WK_TIP}">?<span class="tip" role="tooltip">${WK_TIP}</span></button>` : ''}</dd>
       ${c.shown ? `<dt>ショップ表示の割引</dt><dd>-${c.shown}%${c.list ? `（参考価格 ${yen(c.list)} に対して）` : ''}。このサイトの判定には使っていません</dd>` : ''}
     </dl></details>`;
 }

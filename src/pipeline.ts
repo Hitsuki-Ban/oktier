@@ -176,6 +176,13 @@ async function deals(env: Env, d: Domain) {
   try {
     r = await d.deals!(num(env.DEALS_PER_RUN, 20), async (codes) => {
       if (!codes.length) return new Set();
+      // parent:親ASIN は、その親の品をもう追っているか（products.parent_asin）
+      const ps = codes.filter((c) => c.startsWith('parent:')).map((c) => c.slice(7));
+      if (ps.length) {
+        const { results } = await env.DB.prepare(`SELECT DISTINCT parent_asin AS p FROM products WHERE parent_asin IN (${ps.map(() => '?').join(',')})`)
+          .bind(...ps).all<{ p: string }>();
+        return new Set(results.map((x) => 'parent:' + x.p));
+      }
       const { results } = await env.DB.prepare(
         `SELECT code FROM source_codes WHERE code IN (${codes.map(() => '?').join(',')}) AND checked_at > ?`
       ).bind(...codes, nowSec() - 30 * 86400).all<{ code: string }>();
