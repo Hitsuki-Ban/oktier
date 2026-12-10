@@ -102,7 +102,7 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe', 'longprobe', 'steamprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe', 'longprobe', 'steamprobe', 'oosprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   if (mode === 'steamprobe') {
@@ -189,6 +189,30 @@ async function main() {
     REENRICH_IDS: e.REENRICH_IDS || undefined
   } as unknown as Env;
 
+  if (mode === 'oosprobe') {
+    // 確かめる用（書かない・外部 API を呼ばない）：本番の行で、値段の取れなかった品（最後の取り直しの日より offers_daily の最後の日が古い）に
+    // oos を付けたとして、Tier の組み立てがどう変わるか
+    const tierOf = async () => {
+      await buildAndStore(env);
+      const t = JSON.parse(kv.puts.get('tiers') ?? '{}') as { items?: { t: string; c: { id: number } }[] };
+      return new Map((t.items ?? []).map((x) => [x.c.id, x.t]));
+    };
+    const dist = (m: Map<number, string>) => { const o: Record<string, number> = {}; for (const t of m.values()) o[t] = (o[t] ?? 0) + 1; return o; };
+    const before = await tierOf();
+    const miss = db.db.prepare(`SELECT p.id, p.last_refresh AS t, json_array_length(p.card, '$.sh') AS n, json_extract(p.card, '$.sh[0].k') AS k0,
+        (SELECT MAX(day) FROM offers_daily o WHERE o.product_id = p.id) AS last
+      FROM products p WHERE p.card IS NOT NULL AND p.last_refresh > ?`).all(now - 3 * 86400) as { id: number; t: number; n: number; k0: string; last: string | null }[];
+    const oos = miss.filter((r) => !r.last || r.last < jstDay(r.t));
+    const st = db.db.prepare(`UPDATE products SET card = json_set(card, '$.oos', ?) WHERE id = ?`);
+    for (const r of oos) st.run(r.t, r.id);
+    const after = await tierOf();
+    log(`OOS|oos が付く品 ${oos.length} 件（Amazon だけ ${oos.filter((r) => r.n === 1 && r.k0 === 'a').length}）`);
+    log(`OOS|一覧から外れる品 ${[...before.keys()].filter((id) => !after.has(id)).length} 件: ${JSON.stringify(Object.fromEntries(Object.entries(dist(new Map([...before].filter(([id]) => !after.has(id)))))))}`);
+    for (const [id, t] of before) if (!after.has(id)) log(`OOS|  #${id} ${t}`);
+    log(`OOS|分布 前 ${JSON.stringify(dist(before))} → 後 ${JSON.stringify(dist(after))}`);
+    log(`OOS|#1517 前 ${before.get(1517) ?? '一覧に無い'} → 後 ${after.get(1517) ?? '一覧に無い'}`);
+    return;
+  }
   if (mode === 'dealprobe') {
     // 確かめる用（書かない）：Keepa Deals を何ページか取り、知らない ASIN を数え、10 件を今の採点に乗せてみる
     const { KeepaAdapter } = await import('../domains/shopping/adapters/keepa');
