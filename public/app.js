@@ -69,8 +69,9 @@ const st = {
   data: null,
   flt: ALL,        // 種類の軸（すべて・NEW・最安値更新・急落・分類）。1 つだけ選ぶ
   cap: null,       // 予算の軸（上限の円。null = 指定なし）。種類の軸と AND
-  pts: store.get('oktier.pts', true),
-  virt: store.get('oktier.virt', false),
+  // ゲーム版はポイントも形のない商品も無いので、切り替えを出さずに固定する
+  pts: GAME ? false : store.get('oktier.pts', true),
+  virt: GAME ? true : store.get('oktier.virt', false),
   voted: new Set(store.get('oktier.voted', [])),   // アリを押した商品 = 巣に保存した商品
   cOpen: false,
   open: null,      // 詳細を開いている商品の id（1 件だけ）
@@ -715,8 +716,8 @@ function vote(btn, id) {
 
 function renderHead() {
   const d = st.data;
-  $('#pts').setAttribute('aria-pressed', String(st.pts));
-  $('#virt').setAttribute('aria-pressed', String(st.virt));
+  $('#pts')?.setAttribute('aria-pressed', String(st.pts));
+  $('#virt')?.setAttribute('aria-pressed', String(st.virt));
   if (!d) return;
   const m = modeOf(st.base ?? d);
   const sale = saleOf(st.base ?? d);
@@ -886,7 +887,7 @@ document.addEventListener('error', (e) => {
   img.remove();
 }, true);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && st.open !== null) toggleDetail(st.open); });
-const toggle = (key, el, field) => el.addEventListener('click', () => {
+const toggle = (key, el, field) => el?.addEventListener('click', () => {
   st[field] = !st[field];
   store.set(key, st[field]);
   renderHead();

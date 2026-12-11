@@ -138,9 +138,9 @@ export function finish(res: Response, env: Pick<Env, 'SITE_NAME' | 'NOINDEX' | '
   const games = env.DOMAIN === 'steam';
   if (((name && name !== BRAND) || games) && (out.headers.get('Content-Type') ?? '').includes('text/html') && typeof HTMLRewriter !== 'undefined') {
     let rw = new HTMLRewriter();
-    // ゲーム版：画面の印（app.js が見る）・日本語だけ（言語の切り替えを外す）・フッター
+    // ゲーム版：画面の印（app.js が見る）・日本語だけ・切り替え（ポイント込み・サービス類・言語）を外す・フッター
     if (games) rw = rw.on('html', { element: (e) => { e.setAttribute('data-site', 'games'); e.setAttribute('lang', 'ja'); } })
-      .on('label.lg', { element: (e) => { e.remove(); } })
+      .on('span.tgs', { element: (e) => { e.remove(); } })
       .on('footer.foot', { element: (e) => { e.setInnerContent(GAMES_FOOT, { html: true }); } });
     if (name && name !== BRAND) rw = rw
       .on('title', { element: (e) => { e.setInnerContent(name); } })
