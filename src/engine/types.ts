@@ -112,6 +112,11 @@ export interface Domain {
   collect(key: string, opts?: { rating?: boolean }): Promise<Collected>;
   /** セールの名前（手がかりの出どころと開始時刻から） */
   saleName(source: string | null, start: number): string;
+  /**
+   * offers_daily の書き方。'every'（既定）：毎日書く。'changes'：その日の行がまだ無く、売り手の前の日の行と中身が同じなら書かない
+   * （ゲーム版：毎日の値段は products.hist にあり、offers_daily は 1 店の日の見分けにしか使わないため）
+   */
+  offersDaily?: 'every' | 'changes';
   /** スコアの調整（評価の尺度が違うドメインなど） */
   scoring?: Partial<ScoringConfig>;
   /** 実体のない物（サービス・チャージ・ギフト券など）か、特定の製品に依存する付属品か。無ければどちらも false */

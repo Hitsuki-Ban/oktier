@@ -4,7 +4,7 @@ import { enrich, KINDS, PROMPT_VERSION, PV_KEEP, type Effort, type EnrichOptions
 import { domainFrom, scoringOf } from './domain';
 import {
   AMZ_STALE_SEC, sizeOddOf, sizeCoreOf, soldOf, soldUsual, scaleNow, buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, isFashion, isAmazonBrand, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
-  mergeEvent, nowSec, windows, siteState, buildRecap, type Recap, type RecapTier, type SiteMode, type SiteState, type BuildRow, type PriorityLists, type Candidate, type Collected, type Domain, type Metrics, type SaleEvent, type SaleSignal, type SaleState
+  mergeEvent, nowSec, windows, siteState, buildRecap, type Recap, type RecapTier, type SiteMode, type SiteState, type BuildRow, type PriorityLists, type Candidate, type Collected, type Domain, type Metrics, type SellerBest, type SaleEvent, type SaleSignal, type SaleState
 } from './engine';
 import type { Env } from './env';
 import { d1Budget, makeBudget, type AiBudget, type BudgetDb, type Pool } from './aiBudget';
@@ -351,6 +351,13 @@ export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected,
   return { hist, m, card, rootGenre, guard: { trustCap: cap, usualCap, listCap, offersN, solo: soloDropped } };
 }
 
+/** offers_daily の前の行と、今日書く中身が同じか（'changes' のときに書かない判定） */
+export function sameOffer(r: Record<string, unknown>, s: SellerBest, marketMedian: number | undefined): boolean {
+  const v = [s.price, s.points, s.ship, s.shipKnown ? 1 : 0, s.listPrice ?? null, s.regularPrice ?? null, s.url, s.rating ?? null, s.reviews ?? null, s.offersN, marketMedian ?? null];
+  const w = [r.price, r.points, r.ship, r.ship_known, r.list_price, r.regular_price, r.url, r.rating, r.reviews, r.offers_n, r.market_median];
+  return v.every((x, i) => (x ?? null) === (w[i] ?? null));
+}
+
 export async function refresh(env: Env, d: Domain, productId: number) {
   const p = await env.DB.prepare(
     `SELECT id, item_key, title, image, root_genre, leaf_genre, first_seen, hist, ai,
@@ -387,7 +394,17 @@ export async function refresh(env: Env, d: Domain, productId: number) {
       'UPDATE products SET last_refresh = ?, hist = ?, metrics = ?, card = ?, image = COALESCE(?, image), root_genre = ?, leaf_genre = COALESCE(?, leaf_genre), detail = COALESCE(?, detail), asin = COALESCE(?, asin), long = COALESCE(?, long), parent_asin = COALESCE(?, parent_asin) WHERE id = ?'
     ).bind(now, JSON.stringify(hist), JSON.stringify(m), JSON.stringify(card), col.image ?? null, rootGenre, col.leafGenre ?? null, col.detail && Object.keys(col.detail).length ? JSON.stringify(col.detail) : null, col.asin ?? null, col.long ? JSON.stringify(col.long) : null, col.parentAsin ?? null, p.id)
   ];
+  // 'changes'：売り手ごとの直近の行（今日の行があればそれ）と比べ、今日の行が無く中身が同じなら書かない
+  const prev = new Map<string, Record<string, unknown>>();
+  if (d.offersDaily === 'changes') {
+    const { results } = await env.DB.prepare(
+      'SELECT day, seller, price, points, ship, ship_known, list_price, regular_price, url, rating, reviews, offers_n, market_median FROM offers_daily WHERE product_id = ? AND day <= ? ORDER BY day DESC'
+    ).bind(p.id, day).all<Record<string, unknown>>();
+    for (const r of results) if (!prev.has(String(r.seller))) prev.set(String(r.seller), r);
+  }
   for (const s of col.sellers) {
+    const last = prev.get(s.seller);
+    if (last && last.day !== day && sameOffer(last, s, col.marketMedian)) continue;
     stmts.push(env.DB.prepare(
       `INSERT OR REPLACE INTO offers_daily (product_id, day, seller, price, points, ship, ship_known, list_price, regular_price, url, rating, reviews, offers_n, market_median)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`

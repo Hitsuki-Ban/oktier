@@ -243,6 +243,7 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
     },
 
     saleName: steamSaleName,
+    offersDaily: 'changes',
     usage: () => ({ steam: { ...steamUsage } })
   };
 }
