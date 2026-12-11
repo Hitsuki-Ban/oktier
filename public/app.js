@@ -6,7 +6,9 @@ const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const safeUrl = (u) => (/^https?:\/\//.test(String(u)) ? esc(u) : '#');
 // 表示言語：?lang= → 保存した選択（localStorage の oktier.lang・cookie の lang）→ 端末の言語。どれも合わなければ日本語
-const LANG = (() => {
+// ゲーム版（Worker が <html data-site="games"> を付ける）。画面は日本語だけ
+const GAME = document.documentElement.dataset.site === 'games';
+const LANG = GAME ? DEFAULT_LOCALE : (() => {
   let stored = null;
   try { stored = localStorage.getItem('oktier.lang'); } catch {}
   return resolve(new URLSearchParams(location.search).get('lang'), savedLang(stored, document.cookie), navigator.languages ?? []);
@@ -41,7 +43,7 @@ const mdOf = (ms) => date(ms, LANG, { month: 'numeric', day: 'numeric' });
 const TIERS = {
   S: { name: t('tier.name', { t: 'S' }), desc: t('tier.S'), line: '#D8361C' },
   A: { name: t('tier.name', { t: 'A' }), desc: t('tier.A'), line: '#A67100' },
-  B: { name: t('tier.name', { t: 'B' }), desc: t('tier.B'), line: '#2563C9' },
+  B: GAME ? { name: t('game.tier_b_name'), desc: t('game.tier_b'), line: '#2563C9' } : { name: t('tier.name', { t: 'B' }), desc: t('tier.B'), line: '#2563C9' },
   C: { name: t('tier.name', { t: 'C' }), desc: t('tier.C'), line: '#8A8578' }
 };
 const ARROW = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>';
@@ -254,7 +256,7 @@ function recapSum() {
 function shopRows(it, rows, mouseOnly = false) {
   const ti = mouseOnly ? ' tabindex="-1"' : '';
   const shops = rows.map((r, i) =>
-    `<a class="row${i === 0 ? ' best' : ''}" href="${safeUrl(r.u)}" target="_blank" rel="noopener sponsored"${ti}>
+    `<a class="row${i === 0 ? ' best' : ''}" href="${safeUrl(r.u)}" target="_blank" rel="${REL}"${ti}>
       <span class="rn"><span class="rs">${esc(r.nm)}</span>${i === 0 ? `<em class="lo">${t('row.shown')}</em>` : ''}${r.sk ? '' : `<em>${t('row.ship_est')}</em>`}</span>
       <span class="rp">${unitOf(it.c, r.eff, it) ? `<small class="ru">${unitOf(it.c, r.eff, it)}</small>` : ''}<span class="num">${yen(r.eff)}</span>${ARROW}</span></a>`).join('');
   const extra = (it.c.ex ?? []).map(({ nm, u }) =>
@@ -314,15 +316,15 @@ function cardHtml(it) {
   const img = c.img ? `<img src="${safeUrl(c.img)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : TAG;
   const open = st.open === c.id;
   return `<article class="card t${it.t}${open ? ' open' : ''}" data-id="${c.id}">
-    <a class="go" href="${safeUrl(best.u)}" target="_blank" rel="noopener sponsored" aria-label="${esc(t('card.go', { name: qname(it), shop: best.nm }))}">
+    <a class="go" href="${safeUrl(best.u)}" target="_blank" rel="${REL}" aria-label="${esc(t('card.go', { name: qname(it), shop: best.nm }))}">
       <span class="ph">${img}
-        ${trap ? `<span class="flag">${t('card.trap')}</span>` : c.nw ? `<span class="flag new">${t('card.new')}</span>` : ''}
+        ${trap ? `<span class="flag">${t('card.trap')}</span>` : GAME && it.ln ? `<span class="flag new">${t('game.launch')}</span>` : c.nw ? `<span class="flag new">${t('card.new')}</span>` : ''}
       </span>
       <span class="ttl"><span class="nm">${esc(qname(it))}</span></span>
     </a>
     ${kindBtn(it, ' kb')}
     <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${ariLabel(n, it.t === 'T')}" data-tip="${t('ari.tip')}"><span class="ab">${ANT}<span class="at">${ariWord(it.t === 'T')}</span><span class="an num">${n || ''}</span></span></button>
-    <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p></div>
+    <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p>${GAME && c.r ? `<p class="gv">${t('game.reviews', { r: Math.round(c.r), n: num(c.rc, LANG) })}</p>` : ''}</div>
     <div class="pw${st.sv.has(c.id) ? ' saved' : ''}" style="--pl:${[...yen(best.eff)].length}">
       <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(t('card.price', { shop: best.nm, price: yen(best.eff) }))}${rowsLen(c) > 1 ? t('card.price_more', { n: rowsLen(c) - 1 }) : ''}${off(c) >= 1 ? t('card.price_off', { pct: off(c) }) : ''}${open ? t('card.price_close') : t('card.price_open')}">
         <span class="pt"><small class="sh"><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 && !mori ? `<span class="sx">${t('card.more_shops', { n: rowsLen(c) - 1 })}</span>` : ''}</small>${mori}${save ? `<small class="bl" aria-hidden="true"><span class="blw">${t('card.usual')}<s>${yen(c.usual)}</s></span><b class="bln">${t('card.save', { save: yen(save) })}</b></small>` : ''}</span>
@@ -337,6 +339,8 @@ function cardHtml(it) {
   </article>`;
 }
 const rowsLen = (c) => c.sh.length;
+// ゲーム版の Steam へのリンクは nofollow・sponsored を付けない（買いアリはアフィリエイトなので sponsored）
+const REL = GAME ? 'noopener' : 'noopener sponsored';
 const LINE = { S: '#D8361C', A: '#A67100', B: '#2563C9', C: '#8A8578', T: '#2B2233' };
 // 最安の記録のバッジ。幅の狭いカード（2 列の 320px など）では短い形にする
 const REC_SHORT = { [t('rec.first')]: t('card.rec_first_short') };
@@ -441,7 +445,7 @@ function dtlHtml(it) {
     ${ai.tags?.length ? `<div class="tags">${ai.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
     ${c.desc || ai.desc ? `<p class="desc">${esc(ai.desc || c.desc)}</p>` : ''}
     ${ai.specs?.length ? `<div class="specs">${ai.specs.map(([k, v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join('')}</div>` : ''}
-    <p class="meta2">${c.r ? t('dtl.rating', { r: c.r.toFixed(1), n: num(c.rc, LANG) }) : t('dtl.no_review')}${c.rk ? t('dtl.sep') + esc(c.rk) : ''}${ser ? t('dtl.sep') + ser : ''}${t('dtl.sep')}${t('dtl.score', { s: it.s })}</p>
+    <p class="meta2">${GAME && c.r ? t('game.rating', { r: Math.round(c.r), n: num(c.rc, LANG) }) : c.r ? t('dtl.rating', { r: c.r.toFixed(1), n: num(c.rc, LANG) }) : t('dtl.no_review')}${c.rk ? t('dtl.sep') + esc(c.rk) : ''}${ser ? t('dtl.sep') + ser : ''}${t('dtl.sep')}${t('dtl.score', { s: it.s })}</p>
     ${c.on ? `<p class="orig"><small>${t('dtl.orig')}</small>${esc(c.on)}</p>` : ''}
   </div></section>`;
 }

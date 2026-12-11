@@ -105,6 +105,12 @@ export const UI_JA = {
   // カード
   'card.trap': 'TRAP',
   'card.new': 'NEW',
+  // ゲーム版だけ（画面は日本語だけだが、カタログはそろえる）
+  'game.tier_b_name': 'アリ？',
+  'game.tier_b': '大きな割引・評価に注意',
+  'game.launch': '発売記念',
+  'game.reviews': '好評 {r}%・{n}件',
+  'game.rating': '好評率 {r}%（{n}件のレビュー）',
   'card.go': '{name}を{shop}で見る（新しいタブ）',
   'card.kind': '{kind}（{cat}で絞り込む）',
   'card.price': '{shop}で{price}',
