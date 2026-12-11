@@ -84,6 +84,18 @@ const BUDGET_KEY = 'd1_writes';
  * D1 の書き込みの日ごとの数（UTC の日。D1 の無料枠は UTC の 0 時に戻る）。
  * 書き込みは書いた時点の日付に足す：日付をまたいだ回は、またいだ後の書き込みだけを新しい日に数える（前の日の分を持ち越さない）
  */
+/**
+ * その日（UTC の YYYY-MM-DD）の D1 書き込みの上限。byDay は「日=行数」をカンマで並べたもの（セールの開始日だけ上げるなど）。
+ * 書いていない日・読めない値は base（無ければ 85,000）
+ */
+export function d1BudgetOf(base: string | undefined, byDay: string | undefined, day: string): number {
+  for (const part of (byDay ?? '').split(',')) {
+    const [d, v] = part.split('=').map((x) => x.trim());
+    if (d === day && v && Number.isFinite(Number(v)) && Number(v) > 0) return Number(v);
+  }
+  return Number(base ?? 85_000);
+}
+
 /** BUDGET_KEY（crawl_state の 1 行）を置くと D1 が数える書き込み（行と主キーの索引） */
 export const BUDGET_PUT_ROWS = 2;
 
@@ -121,7 +133,9 @@ async function main() {
   }
   const started = Date.now();
   const deadline = started + Number(e.CRAWL_MINUTES ?? 45) * 60_000;
-  const budget = Number(e.D1_WRITES_PER_DAY ?? 85_000);
+  // その日（UTC）の上限。D1_WRITES_BY_DAY（例 '2026-12-17=50000'）に書いた日はその値、ほかの日は D1_WRITES_PER_DAY
+  const budgetOf = (day: string) => d1BudgetOf(e.D1_WRITES_PER_DAY, e.D1_WRITES_BY_DAY, day);
+  const budget = budgetOf(new Date().toISOString().slice(0, 10));
   const now = nowSec();
 
   // 1. 本番の行を読む
@@ -1020,7 +1034,7 @@ async function main() {
     // 送る前に「上限 − 1 回分（これまでで一番多かった回分の行数）」で止める。上限を 1 回分越えないように
     const stopMid = e.D1_STOP_MID === '1';
     for (const [i, sql] of packs.entries()) {
-      if (stopMid && counter.add(today(), 0).n + n + packMax + BUDGET_PUT_ROWS >= budget) { log(`今日の D1 書き込みが上限（1 回分 ${packMax} 行の余りを残す）に達したので、残り ${packs.length - i} 回分を送らない`); stopped = true; break; }
+      if (stopMid && counter.add(today(), 0).n + n + packMax + BUDGET_PUT_ROWS >= budgetOf(today())) { log(`今日の D1 書き込みが上限（1 回分 ${packMax} 行の余りを残す）に達したので、残り ${packs.length - i} 回分を送らない`); stopped = true; break; }
       const res = await d1Query(cf, sql);
       const w = res.reduce((a, x) => a + (x.meta.rows_written ?? 0), 0);
       packMax = Math.max(packMax, w);
@@ -1078,7 +1092,7 @@ async function main() {
         const t = kv.puts.get('tiers');
         if (t && !dry) { await kvPut(cf, 'tiers', t); log(`KV tiers（途中）: ${t.length} バイト`); }
       }
-      if (stopped || counter.add(today(), 0).n >= budget) { log('今日の D1 書き込みが上限に近いので巡回を止める'); break; }
+      if (stopped || counter.add(today(), 0).n >= budgetOf(today())) { log('今日の D1 書き込みが上限に近いので巡回を止める'); break; }
     }
     q.items.length = 0; // 時間切れで残った分は次の回が拾う
   } else if (mode === 'crawl') {
@@ -1112,7 +1126,7 @@ async function main() {
   // 4. 商品の訳（英語・中国語。一覧を置いた後で、回の残りの時間に）。今日の D1 書き込みに TRANSLATE_D1_MARGIN 行以上の余りがあるときだけ、TRANSLATE_PER_RUN 件まで
   const perRun = Number(over('TRANSLATE_PER_RUN') ?? 0);
   if ((mode === 'crawl' || mode === 'build') && perRun > 0 && env.OPENAI_API_KEY) {
-    const left = budget - counter.add(today(), 0).n;
+    const left = budgetOf(today()) - counter.add(today(), 0).n;
     const margin = Number(e.TRANSLATE_D1_MARGIN ?? 5000);
     if (left < margin) log(`訳：今日の D1 書き込みの残りが ${left} 行なので休む（${margin} 行以上で回す）`);
     else {
