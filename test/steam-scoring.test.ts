@@ -58,3 +58,14 @@ describe('ゲーム版の Tier', () => {
     expect(fin.get(1)!.tier).toBe('S');
   });
 });
+
+import { jstDayStart } from '../src/domains/steam';
+describe('Steam の見た時刻の丸め', () => {
+  it('日本時間の 0 時に丸める（UTC 15 時で変わり、UTC 0 時では変わらない）', () => {
+    const jst0 = Date.UTC(2026, 11, 10, 15) / 1000; // 12/11 0:00 JST
+    expect(jstDayStart(jst0)).toBe(jst0);
+    expect(jstDayStart(jst0 + 9 * 3600 - 1)).toBe(jst0);   // 12/11 8:59 JST（UTC 23:59）
+    expect(jstDayStart(jst0 + 9 * 3600 + 60)).toBe(jst0);  // UTC 0 時を過ぎても同じ
+    expect(jstDayStart(jst0 - 1)).toBe(jst0 - 86400);
+  });
+});

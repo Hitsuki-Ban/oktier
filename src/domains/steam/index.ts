@@ -57,6 +57,9 @@ export function resetSteamCache() { rows.clear(); fallbackUsed = 0; lastCall = 0
 export const STEAM_GENRE = 'specials';
 const JST = 9 * 3600;
 
+/** 日本時間のその日の 0 時（UNIX 秒） */
+export const jstDayStart = (sec: number) => Math.floor((sec + JST) / 86400) * 86400 - JST;
+
 export const appidOf = (key: string): number | undefined => { const m = key.match(/^steam:(\d+)$/); return m ? Number(m[1]) : undefined; };
 export const storeUrl = (appid: number) => `https://store.steampowered.com/app/${appid}/`;
 
@@ -221,8 +224,9 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
       const seller: SellerBest = {
         seller: 'steam', label: 'Steam', price, points: 0, ship: 0, shipKnown: true, url: storeUrl(appid),
         listPrice: original, regularPrice: original, rating: pct, reviews: n, offersN: 1,
-        // 見た時刻は、毎時変わるとカードの行を毎回書き直すことになるので、UTC の日の始まりに丸める（Steam の出品は古さで外さない）
-        at: Math.floor((r?.at ?? now()) / 86400) * 86400
+        // 見た時刻は、毎時変わるとカードの行を毎回書き直すことになるので、日本時間の日の始まりに丸める（Steam の出品は古さで外さない）。
+        // 履歴（hist）・offers_daily の日の変わり目（日本時間の 0 時）とそろえて、全品の書き直しを 1 日 1 回にする（UTC で丸めると 2 回になる）
+        at: jstDayStart(r?.at ?? now())
       };
       return {
         sellers: [seller],
