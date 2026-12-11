@@ -997,6 +997,8 @@ async function main() {
   const today = () => new Date().toISOString().slice(0, 10); // D1 の無料枠は UTC の 0 時に戻る
   const skipped = { same: 0, marked: 0 };
   let stopped = false;
+  // 1 回分（packSql の 1 まとまり）で書いた行の多い方。最初は見込み（12/10 のゲーム版で 1 回分 170〜210 行）
+  let packMax = Number(e.D1_PACK_ROWS_GUESS ?? 250);
   const flush = async (label: string) => {
     // legacy は前のやり方（変わった行はすべて書く）
     const changes = env.REFRESH_MODE === 'priority' ? db.takeChanges({ markMaxAge: MARK_MAX_AGE }) : db.takeChanges({ keepAll: true });
@@ -1015,11 +1017,14 @@ async function main() {
       return;
     }
     // D1_STOP_MID='1'（ゲーム版）：送っている途中でも今日の上限を越えたら、残りは送らない（次の回が本番を読み直して拾う）
+    // 送る前に「上限 − 1 回分（これまでで一番多かった回分の行数）」で止める。上限を 1 回分越えないように
     const stopMid = e.D1_STOP_MID === '1';
     for (const [i, sql] of packs.entries()) {
-      if (stopMid && counter.add(today(), 0).n + n >= budget) { log(`今日の D1 書き込みが上限に達したので、残り ${packs.length - i} 回分を送らない`); stopped = true; break; }
+      if (stopMid && counter.add(today(), 0).n + n + packMax + BUDGET_PUT_ROWS >= budget) { log(`今日の D1 書き込みが上限（1 回分 ${packMax} 行の余りを残す）に達したので、残り ${packs.length - i} 回分を送らない`); stopped = true; break; }
       const res = await d1Query(cf, sql);
-      n += res.reduce((a, x) => a + (x.meta.rows_written ?? 0), 0);
+      const w = res.reduce((a, x) => a + (x.meta.rows_written ?? 0), 0);
+      packMax = Math.max(packMax, w);
+      n += w;
     }
     const put = async (key: string, value: string) => {
       const res = await d1Query(cf, 'INSERT INTO crawl_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [key, value]);
