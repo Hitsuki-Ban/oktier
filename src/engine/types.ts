@@ -47,6 +47,8 @@ export interface Collected {
   listPrice?: number;          // 参考価格
   rating?: number;
   reviews: number;
+  /** 発売日（UNIX 秒。ゲーム版：発売直後の割引に印を付けるため） */
+  released?: number;
   title?: string;
   image?: string;
   leafGenre?: string;

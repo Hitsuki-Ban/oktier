@@ -344,7 +344,8 @@ export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected,
     rating: col.rating, reviews: col.reviews, rank, sellers: col.sellers.map((s) => ({ ...s, at: Math.min(s.at ?? now, now) })), links: col.links, hist, m, listPrice,
     description: ai?.desc || col.description?.slice(0, 120), packQty: col.packQty,
     // 量が入れ物の大きさ（スーツケースの 40L など）の種類では、量あたりの価格を出さない
-    content: contentShown(col.content, { kind: ai?.kind, leaf: col.leafGenre ?? p.leaf_genre, title: p.title }) ? col.content : undefined, filled
+    content: contentShown(col.content, { kind: ai?.kind, leaf: col.leafGenre ?? p.leaf_genre, title: p.title }) ? col.content : undefined, filled,
+    released: col.released
   });
 
   return { hist, m, card, rootGenre, guard: { trustCap: cap, usualCap, listCap, offersN, solo: soloDropped } };
