@@ -84,6 +84,9 @@ const BUDGET_KEY = 'd1_writes';
  * D1 の書き込みの日ごとの数（UTC の日。D1 の無料枠は UTC の 0 時に戻る）。
  * 書き込みは書いた時点の日付に足す：日付をまたいだ回は、またいだ後の書き込みだけを新しい日に数える（前の日の分を持ち越さない）
  */
+/** BUDGET_KEY（crawl_state の 1 行）を置くと D1 が数える書き込み（行と主キーの索引） */
+export const BUDGET_PUT_ROWS = 2;
+
 export class WriteCounter {
   constructor(public day: string, public n: number) {}
   /** day の日に n 行書いた。日付が変わっていれば、その日の 0 から数え直す */
@@ -134,6 +137,8 @@ async function main() {
   }
   const counter = WriteCounter.fromStored((db.db.prepare('SELECT value FROM crawl_state WHERE key = ?').get(BUDGET_KEY) as { value: string } | undefined)?.value, new Date().toISOString().slice(0, 10));
   const used = counter.n;
+  // LocalD1 を通さず本番に直接書いた行（OpenAI の枠の予約・確定など）。flush で今日の数に足す
+  let direct = 0;
   log(`今日（UTC）の D1 書き込み: ${used} / ${budget} 行`);
   // 戻すときの印（D1 Time Travel の bookmark）。この回が書き始める前の時点
   // bookmark は時点の印で秘密ではないが、長い英数字なので log の伏せ字に当たる。形を確かめてからそのまま出す
@@ -188,7 +193,12 @@ async function main() {
     // 格上げのモデル（空なら作り直さない）。Actions の env で上書きできる
     OPENAI_MODEL_HARD: over('OPENAI_MODEL_HARD'),
     // OpenAI の枠は LocalD1 でなく本番 D1 に直接予約・確定する（並列の巡回・Worker と同じ枠を見る）。dry でも OpenAI は本当に呼ぶので同じ
-    AI_BUDGET_DB: { query: async (sql: string, params: unknown[]) => (await d1Query(cf, sql, params))[0]?.results ?? [] },
+    // ここで書いた行（ai_budget・ai_usage・ai_reconcile）も今日の D1 書き込みに数える（LocalD1 を通らないので、次の flush でまとめて足す）
+    AI_BUDGET_DB: { query: async (sql: string, params: unknown[]) => {
+      const res = await d1Query(cf, sql, params);
+      direct += res.reduce((a, x) => a + (x.meta.rows_written ?? 0), 0);
+      return res[0]?.results ?? [];
+    } },
     KEEPA_API_KEY: e.KEEPA_API_KEY || undefined,
     // AI 補足を作り直す品（crawl.yml の入力 reenrich_ids）
     REENRICH_IDS: e.REENRICH_IDS || undefined
@@ -1016,10 +1026,15 @@ async function main() {
       n += res.reduce((a, x) => a + (x.meta.rows_written ?? 0), 0);
     };
     if (newMarks.size) await put(MARKS_KEY, JSON.stringify(Object.fromEntries(marks)));
-    written += n;
-    const c = counter.add(today(), n);
+    n += direct; direct = 0;
+    // 下の BUDGET_KEY の書き込み（crawl_state の 1 行と主キーの索引で 2 行）も先に数えておく。数えずに置くと、毎回の分が実測より少なくなる
+    const c = counter.add(today(), n + BUDGET_PUT_ROWS);
     if (c.rolled) log(`UTC の日付が変わったので、ここからの書き込みは ${c.day} に数える`);
+    const before = n;
     await put(BUDGET_KEY, JSON.stringify({ day: c.day, n: c.n }));
+    // 見込みと違ったら、その差を次の回に持ち越す
+    direct += (n - before) - BUDGET_PUT_ROWS;
+    written += n;
     // 本番と違った列（書き込みが増えた原因を見るための一時的な記録。この回の累計）
     log(`違った列（累計）: ${JSON.stringify(Object.entries(db.diffs).sort((x, y) => y[1] - x[1]).slice(0, 40))}`);
     log(`書き戻し（${label}）: ${changes.length} 行 ${JSON.stringify(byTable)}${skip} → D1 書き込み ${n} 行（今日 ${c.n} 行）`);
