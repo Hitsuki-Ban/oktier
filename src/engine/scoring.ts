@@ -51,6 +51,8 @@ export interface ScoringConfig {
   /** この振れ幅（普段価格比）より値動きが小さい品目は「過去の中での位置」を軽く扱う */
   flatSpread: number;
   labels: { old: string; new: string };
+  /** ドメインが Tier の決め方を丸ごと持つとき（ゲーム版）。無ければ下の finalize の決め方 */
+  rank?: (items: Scored[], cfg: ScoringConfig) => Map<number, Final>;
 }
 
 export const DEFAULT_SCORING: ScoringConfig = {
@@ -358,6 +360,8 @@ export function reasonOf(m: Metrics, ser: Series, tier: Tier, reviews: number, c
 }
 
 export interface Scored {
+  /** カードの JSON（ドメインの rank が評価・発売日などを読む。無くてもよい） */
+  card?: string;
   id: number; genre: string; m: Metrics; ser: Series; reviews: number;
   /** 実体のない物（サービス・回線・チャージ・ギフト券など） */
   virtual?: boolean;
@@ -578,6 +582,8 @@ export interface Final {
   weak?: WeakKind;
   /** 十分な履歴（Amazon だけでも S・A の候補にした） */
   strong?: boolean;
+  /** ゲーム版：発売直後の割引（S・A に入れず、印を付ける） */
+  launch?: boolean;
 }
 
 export type WeakKind = 'spread' | 'marketSolo' | 'marketFar' | 'amzThin';
@@ -623,6 +629,7 @@ export function shortReason(reason: string): string {
 
 /** 同じジャンルの中での位置（同類比 V）を足して、総合スコアと Tier を決める */
 export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING): Map<number, Final> {
+  if (cfg.rank) return cfg.rank(items, cfg);
   const byGenre = new Map<string, number[]>();
   const base = (s: Scored) => 0.5 * s.m.D + 0.5 * s.m.Q;
   // 最安の記録はお得 D に足す（総合点と同類比 V に効く）。Tier の足切りと理由文は加点前の D で見る

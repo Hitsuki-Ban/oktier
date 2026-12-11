@@ -4,6 +4,7 @@
 // 検索に出てこなかった品（セールが終わった品など）だけ、appdetails（price_overview）と appreviews（query_summary）で取る。
 import { ApiError, getJson, SkipError, sleep } from '../../lib/http';
 import type { Candidate, Collected, Domain, SellerBest } from '../../engine/types';
+import { rankGames } from './scoring';
 import { appdetailsUrl, parseSearchHtml, reviewsUrl, searchUrl, type PriceOverview, type ReviewSummary, type SearchRow } from './api';
 
 export interface SteamConfig {
@@ -173,7 +174,7 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
     genres: [{ id: STEAM_GENRE, name: 'セール中', broad: true }],
     canDiscover: true,
     canCollect: true,
-    scoring: { quality: { priorMean: 75, priorWeight: 200, floor: 60, span: 35 } },
+    scoring: { quality: { priorMean: 75, priorWeight: 200, floor: 60, span: 35 }, rank: (items, cfg) => rankGames(items, cfg) },
 
     async discover(genreId: string): Promise<Candidate[]> {
       if (genreId !== STEAM_GENRE) return [];
@@ -232,6 +233,7 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
         title,
         image: headerOf(appid, r?.img),
         rootGenre: 'ゲーム',
+        released: releasedAt(r?.released),
         periods: []
       };
     },

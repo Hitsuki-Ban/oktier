@@ -34,6 +34,7 @@ export interface Card {
   ub?: { how: string; n: number; from?: number; to?: number; kp?: number };  // 普段の価格の出し方（kp = うち Amazon の価格履歴（Keepa）で補った日数）
   q?: number;           // 比べている出品が何個分か（2 以上のときだけ。カードに 1 個あたりの価格を出す）
   ct?: { n: number; u: string };   // 出品 1 つの中身の量（カードに 100ml あたりなどの価格を出す）
+  rel?: number;         // 発売日（UNIX 秒。ゲーム版だけ）
 }
 
 /** 間引いた価格推移の点の日付（最初の日と、そこからの日数） */
@@ -49,6 +50,7 @@ export function makeCard(p: {
   hist: [number, number][]; m: Metrics; listPrice?: number; description?: string; packQty?: number; content?: { n: number; u: string };
   /** 売り手の過去の価格（Keepa など）から埋めた日（日インデックス） */
   filled?: Set<number>;
+  released?: number;
 }): Card {
   const pts = p.hist.map(([, v]) => v);
   const step = Math.max(1, Math.ceil(pts.length / 40));
@@ -78,7 +80,8 @@ export function makeCard(p: {
     shown: p.m.shown !== undefined ? Math.round(p.m.shown * 100) : undefined,
     desc: p.description,
     q: p.packQty && p.packQty > 1 ? p.packQty : undefined,
-    ct: p.content
+    ct: p.content,
+    rel: p.released
   };
 }
 
@@ -299,7 +302,7 @@ export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: 
 } = {}): string {
   const parsed = dedupeRows(mergeVariants(rows)).rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics, packOdd: r.packOdd ?? packOddOf(r.card, r.ai) }));
   const fin = finalize(parsed.map((r) => ({
-    id: r.id, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly, amzStale: r.amzStale, packOdd: r.packOdd, sizeOdd: r.sizeOdd, sizeUnseen: r.sizeUnseen
+    id: r.id, card: r.card, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly, amzStale: r.amzStale, packOdd: r.packOdd, sizeOdd: r.sizeOdd, sizeUnseen: r.sizeUnseen
   })), opts.scoring ?? DEFAULT_SCORING);
   const items = parsed.map((r) => ({ ...r, ...fin.get(r.id)! }));
   opts.onPriority?.(priorityLists(items, updatedAt));
@@ -311,7 +314,7 @@ export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: 
       const code = opts.codes ? opts.codes(x, pc) : { top: '', card: pc };
       const card = code.card;
       parts.push(
-        `{"t":"${t}","s":${Math.round(x.S)},"why":${JSON.stringify(x.reason)},"w":${JSON.stringify(x.short)}${code.top},"ax":[${ax}],"ser":${JSON.stringify(x.ser)},"v":${x.votes},"vr":${x.virtual ? 1 : 0},"c":${card},"ai":${x.ai ?? 'null'}}`
+        `{"t":"${t}","s":${Math.round(x.S)},"why":${JSON.stringify(x.reason)},"w":${JSON.stringify(x.short)}${code.top},"ax":[${ax}],"ser":${JSON.stringify(x.ser)},"v":${x.votes},"vr":${x.virtual ? 1 : 0}${x.launch ? ',"ln":1' : ''},"c":${card},"ai":${x.ai ?? 'null'}}`
       );
     }
   }

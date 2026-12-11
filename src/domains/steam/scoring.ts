@@ -1,0 +1,59 @@
+// ゲーム版の Tier の決め方（Steam の割引は本物として扱うので、買いアリの「怪しい割引」の検査は使わない）。
+// 調整は GAME_TIER の数字だけを変える（12/14〜16 に本番の分布を見て決める）
+import type { Final, Scored, ScoringConfig, Tier } from '../../engine/scoring';
+
+export const GAME_TIER = {
+  /** S：好評率・レビュー数の下限 */
+  sRating: 80, sReviews: 500,
+  /** S：自前の記録が無いうち（記録の日数が recordMinDays 未満）は、割引がこれ以上 */
+  sNoRecordDiscount: 75,
+  /** 自前の記録を「記録」とみなす日数（これより短い間は sNoRecordDiscount で見る） */
+  recordMinDays: 30,
+  /** A：好評率・レビュー数・割引の下限 */
+  aRating: 70, aReviews: 100, aDiscount: 50,
+  /** アリ？：大きな割引（これ以上）なのに、評価が「賛否両論」以下（aliRating 未満）か、レビューが少ない（aliReviews 未満） */
+  aliDiscount: 50, aliRating: 70, aliReviews: 100,
+  /** 発売記念：発売からこの日数以内で、割引がこれ以下 */
+  launchDays: 30, launchMaxDiscount: 40
+} as const;
+
+export const LAUNCH_REASON = '発売直後の割引';
+
+interface GameCard { r?: number; rc?: number; list?: number; sh?: { p: number }[]; rel?: number; shown?: number }
+
+/** 1 本の Tier（アリ？ は B に入れる。画面の表記はゲーム版の側で変える） */
+export function gameTier(x: { rating?: number; reviews: number; discount: number; atRecord: boolean; histDays: number; launch: boolean }, c = GAME_TIER): { tier: Tier; reason: string } {
+  const rating = x.rating ?? 0;
+  if (x.launch) return { tier: 'C', reason: LAUNCH_REASON };
+  const recordOk = x.histDays >= c.recordMinDays ? x.atRecord : x.discount >= c.sNoRecordDiscount;
+  if (rating >= c.sRating && x.reviews >= c.sReviews && x.discount > 0 && recordOk) {
+    return { tier: 'S', reason: x.histDays >= c.recordMinDays ? '高評価で、記録の最安' : '高評価で、大きな割引' };
+  }
+  if (rating >= c.aRating && x.reviews >= c.aReviews && x.discount >= c.aDiscount) return { tier: 'A', reason: '評価が良く、半額以上' };
+  if (x.discount >= c.aliDiscount && (rating < c.aliRating || x.reviews < c.aliReviews)) {
+    return { tier: 'B', reason: x.reviews < c.aliReviews ? '大きな割引・レビューが少ない' : '大きな割引・評価が割れている' };
+  }
+  return { tier: 'C', reason: '割引が小さめ' };
+}
+
+/** 発売からの日数が launchDays 以内で、割引が launchMaxDiscount 以下か */
+export function isLaunchDiscount(released: number | undefined, now: number, discount: number, c = GAME_TIER): boolean {
+  return released !== undefined && now - released <= c.launchDays * 86400 && now >= released && discount > 0 && discount <= c.launchMaxDiscount;
+}
+
+/** ScoringConfig.rank に渡す。並びの点 S は 割引と好評率の平均 */
+export function rankGames(items: Scored[], _cfg?: ScoringConfig, now = Math.floor(Date.now() / 1000)): Map<number, Final> {
+  const out = new Map<number, Final>();
+  for (const it of items) {
+    const card = (it.card ? JSON.parse(it.card) : {}) as GameCard;
+    const price = card.sh?.[0]?.p ?? 0;
+    const list = card.list ?? 0;
+    const discount = list > 0 && price > 0 && price < list ? Math.round((1 - price / list) * 100) : 0;
+    const launch = isLaunchDiscount(card.rel, now, discount);
+    const atRecord = price > 0 && it.m.low > 0 && price <= it.m.low;
+    const { tier, reason } = gameTier({ rating: card.r, reviews: card.rc ?? it.reviews, discount, atRecord, histDays: it.m.histDays, launch });
+    const S = (discount + (card.r ?? 0)) / 2;
+    out.set(it.id, { V: 50, S, D: discount, tier, reason, short: reason, ...(launch ? { launch: true } : {}) });
+  }
+  return out;
+}
