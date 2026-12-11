@@ -98,6 +98,11 @@ export const UI_EN: Ui = {
 
   'card.trap': 'TRAP',
   'card.new': 'NEW',
+  'game.tier_b_name': 'Worth a look?',
+  'game.tier_b': 'Deep discount, check the reviews',
+  'game.launch': 'Launch sale',
+  'game.reviews': '{r}% positive · {n}',
+  'game.rating': '{r}% positive ({n} reviews)',
   'card.go': 'View {name} at {shop} (new tab)',
   'card.kind': '{kind} (filter by {cat})',
   'card.price': '{price} at {shop}',
@@ -325,6 +330,11 @@ export const UI_ZH: Ui = {
 
   'card.trap': 'TRAP',
   'card.new': 'NEW',
+  'game.tier_b_name': '可以考虑？',
+  'game.tier_b': '折扣大，评价需留意',
+  'game.launch': '首发特惠',
+  'game.reviews': '好评 {r}% · {n}条',
+  'game.rating': '好评率 {r}%（{n}条评测）',
   'card.go': '在{shop}查看{name}（新标签页）',
   'card.kind': '{kind}（按{cat}筛选）',
   'card.price': '{shop} {price}',

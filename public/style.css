@@ -495,3 +495,7 @@ dd .wq{margin-left:4px;padding:1px 5px;border:1px solid #B8B2A3;border-radius:50
 .wk .tip,.wq .tip{display:none;position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:5;pointer-events:none;padding:6px 8px;border-radius:6px;background:var(--ink);color:#fff;font-size:12px;font-weight:500;line-height:1.4;text-align:left;white-space:normal}
 .wk[aria-expanded=true] .tip,.wq[aria-expanded=true] .tip{display:block}
 @media (hover:hover){.off.wk:hover .tip,dd .wq:hover .tip{display:block}}
+/* ゲーム版（Worker が html に data-site="games" を付ける）：Steam のヘッダー画像（460×215）を切らずに出す・好評率の行 */
+html[data-site="games"] .ph{aspect-ratio:460/215}
+html[data-site="games"] .ph img{object-fit:cover}
+html[data-site="games"] .gv{margin:2px 0 0;font-size:12px;color:var(--sub)}

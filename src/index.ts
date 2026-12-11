@@ -127,17 +127,26 @@ const BRAND = '買いアリRANKING';
  *  - NOINDEX='1'：全応答に X-Robots-Tag: noindex
  *  - SITE_NAME：HTML の <title>・og:site_name・og:title・ロゴの alt を差し替える
  */
-export function finish(res: Response, env: Pick<Env, 'SITE_NAME' | 'NOINDEX'>): Response {
-  if (env.NOINDEX !== '1' && !env.SITE_NAME) return res;
+/** ゲーム版のフッター（Valve・Steam との関係を思わせる書き方をしない） */
+const GAMES_FOOT = '<p>Steam のデータを使った非公式のまとめです。</p><p>価格・割引・評価は更新時点のもの。買う前に Steam のストアで確かめてください。</p>';
+
+export function finish(res: Response, env: Pick<Env, 'SITE_NAME' | 'NOINDEX' | 'DOMAIN'>): Response {
+  if (env.NOINDEX !== '1' && !env.SITE_NAME && env.DOMAIN !== 'steam') return res;
   let out = new Response(res.body, res);
   if (env.NOINDEX === '1') out.headers.set('X-Robots-Tag', 'noindex, nofollow');
   const name = env.SITE_NAME;
-  if (name && name !== BRAND && (out.headers.get('Content-Type') ?? '').includes('text/html') && typeof HTMLRewriter !== 'undefined') {
-    out = new HTMLRewriter()
+  const games = env.DOMAIN === 'steam';
+  if (((name && name !== BRAND) || games) && (out.headers.get('Content-Type') ?? '').includes('text/html') && typeof HTMLRewriter !== 'undefined') {
+    let rw = new HTMLRewriter();
+    // ゲーム版：画面の印（app.js が見る）・日本語だけ（言語の切り替えを外す）・フッター
+    if (games) rw = rw.on('html', { element: (e) => { e.setAttribute('data-site', 'games'); e.setAttribute('lang', 'ja'); } })
+      .on('label.lg', { element: (e) => { e.remove(); } })
+      .on('footer.foot', { element: (e) => { e.setInnerContent(GAMES_FOOT, { html: true }); } });
+    if (name && name !== BRAND) rw = rw
       .on('title', { element: (e) => { e.setInnerContent(name); } })
       .on('meta[property="og:site_name"], meta[property="og:title"], meta[property="og:image:alt"]', { element: (e) => { e.setAttribute('content', name); } })
-      .on(`img[alt="${BRAND}"]`, { element: (e) => { e.setAttribute('alt', name); } })
-      .transform(out);
+      .on(`img[alt="${BRAND}"]`, { element: (e) => { e.setAttribute('alt', name); } });
+    out = rw.transform(out);
   }
   return out;
 }
