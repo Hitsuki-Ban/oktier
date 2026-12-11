@@ -84,6 +84,8 @@ jobs:
           CRAWL_BUILD_LIMIT: '20000'
           # D1 の無料枠（アカウントで 1 日 10 万行）をゲーム版（15,000）と分ける。買いアリは当面 66,000 まで（数えた値が実測より約 5% 少ないため。直したら 70,000 に戻す）
           D1_WRITES_PER_DAY: '66000'
+          # セールの開始日（UTC）だけの上限。書いた日を過ぎれば D1_WRITES_PER_DAY に戻る（ゲーム版の 35,000 と合わせて 85,000。アカウントの 10 万行の中）
+          D1_WRITES_BY_DAY: '2026-12-17=50000'
           D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
           KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

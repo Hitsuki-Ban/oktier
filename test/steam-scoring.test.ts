@@ -69,3 +69,17 @@ describe('Steam の見た時刻の丸め', () => {
     expect(jstDayStart(jst0 - 1)).toBe(jst0 - 86400);
   });
 });
+
+import { d1BudgetOf } from '../src/node/crawl';
+describe('D1 書き込みの上限（日付で切り替え）', () => {
+  it('書いた日だけその値、ほかの日は普段の値', () => {
+    const by = '2026-12-17=50000';
+    expect(d1BudgetOf('66000', by, '2026-12-16')).toBe(66000);
+    expect(d1BudgetOf('66000', by, '2026-12-17')).toBe(50000);
+    expect(d1BudgetOf('70000', by, '2026-12-18')).toBe(70000);
+    expect(d1BudgetOf('15000', '2026-12-17=35000, 2026-12-24 = 20000', '2026-12-24')).toBe(20000);
+    expect(d1BudgetOf('15000', '', '2026-12-17')).toBe(15000);
+    expect(d1BudgetOf('15000', '2026-12-17=abc', '2026-12-17')).toBe(15000);
+    expect(d1BudgetOf(undefined, undefined, '2026-12-17')).toBe(85000);
+  });
+});
