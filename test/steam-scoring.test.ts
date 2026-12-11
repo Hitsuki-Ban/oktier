@@ -5,7 +5,7 @@ import { createSteamDomain } from '../src/domains/steam';
 
 const base = { reviews: 1000, discount: 80, atRecord: false, histDays: 0, launch: false };
 const NOW = 1_800_000_000;
-const m = (low: number, histDays: number) => ({ low, histDays, real: 0, D: 0, Q: 0, P: 0, usual: 1000, usualSrc: 'history', high: 1000, trap: null, trend: '' }) as unknown as Metrics;
+const m = (low: number, histDays: number, pct?: number) => ({ low, histDays, pct, real: 0, D: 0, Q: 0, P: 0, usual: 1000, usualSrc: 'history', high: 1000, trap: null, trend: '' }) as unknown as Metrics;
 const item = (id: number, card: object, mm = m(1, 0)): Scored => ({ id, genre: 'ゲーム', m: mm, ser: null, reviews: 0, card: JSON.stringify(card) });
 
 describe('ゲーム版の Tier', () => {
@@ -40,12 +40,17 @@ describe('ゲーム版の Tier', () => {
     const fin = rankGames([
       item(1, { r: 92, rc: 5000, list: 4000, sh: [{ p: 800 }] }),                       // 80% → S
       item(2, { r: 92, rc: 5000, list: 4000, sh: [{ p: 3000 }], rel: NOW - 5 * 86400 }), // 25%・発売 5 日 → 印
-      item(3, { r: 88, rc: 900, list: 2000, sh: [{ p: 1400 }] }, m(1400, 40)),           // 30%・記録の最安 → S
+      item(3, { r: 88, rc: 900, list: 2000, sh: [{ p: 1400 }] }, m(1400, 40, 0)),        // 30%・過去に今より安い日が無い → S
       item(4, { r: 55, rc: 300, list: 2000, sh: [{ p: 600 }] })                          // 70%・賛否両論 → アリ？
     ], undefined, NOW);
     expect([1, 2, 3, 4].map((i) => fin.get(i)!.tier)).toEqual(['S', 'C', 'S', 'B']);
     expect(fin.get(2)!.launch).toBe(true);
     expect(fin.get(1)!.launch).toBeUndefined();
+  });
+  it('記録の最安は今日を除いて比べる（m.low は今日を含むので、それだけでは S にしない）', () => {
+    const c = { r: 92, rc: 5000, list: 2000, sh: [{ p: 1000 }] }; // 50%
+    const fin = rankGames([item(1, c, m(1000, 40, 20)), item(2, c, m(1000, 40, 0)), item(3, c, m(1000, 40))], undefined, NOW);
+    expect([1, 2, 3].map((i) => fin.get(i)!.tier)).toEqual(['A', 'S', 'A']);
   });
   it('Steam ドメインの設定を通すと finalize がゲーム版の決め方になる', () => {
     const cfg = scoringConfig(createSteamDomain().scoring);

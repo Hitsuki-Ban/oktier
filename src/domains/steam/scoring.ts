@@ -50,7 +50,8 @@ export function rankGames(items: Scored[], _cfg?: ScoringConfig, now = Math.floo
     const list = card.list ?? 0;
     const discount = list > 0 && price > 0 && price < list ? Math.round((1 - price / list) * 100) : 0;
     const launch = isLaunchDiscount(card.rel, now, discount);
-    const atRecord = price > 0 && it.m.low > 0 && price <= it.m.low;
+    // 記録の最安：今日を除いた直近 180 日の値段に、今より安い日が無い（pct＝今より安い日の割合。m.low は今日を含むので使わない）
+    const atRecord = price > 0 && it.m.pct === 0;
     const { tier, reason } = gameTier({ rating: card.r, reviews: card.rc ?? it.reviews, discount, atRecord, histDays: it.m.histDays, launch });
     const S = (discount + (card.r ?? 0)) / 2;
     out.set(it.id, { V: 50, S, D: discount, tier, reason, short: reason, ...(launch ? { launch: true } : {}) });
