@@ -42,6 +42,13 @@ describe('offers_daily を変わった日だけ書く', () => {
     await refresh(env(db), dom(1000, 'changes'), 1);
     expect(days(db)).toEqual([{ day: yday, price: 1000 }, { day: today, price: 1000 }]);
   });
+  it('今日の行があっても、評価・レビュー数だけの違いなら書き直さない', async () => {
+    const db = setup(1000);
+    await refresh(env(db), dom(800, 'changes'), 1);
+    db.db.prepare("UPDATE offers_daily SET reviews = 490 WHERE day = ?").run(today);
+    await refresh(env(db), dom(800, 'changes'), 1);
+    expect((db.db.prepare('SELECT reviews FROM offers_daily WHERE day = ?').get(today) as { reviews: number }).reviews).toBe(490);
+  });
   it('既定（買いアリ）は同じでも毎日書く', async () => {
     const db = setup(1000);
     await refresh(env(db), dom(1000), 1);

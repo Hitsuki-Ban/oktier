@@ -395,7 +395,7 @@ export async function refresh(env: Env, d: Domain, productId: number) {
       'UPDATE products SET last_refresh = ?, hist = ?, metrics = ?, card = ?, image = COALESCE(?, image), root_genre = ?, leaf_genre = COALESCE(?, leaf_genre), detail = COALESCE(?, detail), asin = COALESCE(?, asin), long = COALESCE(?, long), parent_asin = COALESCE(?, parent_asin) WHERE id = ?'
     ).bind(now, JSON.stringify(hist), JSON.stringify(m), JSON.stringify(card), col.image ?? null, rootGenre, col.leafGenre ?? null, col.detail && Object.keys(col.detail).length ? JSON.stringify(col.detail) : null, col.asin ?? null, col.long ? JSON.stringify(col.long) : null, col.parentAsin ?? null, p.id)
   ];
-  // 'changes'：売り手ごとの直近の行（今日の行があればそれ）と比べ、今日の行が無く中身が同じなら書かない
+  // 'changes'：売り手ごとの直近の行（今日の行があればそれ）と比べ、中身（評価・レビュー数を除く）が同じなら書かない
   const prev = new Map<string, Record<string, unknown>>();
   if (d.offersDaily === 'changes') {
     const { results } = await env.DB.prepare(
@@ -405,7 +405,8 @@ export async function refresh(env: Env, d: Domain, productId: number) {
   }
   for (const s of col.sellers) {
     const last = prev.get(s.seller);
-    if (last && last.day !== day && sameOffer(last, s, col.marketMedian)) continue;
+    // 前の日の行と同じなら今日の行を立てない。今日の行があっても、評価・レビュー数の揺れだけなら書き直さない（値段などが変われば書く）
+    if (last && sameOffer(last, s, col.marketMedian)) continue;
     stmts.push(env.DB.prepare(
       `INSERT OR REPLACE INTO offers_daily (product_id, day, seller, price, points, ship, ship_known, list_price, regular_price, url, rating, reviews, offers_n, market_median)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
