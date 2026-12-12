@@ -105,7 +105,7 @@ export class LocalD1 {
   lastTake: { same: number; marks: Map<number, number> } = { same: 0, marks: new Map() };
   /** 本番と違った行の、違った列（JSON の列は違ったキー）の数（書き込みが増えた原因を見る） */
   diffs: Record<string, number> = {};
-  takeChanges(opts: { markMaxAge?: number; keepAll?: boolean } = {}): { table: string; sql: string }[] {
+  takeChanges(opts: { markMaxAge?: number; keepAll?: boolean; soft?: SoftKeys } = {}): { table: string; sql: string }[] {
     const out: { table: string; sql: string }[] = [];
     const marks = new Map<number, number>();
     let same = 0;
@@ -120,7 +120,8 @@ export class LocalD1 {
       if (prev) diffNote(this.diffs, tbl, prev, r);
       // 取り直しの時刻だけ（と、表示に使わない長期の要約の中身だけ）が変わった行は書かず、時刻を印に残す。
       // long の中央値・near・月ごとの最安だけの変化は、値段が変わって行を書くときについでに入る
-      if (prev && tbl === 'products' && opts.markMaxAge && sameRow(prev, r, ['last_refresh', 'long']) && longShownSame(prev.long, r.long)
+      // soft（ゲーム版だけが渡す）：JSON の列の中の、小さく揺れるキー（評価・レビュー数など）だけの変化も同じ扱い。次に行を書くとき（1 日 1 回の全書き直し）についでに入る
+      if (prev && tbl === 'products' && opts.markMaxAge && sameRow(softOf(prev, opts.soft), softOf(r, opts.soft), ['last_refresh', 'long']) && longShownSame(prev.long, r.long)
           && Number(r.last_refresh) - Number(prev.last_refresh) < opts.markMaxAge) {
         marks.set(Number(r.id), Number(r.last_refresh));
         continue;
@@ -131,6 +132,24 @@ export class LocalD1 {
     this.lastTake = { same, marks };
     return out;
   }
+}
+
+/** JSON の列（列名 → 比べないキー）。例 { card: ['r', 'rc'], metrics: ['Q', 'P'] } */
+export type SoftKeys = Record<string, string[]>;
+/** 行の JSON の列から soft のキーを外した写し（soft が無ければそのまま） */
+export function softOf(r: Record<string, unknown>, soft?: SoftKeys): Record<string, unknown> {
+  if (!soft) return r;
+  const out = { ...r };
+  for (const [col, keys] of Object.entries(soft)) {
+    const v = r[col];
+    if (typeof v !== 'string' || !v.startsWith('{')) continue;
+    try {
+      const o = JSON.parse(v) as Record<string, unknown>;
+      for (const k of keys) delete o[k];
+      out[col] = JSON.stringify(o);
+    } catch { /* 読めなければそのまま比べる */ }
+  }
+  return out;
 }
 
 /** 2 つの行の中身が同じか（skip の列は比べない） */
