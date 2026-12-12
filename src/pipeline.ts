@@ -352,9 +352,10 @@ export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected,
 }
 
 /** offers_daily の前の行と、今日書く中身が同じか（'changes' のときに書かない判定） */
+// 評価・レビュー数は比べない（日中に小さく揺れるので、それだけでは書かない。値段などが変わった日に一緒に入る）
 export function sameOffer(r: Record<string, unknown>, s: SellerBest, marketMedian: number | undefined): boolean {
-  const v = [s.price, s.points, s.ship, s.shipKnown ? 1 : 0, s.listPrice ?? null, s.regularPrice ?? null, s.url, s.rating ?? null, s.reviews ?? null, s.offersN, marketMedian ?? null];
-  const w = [r.price, r.points, r.ship, r.ship_known, r.list_price, r.regular_price, r.url, r.rating, r.reviews, r.offers_n, r.market_median];
+  const v = [s.price, s.points, s.ship, s.shipKnown ? 1 : 0, s.listPrice ?? null, s.regularPrice ?? null, s.url, s.offersN, marketMedian ?? null];
+  const w = [r.price, r.points, r.ship, r.ship_known, r.list_price, r.regular_price, r.url, r.offers_n, r.market_median];
   return v.every((x, i) => (x ?? null) === (w[i] ?? null));
 }
 

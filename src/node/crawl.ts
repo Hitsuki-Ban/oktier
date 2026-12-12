@@ -117,6 +117,8 @@ export class WriteCounter {
 const MARKS_KEY = 'refresh_marks';
 /** 本番の last_refresh がこれより古くなったら、値段が変わらなくても商品の行を書く（Worker 側の「3 日以内」の判定がずれないように） */
 const MARK_MAX_AGE = 86400;
+/** ゲーム版：日中の評価の小さな揺れ（好評率・レビュー数と、それから決まる Q・P）だけでは商品の行を書き直さない。日本時間の日替わりの全書き直しでまとめて入る */
+const STEAM_SOFT = { card: ['r', 'rc'], metrics: ['Q', 'P'] };
 
 async function main() {
   const e = process.env;
@@ -1015,7 +1017,7 @@ async function main() {
   let packMax = Number(e.D1_PACK_ROWS_GUESS ?? 250);
   const flush = async (label: string) => {
     // legacy は前のやり方（変わった行はすべて書く）
-    const changes = env.REFRESH_MODE === 'priority' ? db.takeChanges({ markMaxAge: MARK_MAX_AGE }) : db.takeChanges({ keepAll: true });
+    const changes = env.REFRESH_MODE === 'priority' ? db.takeChanges({ markMaxAge: MARK_MAX_AGE, soft: (env as Env).DOMAIN === 'steam' ? STEAM_SOFT : undefined }) : db.takeChanges({ keepAll: true });
     const { same, marks: newMarks } = db.lastTake;
     skipped.same += same; skipped.marked += newMarks.size;
     for (const [id, t] of newMarks) marks.set(id, t);
