@@ -11,13 +11,13 @@ import { num } from './env';
 function steamTrustStore(env: Env) {
   return {
     load: async () => JSON.parse((await env.DB.prepare("SELECT value FROM crawl_state WHERE key = 'steam_trust'").first<{ value: string }>())?.value ?? '{}'),
-    save: async (m: Record<string, [number, number]>) => { await env.DB.prepare("INSERT INTO crawl_state (key, value) VALUES ('steam_trust', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(m)).run(); }
+    save: async (m: Record<string, number[]>) => { await env.DB.prepare("INSERT INTO crawl_state (key, value) VALUES ('steam_trust', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(m)).run(); }
   };
 }
 
 export function domainFrom(env: Env): Domain {
   // ゲーム版（wrangler の [env.games]・crawl-games.yml）：Steam だけ。AI 補足なし
-  if (env.DOMAIN === 'steam') return createSteamDomain({ maxGames: num(env.STEAM_MAX_GAMES, 3000), minReviews: num(env.STEAM_MIN_REVIEWS, 100), gapMs: num(env.STEAM_GAP_MS, 1500), trustStore: steamTrustStore(env), trustPerRun: num(env.STEAM_TRUST_PER_RUN, 60), log: (s) => console.log(s) });
+  if (env.DOMAIN === 'steam') return createSteamDomain({ maxGames: num(env.STEAM_MAX_GAMES, 3000), minReviews: num(env.STEAM_MIN_REVIEWS, 100), gapMs: num(env.STEAM_GAP_MS, 1500), trustStore: steamTrustStore(env), trustPerRun: num(env.STEAM_TRUST_PER_RUN, 40), log: (s) => console.log(s) });
   return createShoppingDomain({
     rakutenAppId: env.RAKUTEN_APP_ID,
     rakutenAccessKey: env.RAKUTEN_ACCESS_KEY,

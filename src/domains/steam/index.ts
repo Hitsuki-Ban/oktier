@@ -52,7 +52,8 @@ let lastCall = 0;
 /** レビューの付き方の確かめ（この回に読んだ結果と、新しく確かめた本数） */
 let trustMap: TrustMap | undefined;
 let trustLoading: Promise<TrustMap> | undefined;
-let trustUsed = 0;
+let trustDirty = false;
+let trustQueueRun = false;
 /**
  * 評価数を、画面に出す細かさに丸める（毎時の小さな増え方で D1 の行を書き直さない）。
  * 100 未満はそのまま、100〜999 は 10 単位、1000 以上は上 2 桁
@@ -64,7 +65,7 @@ export function roundReviews(n: number | undefined): number | undefined {
   return Math.round(n / unit) * unit;
 }
 /** テスト用：覚えた行と個別取得の回数を消す */
-export function resetSteamCache() { rows.clear(); fallbackUsed = 0; lastCall = 0; scanning = undefined; scanAt = 0; throttled = false; scanComplete = false; trustMap = undefined; trustLoading = undefined; trustUsed = 0; trustBlocked = false; trustWaited = false; }
+export function resetSteamCache() { rows.clear(); fallbackUsed = 0; lastCall = 0; scanning = undefined; scanAt = 0; throttled = false; scanComplete = false; trustMap = undefined; trustLoading = undefined; trustDirty = false; trustQueueRun = false; trustBlocked = false; trustWaited = false; }
 
 export const STEAM_GENRE = 'specials';
 const JST = 9 * 3600;
@@ -171,11 +172,7 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
   }
 
   /**
-   * レビューの付き方の気になる点の数（0〜2）。確かめて 7 日以内ならその結果。古い・まだなら、この回の本数の内で確かめる。
-   * 確かめられないとき（本数の上限・呼びすぎ・失敗）は前の結果（無ければ 0）で続ける（価格の取り直しは止めない）
-   */
-  /**
-   * 確かめ用の呼び出し。検索をなめた直後は 429 になりやすいので、この回で 1 度だけ待って（backoffMs）やり直す。
+   * 確かめ用の呼び出し。429 なら、この回で 1 度だけ待って（backoffMs）やり直す。
    * 待ったあとも 429 ならこの回はもう確かめない。価格の取り直し（throttled）には響かせない
    */
   async function trustJson(url: string): Promise<{ query_summary?: ReviewSummary }> {
@@ -195,31 +192,53 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
     }
   }
 
-  async function trustOf(appid: number): Promise<number> {
+  async function loadTrust(): Promise<TrustMap | undefined> {
     const store = c.trustStore;
-    if (!store) return 0;
+    if (!store) return undefined;
     if (!trustMap) {
       trustLoading ??= store.load().catch(() => ({}) as TrustMap);
       trustMap = await trustLoading;
     }
-    const today = Math.floor((now() + JST) / 86400);
-    const prev = trustMap[String(appid)];
-    if (prev && today - prev[1] < TRUST.recheckDays) return prev[0];
-    if (throttled || trustBlocked || trustUsed >= (c.trustPerRun ?? 60)) return prev?.[0] ?? 0;
-    trustUsed++;
-    try {
-      const steam = (await trustJson(reviewsByPurchaseUrl(appid, 'steam'))).query_summary;
-      const key = (await trustJson(reviewsByPurchaseUrl(appid, 'non_steam_purchase'))).query_summary;
-      steamUsage.trust++;
-      const n = keyGapSignals(steam, key);
-      if (n) steamUsage.trustFlagged++;
-      trustMap[String(appid)] = [n, today];
-      await store.save(trustMap);
-      return n;
-    } catch {
-      steamUsage.trustFailed++;
-      return prev?.[0] ?? 0;
+    return trustMap;
+  }
+  const dayNo = () => Math.floor((now() + JST) / 86400);
+
+  /**
+   * レビューの付き方の気になる点の数（0〜2）。ここでは Steam を呼ばない：確かめた結果を返し、まだ・古ければ
+   * 「待ち」に積む（積んだ物は次の回の初め、検索をなめる前に確かめる。検索の直後はレビュー集計も 429 になりやすいため）
+   */
+  async function trustOf(appid: number): Promise<number> {
+    const m = await loadTrust();
+    if (!m) return 0;
+    const prev = m[String(appid)];
+    if (prev && !prev[2] && dayNo() - prev[1] < TRUST.recheckDays) return prev[0];
+    if (!prev?.[2]) { m[String(appid)] = [prev?.[0] ?? 0, prev?.[1] ?? 0, 1]; trustDirty = true; await saveTrust(); }
+    return prev?.[0] ?? 0;
+  }
+
+  /** 待ちに積んだ品を、この回の本数（trustPerRun）まで確かめる。検索をなめる前に 1 度だけ */
+  async function runTrustQueue(): Promise<void> {
+    const m = await loadTrust();
+    if (!m) return;
+    const queued = Object.keys(m).filter((k) => m[k][2]).sort((a, b) => m[a][1] - m[b][1]);
+    for (const k of queued.slice(0, c.trustPerRun ?? 40)) {
+      if (trustBlocked) break;
+      try {
+        const steam = (await trustJson(reviewsByPurchaseUrl(Number(k), 'steam'))).query_summary;
+        const key = (await trustJson(reviewsByPurchaseUrl(Number(k), 'non_steam_purchase'))).query_summary;
+        steamUsage.trust++;
+        const n = keyGapSignals(steam, key);
+        if (n) steamUsage.trustFlagged++;
+        m[k] = [n, dayNo()];
+        trustDirty = true;
+      } catch { steamUsage.trustFailed++; }
     }
+    await saveTrust();
+  }
+  async function saveTrust(): Promise<void> {
+    if (!trustDirty || !trustMap || !c.trustStore) return;
+    trustDirty = false;
+    await c.trustStore.save(trustMap).catch(() => { trustDirty = true; });
   }
 
   /** 検索を（この回でまだなら、または古ければ）なめて、セール中の全行を覚える */
@@ -227,7 +246,9 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
     if (!scanning || now() - scanAt > ttl) {
       scanAt = now();
       const at = scanAt;
-      scanning = scan().then((all) => {
+      const first = !trustQueueRun;
+      trustQueueRun = true;
+      scanning = (first ? runTrustQueue().catch(() => {}) : Promise.resolve()).then(() => scan()).then((all) => {
         for (const r of all) if (r.final !== undefined) rows.set(r.appid, { ...r, at });
         return all;
       });

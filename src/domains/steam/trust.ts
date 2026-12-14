@@ -15,8 +15,8 @@ export const TRUST = {
   recheckDays: 7
 } as const;
 
-/** appid → [気になる点の数, 確かめた日（日本時間の日の番号）] */
-export type TrustMap = Record<string, [number, number]>;
+/** appid → [気になる点の数, 確かめた日（日本時間の日の番号）, 1＝確かめ待ち] */
+export type TrustMap = Record<string, [number, number] | [number, number, number]>;
 
 const pctOf = (q: ReviewSummary | undefined) =>
   q?.total_reviews ? ((q.total_positive ?? 0) / q.total_reviews) * 100 : undefined;
