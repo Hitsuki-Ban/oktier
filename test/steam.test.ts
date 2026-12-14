@@ -54,10 +54,10 @@ describe('Steam のドメイン', () => {
     let n429 = 0;
     vi.stubGlobal('fetch', vi.fn(async (u: string) => {
       urls.push(String(u));
-      if (String(u).includes('/appreviews/')) {
+      if (String(u).includes('/GetAppReviews/')) {
         if (n429-- > 0) return new Response('', { status: 429 });
-        const steam = String(u).includes('purchase_type=steam');
-        return new Response(JSON.stringify({ query_summary: steam ? { total_positive: 600, total_reviews: 1000 } : { total_positive: 490, total_reviews: 500 } }));
+        const steam = JSON.parse(new URL(String(u)).searchParams.get('input_json') ?? '{}').purchase_type === 0;
+        return new Response(JSON.stringify({ response: { query_summary: steam ? { total_positive: 600, total_reviews: 1000 } : { total_positive: 490, total_reviews: 500 } } }));
       }
       return new Response(JSON.stringify({ success: 1, total_count: 2, results_html: row(20, 'B', 75, '¥ 250', '¥ 1,000', 95, '9,000') + row(30, 'C', 10, '¥ 900', '¥ 1,000', 60, '300') }));
     }));
@@ -68,7 +68,7 @@ describe('Steam のドメイン', () => {
     const c = await createSteamDomain({ gapMs: 0, trustStore }).collect('steam:30');
     expect(b.game).toMatchObject({ trust: 0, reviewWord: '圧倒的に好評' });
     expect(c.game?.trust).toBe(0);
-    expect(urls.filter((u) => u.includes('/appreviews/'))).toHaveLength(0);
+    expect(urls.filter((u) => u.includes('/GetAppReviews/'))).toHaveLength(0);
     expect(saved['20']?.[2]).toBe(1);
     expect(saved['30']).toBeUndefined();
     // 2 回目：検索の前に待ちを確かめる（1 度 429 でも待ってやり直す）。価格はそのまま取れる
@@ -77,17 +77,17 @@ describe('Steam のドメイン', () => {
     expect(b2.game?.trust).toBe(2);
     expect(b2.sellers[0]?.price).toBe(250);
     const first = urls.findIndex((u) => u.includes('/search/'));
-    expect(urls.slice(0, first).filter((u) => u.includes('/appreviews/'))).toHaveLength(3);
+    expect(urls.slice(0, first).filter((u) => u.includes('/GetAppReviews/'))).toHaveLength(3);
     expect(saved['20']).toHaveLength(2);
     expect(saved['20']?.[0]).toBe(2);
     // 3 回目：置いた結果を読むだけ
     resetSteamCache(); urls.length = 0;
     const b3 = await createSteamDomain({ gapMs: 0, trustStore }).collect('steam:20');
     expect(b3.game?.trust).toBe(2);
-    expect(urls.filter((u) => u.includes('/appreviews/'))).toHaveLength(0);
+    expect(urls.filter((u) => u.includes('/GetAppReviews/'))).toHaveLength(0);
   });
   it('確かめが 2 度 429 なら、この回の確かめを止めて検索・価格は続ける', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (u: string) => String(u).includes('/appreviews/')
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => String(u).includes('/GetAppReviews/')
       ? new Response('', { status: 429 })
       : new Response(JSON.stringify({ success: 1, total_count: 1, results_html: row(20, 'B', 75, '¥ 250', '¥ 1,000', 95, '9,000') }))));
     const trustStore = { load: async () => ({ 20: [0, 0, 1], 21: [0, 0, 1] }) as never, save: async () => {} };
@@ -96,6 +96,16 @@ describe('Steam のドメイン', () => {
     expect(e.sellers[0]?.price).toBe(250);
     expect(e.game?.trust).toBe(0);
     expect(steamUsage.trustFailed - f0).toBe(1);
+  });
+  it('確かめの返事が JSON でない（ストアのトップに飛ばされた HTML など）ときも、止めて検索・価格は続ける', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => String(u).includes('/GetAppReviews/')
+      ? new Response('<html>Welcome to Steam</html>', { status: 200 })
+      : new Response(JSON.stringify({ success: 1, total_count: 1, results_html: row(20, 'B', 75, '¥ 250', '¥ 1,000', 95, '9,000') }))));
+    const trustStore = { load: async () => ({ 20: [0, 0, 1] }) as never, save: async () => {} };
+    const logs: string[] = [];
+    const e = await createSteamDomain({ gapMs: 0, backoffMs: 0, trustStore, log: (m: string) => logs.push(m) }).collect('steam:20');
+    expect(e.sellers[0]?.price).toBe(250);
+    expect(logs.some((m) => m.includes('JSON でない返事'))).toBe(true);
   });
   it('取り直しが探索より先に来ても、検索を 1 回だけなめて使う（個別 API は呼ばない）。レビューが少ない品の行も使う', async () => {
     const urls: string[] = [];
@@ -109,10 +119,12 @@ describe('Steam のドメイン', () => {
     expect(urls).toHaveLength(1);
     expect(urls[0]).toContain('search/results');
   });
-  it('検索に出てこなかった品は appdetails（円は 100 倍）と appreviews で取る', async () => {
+  it('検索に出てこなかった品は appdetails（円は 100 倍）と GetAppReviews で取る', async () => {
     vi.stubGlobal('fetch', vi.fn(async (u: string) => {
       if (String(u).includes('appdetails')) return new Response(JSON.stringify({ 99: { success: true, data: { price_overview: { currency: 'JPY', initial: 198000, final: 198000, discount_percent: 0 } } } }));
-      return new Response(JSON.stringify({ success: 1, query_summary: { total_positive: 900, total_negative: 100, total_reviews: 1000 } }));
+      expect(String(u)).toContain('api.steampowered.com/IUserReviewsService/GetAppReviews/v1/');
+      expect(JSON.parse(new URL(String(u)).searchParams.get('input_json') ?? '{}')).toMatchObject({ appid: 99, purchase_type: 1, num_per_page: 1, day_range: 0 });
+      return new Response(JSON.stringify({ response: { query_summary: { total_positive: 900, total_negative: 100, total_reviews: 1000 } } }));
     }));
     const col = await createSteamDomain({ gapMs: 0 }).collect('steam:99');
     expect(col.sellers[0]).toMatchObject({ price: 1980, listPrice: 1980, rating: 90, reviews: 1000 });
@@ -188,7 +200,7 @@ describe('セールが終わった品（検索に無い品）', () => {
           : new Response('<html>error</html>', { status: 429 });
       }
       if (s.includes('appdetails')) return new Response(JSON.stringify({ 99: { success: true, data: { price_overview: { currency: 'JPY', initial: 100000, final: 100000, discount_percent: 0 } } } }));
-      return new Response(JSON.stringify({ success: 1, query_summary: { total_positive: 90, total_negative: 10, total_reviews: 100 } }));
+      return new Response(JSON.stringify({ response: { query_summary: { total_positive: 90, total_negative: 10, total_reviews: 100 } } }));
     }));
     const col = await createSteamDomain({ gapMs: 0, backoffMs: 1, maxWaitMs: 1 }).collect('steam:99');
     expect(col.gone).toBeUndefined();
