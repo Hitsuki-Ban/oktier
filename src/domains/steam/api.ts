@@ -5,7 +5,7 @@
 const STORE = 'https://store.steampowered.com';
 
 /** 検索の 1 行（HTML の断片から読む）。価格は円 */
-export interface SearchRow { appid: number; name: string; discount: number; final?: number; original?: number; released?: string; reviewPct?: number; reviewN?: number; reviewDesc?: string; img?: string }
+export interface SearchRow { appid: number; name: string; discount: number; final?: number; original?: number; released?: string; reviewPct?: number; reviewN?: number; reviewDesc?: string; img?: string; tags?: number[] }
 
 const decode = (s: string) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 const yenOf = (s: string | undefined) => { const m = s?.replace(/[,\s]/g, '').match(/[¥￥]\s*(\d+)/); return m ? Number(m[1]) : undefined; };
@@ -37,11 +37,20 @@ export function parseSearchHtml(html: string): SearchRow[] {
       reviewPct: pct ? Number(pct) : undefined,
       reviewN: n ? Number(n.replace(/,/g, '')) : undefined,
       reviewDesc: tipT.split('<br>')[0]?.trim() || undefined,
-      img: chunk.match(/<img src="([^"]+)"/)?.[1]
+      img: chunk.match(/<img src="([^"]+)"/)?.[1],
+      tags: tagsOf(chunk.match(/data-ds-tagids="([^"]*)"/)?.[1])
     });
   }
   return out;
 }
+
+/** data-ds-tagids（「[19,4182,…]」。&quot; で来ることもある）→ タグ ID（Steam が付けた順＝よく使われる順） */
+function tagsOf(raw: string | undefined): number[] | undefined {
+  const ids = (raw ? decode(raw) : '').match(/\d+/g)?.map(Number);
+  return ids?.length ? ids.slice(0, TAGS_KEPT) : undefined;
+}
+/** カードに残すタグの数（検索の行には最大 7 個並ぶ） */
+export const TAGS_KEPT = 7;
 
 export function searchUrl(start: number, count = 100): string {
   const q = new URLSearchParams({ specials: '1', cc: 'JP', l: 'japanese', sort_by: 'Reviews_DESC', start: String(start), count: String(count), infinite: '1', category1: '998' });
@@ -51,6 +60,13 @@ export const appdetailsUrl = (appids: number[], priceOnly = true) =>
   `${STORE}/api/appdetails?${new URLSearchParams({ appids: appids.join(','), cc: 'JP', l: 'japanese', ...(priceOnly ? { filters: 'price_overview' } : {}) })}`;
 export const reviewsUrl = (appid: number) =>
   `${STORE}/appreviews/${appid}?${new URLSearchParams({ json: '1', language: 'all', purchase_type: 'all', num_per_page: '0', filter: 'summary', l: 'japanese' })}`;
+
+/**
+ * 買い方別の評価の集計（レビューの付き方を確かめる用）。steam＝Steam で買った人、non_steam_purchase＝キーで有効化した人など。
+ * 言語は全部（日本語だけだとキー経由の件数が少なすぎて比べられない）
+ */
+export const reviewsByPurchaseUrl = (appid: number, purchase: 'steam' | 'non_steam_purchase') =>
+  `${STORE}/appreviews/${appid}?${new URLSearchParams({ json: '1', language: 'all', purchase_type: purchase, num_per_page: '0', filter: 'summary', l: 'japanese' })}`;
 
 /** appdetails の price_overview（円は 100 倍の整数で来る：final 198000 = ¥1,980） */
 export interface PriceOverview { currency: string; initial: number; final: number; discount_percent: number; initial_formatted?: string; final_formatted?: string }

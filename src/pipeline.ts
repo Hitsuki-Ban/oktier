@@ -345,7 +345,8 @@ export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected,
     description: ai?.desc || col.description?.slice(0, 120), packQty: col.packQty,
     // 量が入れ物の大きさ（スーツケースの 40L など）の種類では、量あたりの価格を出さない
     content: contentShown(col.content, { kind: ai?.kind, leaf: col.leafGenre ?? p.leaf_genre, title: p.title }) ? col.content : undefined, filled,
-    released: col.released
+    released: col.released,
+    game: col.game
   });
 
   return { hist, m, card, rootGenre, guard: { trustCap: cap, usualCap, listCap, offersN, solo: soloDropped } };

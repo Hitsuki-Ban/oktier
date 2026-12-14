@@ -14,19 +14,25 @@ export const GAME_TIER = {
   /** アリ？：大きな割引（これ以上）なのに、評価が「賛否両論」以下（aliRating 未満）か、レビューが少ない（aliReviews 未満） */
   aliDiscount: 50, aliRating: 70, aliReviews: 100,
   /** 発売記念：発売からこの日数以内で、割引がこれ以下 */
-  launchDays: 30, launchMaxDiscount: 40
+  launchDays: 30, launchMaxDiscount: 40,
+  /** S に置く本数の上限（並びの点の高い順。超えた分は A） */
+  sMax: 30
 } as const;
 
 export const LAUNCH_REASON = '発売直後の割引';
+export const TRUST_REASON = 'レビューの付き方に気になる点があります';
 
-interface GameCard { r?: number; rc?: number; list?: number; sh?: { p: number }[]; rel?: number; shown?: number }
+interface GameCard { r?: number; rc?: number; list?: number; sh?: { p: number }[]; rel?: number; shown?: number; ts?: number }
 
 /** 1 本の Tier（アリ？ は B に入れる。画面の表記はゲーム版の側で変える） */
-export function gameTier(x: { rating?: number; reviews: number; discount: number; atRecord: boolean; histDays: number; launch: boolean }, c = GAME_TIER): { tier: Tier; reason: string } {
+export function gameTier(x: { rating?: number; reviews: number; discount: number; atRecord: boolean; histDays: number; launch: boolean; trust?: number }, c = GAME_TIER): { tier: Tier; reason: string } {
   const rating = x.rating ?? 0;
   if (x.launch) return { tier: 'C', reason: LAUNCH_REASON };
+  // レビューの付き方に気になる点が 2 つ以上：評価を当てにしない（大きな割引ならアリ？、そうでなければ C）
+  if ((x.trust ?? 0) >= 2) return { tier: x.discount >= c.aliDiscount ? 'B' : 'C', reason: TRUST_REASON };
   const recordOk = x.histDays >= c.recordMinDays ? x.atRecord : x.discount >= c.sNoRecordDiscount;
-  if (rating >= c.sRating && x.reviews >= c.sReviews && x.discount > 0 && recordOk) {
+  // 気になる点が 1 つ：表示はそのまま、S には置かない
+  if (!x.trust && rating >= c.sRating && x.reviews >= c.sReviews && x.discount > 0 && recordOk) {
     return { tier: 'S', reason: x.histDays >= c.recordMinDays ? '高評価で、記録の最安' : '高評価で、大きな割引' };
   }
   if (rating >= c.aRating && x.reviews >= c.aReviews && x.discount >= c.aDiscount) return { tier: 'A', reason: '評価が良く、半額以上' };
@@ -52,9 +58,13 @@ export function rankGames(items: Scored[], _cfg?: ScoringConfig, now = Math.floo
     const launch = isLaunchDiscount(card.rel, now, discount);
     // 記録の最安：今日を除いた直近 180 日の値段に、今より安い日が無い（pct＝今より安い日の割合。m.low は今日を含むので使わない）
     const atRecord = price > 0 && it.m.pct === 0;
-    const { tier, reason } = gameTier({ rating: card.r, reviews: card.rc ?? it.reviews, discount, atRecord, histDays: it.m.histDays, launch });
+    const { tier, reason } = gameTier({ rating: card.r, reviews: card.rc ?? it.reviews, discount, atRecord, histDays: it.m.histDays, launch, trust: card.ts });
     const S = (discount + (card.r ?? 0)) / 2;
     out.set(it.id, { V: 50, S, D: discount, tier, reason, short: reason, ...(launch ? { launch: true } : {}) });
   }
+  // S は並びの点の高い順に sMax 本まで（同点はレビューの多い順）。超えた分は A に回す（理由はそのまま）
+  const rev = new Map(items.map((it) => [it.id, it.reviews]));
+  const s = [...out.entries()].filter(([, f]) => f.tier === 'S').sort((a, b) => b[1].S - a[1].S || (rev.get(b[0]) ?? 0) - (rev.get(a[0]) ?? 0));
+  for (const [id, f] of s.slice(GAME_TIER.sMax)) out.set(id, { ...f, tier: 'A' });
   return out;
 }

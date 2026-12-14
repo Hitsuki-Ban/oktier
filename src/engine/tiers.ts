@@ -3,7 +3,7 @@
 import { finalize, recLabel, DEFAULT_SCORING, SIZE_NEAR, type Metrics, type ScoringConfig, type Series, type Tier } from './scoring';
 import type { SaleState } from './sale';
 import { dayIndex as dayOf } from './time';
-import type { SellerBest } from './types';
+import type { Collected, SellerBest } from './types';
 import { contentShown, fitPackName, packTooCheap } from './content';
 
 export interface Card {
@@ -35,6 +35,9 @@ export interface Card {
   q?: number;           // 比べている出品が何個分か（2 以上のときだけ。カードに 1 個あたりの価格を出す）
   ct?: { n: number; u: string };   // 出品 1 つの中身の量（カードに 100ml あたりなどの価格を出す）
   rel?: number;         // 発売日（UNIX 秒。ゲーム版だけ）
+  tg?: number[];        // Steam のタグ ID（よく使われる順。ゲーム版だけ）
+  rd?: string;          // Steam の評価の言葉（「非常に好評」など。ゲーム版だけ）
+  ts?: number;          // レビューの付き方の気になる点の数（1〜2。0 は付けない。ゲーム版だけ）
 }
 
 /** 間引いた価格推移の点の日付（最初の日と、そこからの日数） */
@@ -51,6 +54,7 @@ export function makeCard(p: {
   /** 売り手の過去の価格（Keepa など）から埋めた日（日インデックス） */
   filled?: Set<number>;
   released?: number;
+  game?: Collected['game'];
 }): Card {
   const pts = p.hist.map(([, v]) => v);
   const step = Math.max(1, Math.ceil(pts.length / 40));
@@ -81,7 +85,10 @@ export function makeCard(p: {
     desc: p.description,
     q: p.packQty && p.packQty > 1 ? p.packQty : undefined,
     ct: p.content,
-    rel: p.released
+    rel: p.released,
+    ...(p.game?.tags?.length ? { tg: p.game.tags } : {}),
+    ...(p.game?.reviewWord ? { rd: p.game.reviewWord } : {}),
+    ...(p.game?.trust ? { ts: p.game.trust } : {})
   };
 }
 

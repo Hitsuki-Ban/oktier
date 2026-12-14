@@ -5,7 +5,8 @@
 import { ApiError, getJson, SkipError, sleep } from '../../lib/http';
 import type { Candidate, Collected, Domain, SellerBest } from '../../engine/types';
 import { rankGames } from './scoring';
-import { appdetailsUrl, parseSearchHtml, reviewsUrl, searchUrl, type PriceOverview, type ReviewSummary, type SearchRow } from './api';
+import { appdetailsUrl, parseSearchHtml, reviewsByPurchaseUrl, reviewsUrl, searchUrl, type PriceOverview, type ReviewSummary, type SearchRow } from './api';
+import { keyGapSignals, TRUST, trustTarget, type TrustMap } from './trust';
 
 export interface SteamConfig {
   /** 候補にする本数（レビュー数の多い順） */
@@ -23,6 +24,10 @@ export interface SteamConfig {
   maxWaitMs?: number;
   /** 検索に出てこなかった品を個別に取る上限（1 回の巡回＝1 プロセスで）。超えた品は次の回に回す */
   fallbackPerRun?: number;
+  /** レビューの付き方の確かめの結果を置く所（無ければ確かめない） */
+  trustStore?: { load(): Promise<TrustMap>; save(m: TrustMap): Promise<void> };
+  /** 1 回の巡回で新しく確かめる本数（1 本に Steam を 2 回呼ぶ） */
+  trustPerRun?: number;
   log?: (s: string) => void;
 }
 
@@ -41,6 +46,10 @@ let scanComplete = false;
 let throttled = false;
 /** Steam を最後に呼んだ時刻（Domain を作り直しても間を空ける） */
 let lastCall = 0;
+/** レビューの付き方の確かめ（この回に読んだ結果と、新しく確かめた本数） */
+let trustMap: TrustMap | undefined;
+let trustLoading: Promise<TrustMap> | undefined;
+let trustUsed = 0;
 /**
  * 評価数を、画面に出す細かさに丸める（毎時の小さな増え方で D1 の行を書き直さない）。
  * 100 未満はそのまま、100〜999 は 10 単位、1000 以上は上 2 桁
@@ -52,7 +61,7 @@ export function roundReviews(n: number | undefined): number | undefined {
   return Math.round(n / unit) * unit;
 }
 /** テスト用：覚えた行と個別取得の回数を消す */
-export function resetSteamCache() { rows.clear(); fallbackUsed = 0; lastCall = 0; scanning = undefined; scanAt = 0; throttled = false; scanComplete = false; }
+export function resetSteamCache() { rows.clear(); fallbackUsed = 0; lastCall = 0; scanning = undefined; scanAt = 0; throttled = false; scanComplete = false; trustMap = undefined; trustLoading = undefined; trustUsed = 0; }
 
 export const STEAM_GENRE = 'specials';
 const JST = 9 * 3600;
@@ -86,7 +95,7 @@ export function steamSaleName(_source: string | null, start: number): string {
   return 'Steam のセール';
 }
 
-export const steamUsage = { search: 0, details: 0, reviews: 0, failed: 0, limited: 0, waitedSec: 0, pages: 0, deferred: 0, gone: 0 };
+export const steamUsage = { search: 0, details: 0, reviews: 0, failed: 0, limited: 0, waitedSec: 0, pages: 0, deferred: 0, gone: 0, trust: 0, trustFlagged: 0 };
 
 export function createSteamDomain(c: SteamConfig = {}): Domain {
   const maxGames = c.maxGames ?? 3000;
@@ -158,6 +167,38 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
     return (await steamJson<{ query_summary?: ReviewSummary }>(reviewsUrl(appid))).query_summary;
   }
 
+  /**
+   * レビューの付き方の気になる点の数（0〜2）。確かめて 7 日以内ならその結果。古い・まだなら、この回の本数の内で確かめる。
+   * 確かめられないとき（本数の上限・呼びすぎ・失敗）は前の結果（無ければ 0）で続ける（価格の取り直しは止めない）
+   */
+  async function trustOf(appid: number): Promise<number> {
+    const store = c.trustStore;
+    if (!store) return 0;
+    if (!trustMap) {
+      trustLoading ??= store.load().catch(() => ({}) as TrustMap);
+      trustMap = await trustLoading;
+    }
+    const today = Math.floor((now() + JST) / 86400);
+    const prev = trustMap[String(appid)];
+    if (prev && today - prev[1] < TRUST.recheckDays) return prev[0];
+    if (throttled || trustUsed >= (c.trustPerRun ?? 60)) return prev?.[0] ?? 0;
+    trustUsed++;
+    try {
+      await pace();
+      const steam = (await steamJson<{ query_summary?: ReviewSummary }>(reviewsByPurchaseUrl(appid, 'steam'))).query_summary;
+      await pace();
+      const key = (await steamJson<{ query_summary?: ReviewSummary }>(reviewsByPurchaseUrl(appid, 'non_steam_purchase'))).query_summary;
+      steamUsage.trust++;
+      const n = keyGapSignals(steam, key);
+      if (n) steamUsage.trustFlagged++;
+      trustMap[String(appid)] = [n, today];
+      await store.save(trustMap);
+      return n;
+    } catch {
+      return prev?.[0] ?? 0;
+    }
+  }
+
   /** 検索を（この回でまだなら、または古ければ）なめて、セール中の全行を覚える */
   function ensureScan(): Promise<SearchRow[]> {
     if (!scanning || now() - scanAt > ttl) {
@@ -219,6 +260,8 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
           if (q?.total_reviews) { n = q.total_reviews; pct = Math.round(((q.total_positive ?? 0) / q.total_reviews) * 100); }
         } catch (e) { if (!(e instanceof SkipError)) steamUsage.failed++; throw e; }
       }
+      const discount = original && price && price < original ? Math.round((1 - price / original) * 100) : 0;
+      const trust = price && trustTarget({ rating: pct, reviews: n, discount }) ? await trustOf(appid) : 0;
       n = roundReviews(n);
       if (!price) return { sellers: [], reviews: n ?? 0, periods: [] };
       const seller: SellerBest = {
@@ -238,6 +281,7 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
         image: headerOf(appid, r?.img),
         rootGenre: 'ゲーム',
         released: releasedAt(r?.released),
+        game: { tags: r?.tags, reviewWord: r?.reviewDesc, trust },
         periods: []
       };
     },

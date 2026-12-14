@@ -1,5 +1,6 @@
 // 買いアリRANKING フロント。/api/tiers を 1 回取って、全部手元で描く。
 import { CATS, catOf } from './cats.js';
+import { TAG_NAMES, GAME_GENRES } from './game-tags.js';
 import { t, tx, yen, num, date, resolve, setLocale, savedLang, DEFAULT_LOCALE, LOCALES } from './i18n.js';
 
 const $ = (s) => document.querySelector(s);
@@ -135,7 +136,8 @@ const FIXED = [
   ['急落', (it) => it.c.tr === t('trend.plunge'), null, t('filter.drop')]
 ];
 // 予算の軸。種類の軸とは別に選べる（同じ軸の中では 1 つだけ）
-const CAPS = [[5000, t('cap.5000')], [10000, t('cap.10000')]];
+// ゲーム版はゲームの値段に合わせた区切り
+const CAPS = GAME ? [[500, t('cap.500')], [1000, t('cap.1000')], [2000, t('cap.2000')]] : [[5000, t('cap.5000')], [10000, t('cap.10000')]];
 const capOk = (it) => st.cap == null || bestOf(it).eff <= st.cap;
 const capName = (v) => CAPS.find(([x]) => x === v)?.[1] ?? '';
 // 種類の軸の値 → 画面の言葉（決まった物はカタログ、分類は cat.<code>。知らない値はそのまま）
@@ -160,7 +162,21 @@ function readUrl() {
   st.cap = CAPS.some(([x]) => x === m) ? m : null;
 }
 readUrl();
+// ゲーム版：ジャンルのチップ（Steam のタグで。カードのタグのどれかが当てはまれば入る）。いま多いジャンルから順に
+const GENRE_SETS = GAME_GENRES.map(([name, ids]) => [name, new Set(ids)]);
+const inGenre = (it, set) => !!it.c.tg?.some((id) => set.has(id));
+function gameFilters(items) {
+  const genres = GENRE_SETS
+    .map(([name, set]) => [name, items.filter((it) => it.t !== 'T' && inGenre(it, set)).length, set])
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, , set]) => [name, (it) => inGenre(it, set), null, name]);
+  return [...FIXED, ...genres];
+}
+// カードに出すタグ（名前の分かるものから 3 つ）
+const tagsOf = (c) => (c.tg ?? []).map((id) => TAG_NAMES[id]).filter(Boolean).slice(0, 3);
 function filters(items) {
+  if (GAME) return gameFilters(items);
   // 分類のチップは、いま多い分類から順に。「その他」は最後
   const count = new Map();
   for (const it of items) if (it.t !== 'T') { const c = catOfIt(it); count.set(c, (count.get(c) ?? 0) + 1); }
@@ -305,6 +321,20 @@ function offHtml(it, save) {
   return `<button type="button" class="${cls}" data-act="sv" aria-pressed="${on}" aria-label="${t('card.save_label', { save: yen(save), pct: off(it.c) })}">${pct}<span class="num os">${t('card.save', { save: yen(save) })}</span></button>`;
 }
 
+// ゲーム版：評価の行（Steam の評価の言葉・好評率・件数・発売年）とタグ。
+// レビューの付き方に気になる点が 2 つ以上（ts）の品は、好評率を薄くして「？」を付ける（理由の一言はカードの上の行に出る）
+function gameLine(c) {
+  const y = c.rel ? new Date((c.rel + 9 * 3600) * 1000).getUTCFullYear() : 0;
+  const doubt = (c.ts ?? 0) >= 2;
+  const r = c.r ? (c.rd ? t('game.reviews_w', { w: c.rd, r: Math.round(c.r), n: num(c.rc, LANG) }) : t('game.reviews', { r: Math.round(c.r), n: num(c.rc, LANG) })) : '';
+  const rv = r ? (doubt ? `<span class="dbt" title="${esc(t('game.trust_tip'))}">${esc(r)}<b aria-hidden="true">${t('game.doubt')}</b></span>` : esc(r)) : '';
+  const parts = [rv, y ? esc(t('game.year', { y })) : ''].filter(Boolean).join(t('dtl.sep'));
+  const tags = tagsOf(c);
+  return `${parts ? `<p class="gv">${parts}</p>` : ''}${tags.length ? `<p class="gt">${tags.map((x) => `<span>${esc(x)}</span>`).join('')}</p>` : ''}`;
+}
+// ゲーム版：定価（Steam の割引前の値段）の取り消し線
+const listHtml = (c, best) => (c.list > best.eff ? `<small class="bl" aria-hidden="true"><span class="blw">${t('game.list')} <s>${yen(c.list)}</s></span></small>` : '');
+
 function cardHtml(it) {
   const c = it.c;
   const best = bestOf(it);
@@ -325,10 +355,10 @@ function cardHtml(it) {
     </a>
     ${kindBtn(it, ' kb')}
     <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${ariLabel(n, it.t === 'T')}" data-tip="${t('ari.tip')}"><span class="ab">${ANT}<span class="at">${ariWord(it.t === 'T')}</span><span class="an num">${n || ''}</span></span></button>
-    <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p>${GAME && c.r ? `<p class="gv">${t('game.reviews', { r: Math.round(c.r), n: num(c.rc, LANG) })}</p>` : ''}</div>
+    <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p>${GAME ? gameLine(c) : ''}</div>
     <div class="pw${st.sv.has(c.id) ? ' saved' : ''}" style="--pl:${[...yen(best.eff)].length}">
       <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(t('card.price', { shop: best.nm, price: yen(best.eff) }))}${rowsLen(c) > 1 ? t('card.price_more', { n: rowsLen(c) - 1 }) : ''}${off(c) >= 1 ? t('card.price_off', { pct: off(c) }) : ''}${open ? t('card.price_close') : t('card.price_open')}">
-        <span class="pt"><small class="sh"><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 && !mori ? `<span class="sx">${t('card.more_shops', { n: rowsLen(c) - 1 })}</span>` : ''}</small>${mori}${save ? `<small class="bl" aria-hidden="true"><span class="blw">${t('card.usual')}<s>${yen(c.usual)}</s></span><b class="bln">${t('card.save', { save: yen(save) })}</b></small>` : ''}</span>
+        <span class="pt"><small class="sh"><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 && !mori ? `<span class="sx">${t('card.more_shops', { n: rowsLen(c) - 1 })}</span>` : ''}</small>${mori}${GAME ? listHtml(c, best) : save ? `<small class="bl" aria-hidden="true"><span class="blw">${t('card.usual')}<s>${yen(c.usual)}</s></span><b class="bln">${t('card.save', { save: yen(save) })}</b></small>` : ''}</span>
         ${perOf(c, best.eff, it) ? `<span class="pu">${perOf(c, best.eff, it)}</span>` : ''}
         <span class="pb"><b class="num">${yen(best.eff)}</b><span class="osp" aria-hidden="true"></span>${CHEV}</span>
       </button>
