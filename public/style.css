@@ -506,3 +506,4 @@ html[data-site="games"] .dbt{opacity:.55}
 html[data-site="games"] .dbt b{margin-left:1px;font-weight:900}
 html[data-site="games"] h1.logo{display:flex;align-items:center;gap:6px}
 html[data-site="games"] h1.logo::after{content:"GAMES";padding:2px 6px;border-radius:4px;background:var(--ink);color:#fff;font:900 11px/1.4 Anton,sans-serif;letter-spacing:.08em}
+html[data-site="games"] .pt .bl .blw{display:inline}
