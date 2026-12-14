@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseSearchHtml } from '../src/domains/steam/api';
-import { createSteamDomain, headerOf, releasedAt, resetSteamCache, steamSaleName } from '../src/domains/steam';
+import { createSteamDomain, headerOf, releasedAt, resetSteamCache, steamSaleName, steamUsage } from '../src/domains/steam';
 import { SkipError } from '../src/lib/http';
 
 // 検索の行（12/8 の probe で見た形に合わせた例）
@@ -73,6 +73,23 @@ describe('Steam のドメイン', () => {
     const b2 = await createSteamDomain({ gapMs: 0, trustStore }).collect('steam:20');
     expect(b2.game?.trust).toBe(2);
     expect(urls.filter((u) => u.includes('/appreviews/'))).toHaveLength(0);
+  });
+  it('確かめの呼び出しが 429 なら 1 度だけ待ってやり直す。2 度目の 429 でこの回の確かめを止め、価格は取り続ける', async () => {
+    let n429 = 1;
+    const rv = (u: string) => new Response(JSON.stringify({ query_summary: u.includes('purchase_type=steam') ? { total_positive: 600, total_reviews: 1000 } : { total_positive: 490, total_reviews: 500 } }));
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => {
+      if (String(u).includes('/appreviews/')) return n429-- > 0 ? new Response('', { status: 429 }) : rv(String(u));
+      return new Response(JSON.stringify({ success: 1, total_count: 2, results_html: row(20, 'B', 75, '¥ 250', '¥ 1,000', 95, '9,000') + row(21, 'E', 75, '¥ 250', '¥ 1,000', 95, '9,000') }));
+    }));
+    const trustStore = { load: async () => ({}), save: async () => {} };
+    const b = await createSteamDomain({ gapMs: 0, backoffMs: 0, trustStore }).collect('steam:20');
+    expect(b.game?.trust).toBe(2);
+    n429 = 1;
+    const f0 = steamUsage.trustFailed;
+    const e = await createSteamDomain({ gapMs: 0, backoffMs: 0, trustStore }).collect('steam:21');
+    expect(e.game?.trust).toBe(0);
+    expect(e.sellers[0]?.price).toBe(250);
+    expect(steamUsage.trustFailed - f0).toBe(1);
   });
   it('取り直しが探索より先に来ても、検索を 1 回だけなめて使う（個別 API は呼ばない）。レビューが少ない品の行も使う', async () => {
     const urls: string[] = [];

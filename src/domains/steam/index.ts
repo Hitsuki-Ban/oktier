@@ -44,6 +44,9 @@ let scanAt = 0;
 let scanComplete = false;
 /** 個別取得で呼びすぎ（JSON でない応答）が出たら、この回は個別取得をやめる */
 let throttled = false;
+/** レビューの付き方の確かめで 429 が 2 度続いたら、この回はもう確かめない（価格の取り直しは止めない） */
+let trustBlocked = false;
+let trustWaited = false;
 /** Steam を最後に呼んだ時刻（Domain を作り直しても間を空ける） */
 let lastCall = 0;
 /** レビューの付き方の確かめ（この回に読んだ結果と、新しく確かめた本数） */
@@ -61,7 +64,7 @@ export function roundReviews(n: number | undefined): number | undefined {
   return Math.round(n / unit) * unit;
 }
 /** テスト用：覚えた行と個別取得の回数を消す */
-export function resetSteamCache() { rows.clear(); fallbackUsed = 0; lastCall = 0; scanning = undefined; scanAt = 0; throttled = false; scanComplete = false; trustMap = undefined; trustLoading = undefined; trustUsed = 0; }
+export function resetSteamCache() { rows.clear(); fallbackUsed = 0; lastCall = 0; scanning = undefined; scanAt = 0; throttled = false; scanComplete = false; trustMap = undefined; trustLoading = undefined; trustUsed = 0; trustBlocked = false; trustWaited = false; }
 
 export const STEAM_GENRE = 'specials';
 const JST = 9 * 3600;
@@ -95,7 +98,7 @@ export function steamSaleName(_source: string | null, start: number): string {
   return 'Steam のセール';
 }
 
-export const steamUsage = { search: 0, details: 0, reviews: 0, failed: 0, limited: 0, waitedSec: 0, pages: 0, deferred: 0, gone: 0, trust: 0, trustFlagged: 0 };
+export const steamUsage = { search: 0, details: 0, reviews: 0, failed: 0, limited: 0, waitedSec: 0, pages: 0, deferred: 0, gone: 0, trust: 0, trustFlagged: 0, trustFailed: 0 };
 
 export function createSteamDomain(c: SteamConfig = {}): Domain {
   const maxGames = c.maxGames ?? 3000;
@@ -171,6 +174,27 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
    * レビューの付き方の気になる点の数（0〜2）。確かめて 7 日以内ならその結果。古い・まだなら、この回の本数の内で確かめる。
    * 確かめられないとき（本数の上限・呼びすぎ・失敗）は前の結果（無ければ 0）で続ける（価格の取り直しは止めない）
    */
+  /**
+   * 確かめ用の呼び出し。検索をなめた直後は 429 になりやすいので、この回で 1 度だけ待って（backoffMs）やり直す。
+   * 待ったあとも 429 ならこの回はもう確かめない。価格の取り直し（throttled）には響かせない
+   */
+  async function trustJson(url: string): Promise<{ query_summary?: ReviewSummary }> {
+    for (;;) {
+      await pace();
+      try {
+        return await getJson<{ query_summary?: ReviewSummary }>('Steam', url, {}, { timeoutMs: 15000, retries: 1, retry429: false });
+      } catch (e) {
+        if (!(e instanceof SyntaxError || (e instanceof ApiError && e.status === 429))) throw e;
+        steamUsage.limited++;
+        if (trustWaited) { trustBlocked = true; throw e; }
+        trustWaited = true;
+        const w = c.backoffMs ?? 60_000;
+        c.log?.(`Steam のレビュー集計：429。${Math.round(w / 1000)} 秒待ってやり直す`);
+        await sleep(w); steamUsage.waitedSec += Math.round(w / 1000);
+      }
+    }
+  }
+
   async function trustOf(appid: number): Promise<number> {
     const store = c.trustStore;
     if (!store) return 0;
@@ -181,13 +205,11 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
     const today = Math.floor((now() + JST) / 86400);
     const prev = trustMap[String(appid)];
     if (prev && today - prev[1] < TRUST.recheckDays) return prev[0];
-    if (throttled || trustUsed >= (c.trustPerRun ?? 60)) return prev?.[0] ?? 0;
+    if (throttled || trustBlocked || trustUsed >= (c.trustPerRun ?? 60)) return prev?.[0] ?? 0;
     trustUsed++;
     try {
-      await pace();
-      const steam = (await steamJson<{ query_summary?: ReviewSummary }>(reviewsByPurchaseUrl(appid, 'steam'))).query_summary;
-      await pace();
-      const key = (await steamJson<{ query_summary?: ReviewSummary }>(reviewsByPurchaseUrl(appid, 'non_steam_purchase'))).query_summary;
+      const steam = (await trustJson(reviewsByPurchaseUrl(appid, 'steam'))).query_summary;
+      const key = (await trustJson(reviewsByPurchaseUrl(appid, 'non_steam_purchase'))).query_summary;
       steamUsage.trust++;
       const n = keyGapSignals(steam, key);
       if (n) steamUsage.trustFlagged++;
@@ -195,6 +217,7 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
       await store.save(trustMap);
       return n;
     } catch {
+      steamUsage.trustFailed++;
       return prev?.[0] ?? 0;
     }
   }
