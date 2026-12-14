@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { finalize, scoringConfig, type Metrics, type Scored } from '../src/engine/scoring';
-import { GAME_TIER, gameTier, isLaunchDiscount, LAUNCH_REASON, rankGames } from '../src/domains/steam/scoring';
+import { GAME_TIER, gameTier, isLaunchDiscount, LAUNCH_REASON, rankGames, rankScore } from '../src/domains/steam/scoring';
 import { createSteamDomain } from '../src/domains/steam';
 
 const base = { reviews: 1000, discount: 80, atRecord: false, histDays: 0, launch: false };
@@ -51,6 +51,14 @@ describe('ゲーム版の Tier', () => {
     const c = { r: 92, rc: 5000, list: 2000, sh: [{ p: 1000 }] }; // 50%
     const fin = rankGames([item(1, c, m(1000, 40, 20)), item(2, c, m(1000, 40, 0)), item(3, c, m(1000, 40))], undefined, NOW);
     expect([1, 2, 3].map((i) => fin.get(i)!.tier)).toEqual(['A', 'S', 'A']);
+  });
+  it('並びの点：割引・好評率が同じなら、レビューの多い作品が上（10 万件で満点）', () => {
+    expect(rankScore(90, 90, 100_000)).toBeCloseTo(92);
+    expect(rankScore(90, 90, 1_000)).toBeCloseTo(84);
+    // 12/14 の本番の例：レビュー 720 件・98%・90% 引きより、5.4 万件・97%・90% 引きが上
+    expect(rankScore(90, 97, 54_000)).toBeGreaterThan(rankScore(90, 98, 720));
+    // 84% 引き・90%・5.5 万件は、95% 引き・88%・770 件より上
+    expect(rankScore(84, 90, 55_000)).toBeGreaterThan(rankScore(95, 88, 770));
   });
   it('Steam ドメインの設定を通すと finalize がゲーム版の決め方になる', () => {
     const cfg = scoringConfig(createSteamDomain().scoring);

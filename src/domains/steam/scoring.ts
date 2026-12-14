@@ -16,7 +16,9 @@ export const GAME_TIER = {
   /** 発売記念：発売からこの日数以内で、割引がこれ以下 */
   launchDays: 30, launchMaxDiscount: 40,
   /** S に置く本数の上限（並びの点の高い順。超えた分は A） */
-  sMax: 30
+  sMax: 30,
+  /** 並びの点のうち、レビューの多さ（知られた作品か）に回す分。rankReviewFull 件で満点（10 倍ごとに等しく増える） */
+  rankReviewWeight: 20, rankReviewFull: 100_000
 } as const;
 
 export const LAUNCH_REASON = '発売直後の割引';
@@ -47,7 +49,17 @@ export function isLaunchDiscount(released: number | undefined, now: number, disc
   return released !== undefined && now - released <= c.launchDays * 86400 && now >= released && discount > 0 && discount <= c.launchMaxDiscount;
 }
 
-/** ScoringConfig.rank に渡す。並びの点 S は 割引と好評率の平均 */
+/**
+ * 並びの点（0〜100）：割引 4 割・好評率 4 割・レビューの多さ 2 割。
+ * 割引と好評率だけだと、レビューの少ない古い小品の 90% 引きが S を埋めるので、よく遊ばれている作品を上に寄せる
+ */
+export function rankScore(discount: number, rating: number, reviews: number, c = GAME_TIER): number {
+  const w = c.rankReviewWeight;
+  const conf = Math.min(1, Math.log10(Math.max(1, reviews)) / Math.log10(c.rankReviewFull));
+  return ((100 - w) / 2 / 100) * (discount + rating) + w * conf;
+}
+
+/** ScoringConfig.rank に渡す */
 export function rankGames(items: Scored[], _cfg?: ScoringConfig, now = Math.floor(Date.now() / 1000)): Map<number, Final> {
   const out = new Map<number, Final>();
   for (const it of items) {
@@ -58,8 +70,9 @@ export function rankGames(items: Scored[], _cfg?: ScoringConfig, now = Math.floo
     const launch = isLaunchDiscount(card.rel, now, discount);
     // 記録の最安：今日を除いた直近 180 日の値段に、今より安い日が無い（pct＝今より安い日の割合。m.low は今日を含むので使わない）
     const atRecord = price > 0 && it.m.pct === 0;
-    const { tier, reason } = gameTier({ rating: card.r, reviews: card.rc ?? it.reviews, discount, atRecord, histDays: it.m.histDays, launch, trust: card.ts });
-    const S = (discount + (card.r ?? 0)) / 2;
+    const reviews = card.rc ?? it.reviews;
+    const { tier, reason } = gameTier({ rating: card.r, reviews, discount, atRecord, histDays: it.m.histDays, launch, trust: card.ts });
+    const S = rankScore(discount, card.r ?? 0, reviews);
     out.set(it.id, { V: 50, S, D: discount, tier, reason, short: reason, ...(launch ? { launch: true } : {}) });
   }
   // S は並びの点の高い順に sMax 本まで（同点はレビューの多い順）。超えた分は A に回す（理由はそのまま）
