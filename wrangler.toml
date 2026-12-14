@@ -92,12 +92,15 @@ KEEPA_RESERVE = "5"
 KEEPA_MISS_DAYS = "7"
 
 # ───────── ゲーム版（Steam だけ）。`wrangler deploy --env games`（deploy-games.yml）。本番の oktier には効かない ─────────
-# 公開はプレビュー（workers.dev）だけ。本番のサブドメインは Hitsuki さんの OK まで付けない。検索エンジンには載せない（NOINDEX）。
+# プレビューは gamesale.test.hitsuki.space（テスト中の物は test.hitsuki.space の下にまとめる：Hitsuki さん 12/14）。
+# 公開時は gamesale.hitsuki.space に付け替える（Hitsuki さんの OK まで付けない）。検索エンジンには載せない（NOINDEX）。
 # D1・KV はゲーム版専用（作成済み。ID は秘密ではない）。Queue・cron は使わない（巡回は crawl-games.yml）
 [env.games]
 name = "oktier-games"
-workers_dev = true
-routes = []
+workers_dev = false
+routes = [
+  { pattern = "gamesale.test.hitsuki.space", custom_domain = true }
+]
 
 [env.games.triggers]
 crons = []
@@ -123,7 +126,7 @@ id = "d408b9c9778f42708b8c2018b4d11574"
 [env.games.vars]
 # 画面の名前（仮）。変えるときはここだけ
 SITE_NAME = "買いアリRANKING ゲーム版"
-SITE_URL = "https://oktier-games.houtei-ban.workers.dev"
+SITE_URL = "https://gamesale.test.hitsuki.space"
 DOMAIN = "steam"
 NOINDEX = "1"
 CRAWL_IN_WORKER = "false"
