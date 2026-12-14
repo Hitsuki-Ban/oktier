@@ -174,7 +174,7 @@ function gameFilters(items) {
   return [...FIXED, ...genres];
 }
 // カードに出すタグ（名前の分かるものから 3 つ）
-const tagsOf = (c) => (c.tg ?? []).map((id) => TAG_NAMES[id]).filter(Boolean).slice(0, 3);
+const tagsOf = (c) => (c.tg ?? []).map((id) => TAG_NAMES[id]).filter(Boolean).slice(0, 2);
 function filters(items) {
   if (GAME) return gameFilters(items);
   // 分類のチップは、いま多い分類から順に。「その他」は最後

@@ -500,8 +500,8 @@ html[data-site="games"] .ph{aspect-ratio:460/215}
 html[data-site="games"] .ph img{object-fit:cover}
 html[data-site="games"] .gv{margin:2px 0 0;font-size:12px;color:var(--sub)}
 /* ゲーム版：タグ（3 つまで）・レビューの付き方に気になる点がある品の好評率（薄く＋「？」）・ロゴ横の GAMES */
-html[data-site="games"] .gt{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 0}
-html[data-site="games"] .gt span{padding:1px 6px;border-radius:4px;background:var(--soft);color:var(--sub);font-size:11px;font-weight:700;line-height:1.5}
+html[data-site="games"] .gt{display:flex;flex-wrap:nowrap;gap:4px;margin:2px 0 0;min-width:0;overflow:hidden}
+html[data-site="games"] .gt span{min-width:0;flex:0 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:1px 6px;border-radius:4px;background:var(--soft);color:var(--sub);font-size:11px;font-weight:700;line-height:1.5}
 html[data-site="games"] .dbt{opacity:.55}
 html[data-site="games"] .dbt b{margin-left:1px;font-weight:900}
 html[data-site="games"] h1.logo{display:flex;align-items:center;gap:6px}
