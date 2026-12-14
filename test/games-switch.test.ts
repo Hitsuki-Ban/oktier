@@ -17,7 +17,7 @@ describe('ゲーム版の切り替え（買いアリはそのまま）', () => {
     expect(games.DOMAIN).toBe('steam');
     expect(games.NOINDEX).toBe('1');
     expect(games.SITE_NAME).toBe('買いアリRANKING ゲーム版');
-    expect(games.SITE_URL).toBe('https://oktier-games.houtei-ban.workers.dev');
+    expect(games.SITE_URL).toBe('https://gamesale.test.hitsuki.space');
   });
   it('DOMAIN が無ければ通販、steam ならゲーム版', () => {
     const v = tomlVars(toml);
