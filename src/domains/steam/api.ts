@@ -1,8 +1,10 @@
 // Steam ストアの公開 API（無料・キー不要）。日本円で取るため、いつも cc=JP・l=japanese を付ける。
 // - スペシャル（セール中）の検索：store.steampowered.com/search/results（レビュー数順、JSON に HTML の断片）
 // - 価格：store.steampowered.com/api/appdetails?filters=price_overview（目安 5 分 200 回）
-// - 評価：store.steampowered.com/appreviews/<appid>?json=1&num_per_page=0（query_summary だけ）
+// - 評価：api.steampowered.com/IUserReviewsService/GetAppReviews（キー不要。query_summary だけ使う）
+//   旧 store.steampowered.com/appreviews は 2026-10-22 に止まり、今はストアのトップへ飛ばされる
 const STORE = 'https://store.steampowered.com';
+const API = 'https://api.steampowered.com';
 
 /** 検索の 1 行（HTML の断片から読む）。価格は円 */
 export interface SearchRow { appid: number; name: string; discount: number; final?: number; original?: number; released?: string; reviewPct?: number; reviewN?: number; reviewDesc?: string; img?: string; tags?: number[] }
@@ -58,15 +60,24 @@ export function searchUrl(start: number, count = 100): string {
 }
 export const appdetailsUrl = (appids: number[], priceOnly = true) =>
   `${STORE}/api/appdetails?${new URLSearchParams({ appids: appids.join(','), cc: 'JP', l: 'japanese', ...(priceOnly ? { filters: 'price_overview' } : {}) })}`;
-export const reviewsUrl = (appid: number) =>
-  `${STORE}/appreviews/${appid}?${new URLSearchParams({ json: '1', language: 'all', purchase_type: 'all', num_per_page: '0', filter: 'summary', l: 'japanese' })}`;
+/** 買い方の区分（GetAppReviews の purchase_type）：0＝Steam で買った人、1＝全部、2＝キーで有効化した人など */
+const PURCHASE = { steam: 0, all: 1, non_steam_purchase: 2 } as const;
+const reviewsApiUrl = (appid: number, purchase: keyof typeof PURCHASE) =>
+  `${API}/IUserReviewsService/GetAppReviews/v1/?${new URLSearchParams({
+    // num_per_page 0 は無視されて 20 件来るので 1 件だけにする。day_range 0＝期間で絞らない。言語は全部
+    input_json: JSON.stringify({ appid, purchase_type: PURCHASE[purchase], num_per_page: 1, day_range: 0, languages: ['all'], display_language: 'japanese' })
+  })}`;
+export const reviewsUrl = (appid: number) => reviewsApiUrl(appid, 'all');
 
 /**
  * 買い方別の評価の集計（レビューの付き方を確かめる用）。steam＝Steam で買った人、non_steam_purchase＝キーで有効化した人など。
  * 言語は全部（日本語だけだとキー経由の件数が少なすぎて比べられない）
  */
-export const reviewsByPurchaseUrl = (appid: number, purchase: 'steam' | 'non_steam_purchase') =>
-  `${STORE}/appreviews/${appid}?${new URLSearchParams({ json: '1', language: 'all', purchase_type: purchase, num_per_page: '0', filter: 'summary', l: 'japanese' })}`;
+export const reviewsByPurchaseUrl = (appid: number, purchase: 'steam' | 'non_steam_purchase') => reviewsApiUrl(appid, purchase);
+
+/** GetAppReviews の返事（{ response: { query_summary } }）。旧形（{ query_summary }）も読めるようにしておく */
+export interface ReviewsReply { response?: { query_summary?: ReviewSummary }; query_summary?: ReviewSummary }
+export const summaryOf = (j: ReviewsReply | undefined): ReviewSummary | undefined => j?.response?.query_summary ?? j?.query_summary;
 
 /** appdetails の price_overview（円は 100 倍の整数で来る：final 198000 = ¥1,980） */
 export interface PriceOverview { currency: string; initial: number; final: number; discount_percent: number; initial_formatted?: string; final_formatted?: string }

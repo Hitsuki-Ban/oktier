@@ -1,5 +1,5 @@
 // 確かめる用（何も書かない）：GitHub Actions から Steam の公開 API が日本円で返るか、429 が出ないかを実測する
-import { appdetailsUrl, parseSearchHtml, reviewsUrl, searchUrl, type PriceOverview, type ReviewSummary } from '../domains/steam/api';
+import { appdetailsUrl, parseSearchHtml, reviewsUrl, searchUrl, summaryOf, type PriceOverview, type ReviewsReply } from '../domains/steam/api';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -80,7 +80,7 @@ export async function runSteamProbe(log: (s: string) => void, opts: { pages?: nu
     const r = await hit(reviewsUrl(ids[i]));
     rv.push(r);
     if (r.status === 200 && sums.length < 3) {
-      try { const q = (JSON.parse(r.text) as { query_summary?: ReviewSummary }).query_summary; sums.push(`${ids[i]} ${JSON.stringify(q)}`); } catch { /* */ }
+      try { const q = summaryOf(JSON.parse(r.text) as ReviewsReply); sums.push(`${ids[i]} ${JSON.stringify(q)}`); } catch { /* */ }
     }
     await sleep(1000);
   }

@@ -1,11 +1,11 @@
 // ゲームセールのドメイン（Steam だけ。日本のストア：cc=JP・日本円・日本語）。エンジンの Domain を実装する。
 // 候補：セール中（スペシャル）を全ページなめ、レビュー minReviews 件以上を、レビュー数の多い順に maxGames 本。
 // 価格・評価：候補をなめたときの検索の行（円の値段・定価・割引率・好評率・レビュー数）をそのまま使う。
-// 検索に出てこなかった品（セールが終わった品など）だけ、appdetails（price_overview）と appreviews（query_summary）で取る。
+// 検索に出てこなかった品（セールが終わった品など）だけ、appdetails（price_overview）と GetAppReviews（query_summary）で取る。
 import { ApiError, getJson, SkipError, sleep } from '../../lib/http';
 import type { Candidate, Collected, Domain, SellerBest } from '../../engine/types';
 import { rankGames } from './scoring';
-import { appdetailsUrl, parseSearchHtml, reviewsByPurchaseUrl, reviewsUrl, searchUrl, type PriceOverview, type ReviewSummary, type SearchRow } from './api';
+import { appdetailsUrl, parseSearchHtml, reviewsByPurchaseUrl, reviewsUrl, searchUrl, summaryOf, type PriceOverview, type ReviewsReply, type ReviewSummary, type SearchRow } from './api';
 import { keyGapSignals, TRUST, trustTarget, type TrustMap } from './trust';
 
 export interface SteamConfig {
@@ -168,25 +168,25 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
   async function reviewsOf(appid: number): Promise<ReviewSummary | undefined> {
     await pace();
     steamUsage.reviews++;
-    return (await steamJson<{ query_summary?: ReviewSummary }>(reviewsUrl(appid))).query_summary;
+    return summaryOf(await steamJson<ReviewsReply>(reviewsUrl(appid)));
   }
 
   /**
    * 確かめ用の呼び出し。429 なら、この回で 1 度だけ待って（backoffMs）やり直す。
    * 待ったあとも 429 ならこの回はもう確かめない。価格の取り直し（throttled）には響かせない
    */
-  async function trustJson(url: string): Promise<{ query_summary?: ReviewSummary }> {
+  async function trustJson(url: string): Promise<ReviewSummary | undefined> {
     for (;;) {
       await pace();
       try {
-        return await getJson<{ query_summary?: ReviewSummary }>('Steam', url, {}, { timeoutMs: 15000, retries: 1, retry429: false });
+        return summaryOf(await getJson<ReviewsReply>('Steam', url, {}, { timeoutMs: 15000, retries: 1, retry429: false }));
       } catch (e) {
         if (!(e instanceof SyntaxError || (e instanceof ApiError && e.status === 429))) throw e;
         steamUsage.limited++;
         if (trustWaited) { trustBlocked = true; throw e; }
         trustWaited = true;
         const w = c.backoffMs ?? 60_000;
-        c.log?.(`Steam のレビュー集計：429。${Math.round(w / 1000)} 秒待ってやり直す`);
+        c.log?.(`Steam のレビュー集計：${e instanceof SyntaxError ? 'JSON でない返事' : 'HTTP 429'}。${Math.round(w / 1000)} 秒待ってやり直す`);
         await sleep(w); steamUsage.waitedSec += Math.round(w / 1000);
       }
     }
@@ -224,8 +224,8 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
     for (const k of queued.slice(0, c.trustPerRun ?? 40)) {
       if (trustBlocked) break;
       try {
-        const steam = (await trustJson(reviewsByPurchaseUrl(Number(k), 'steam'))).query_summary;
-        const key = (await trustJson(reviewsByPurchaseUrl(Number(k), 'non_steam_purchase'))).query_summary;
+        const steam = await trustJson(reviewsByPurchaseUrl(Number(k), 'steam'));
+        const key = await trustJson(reviewsByPurchaseUrl(Number(k), 'non_steam_purchase'));
         steamUsage.trust++;
         const n = keyGapSignals(steam, key);
         if (n) steamUsage.trustFlagged++;
