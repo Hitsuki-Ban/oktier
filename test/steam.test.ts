@@ -49,6 +49,31 @@ describe('Steam のドメイン', () => {
     expect(col.regular).toBe(1000);
     expect(col.image).toContain('/apps/20/abc123/header.jpg');
   });
+  it('S・A になりうる品だけ、キー経由との差を確かめて結果を置く。7 日以内は置いた結果を使う（Steam を呼ばない）', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => {
+      urls.push(String(u));
+      if (String(u).includes('/appreviews/')) {
+        const steam = String(u).includes('purchase_type=steam');
+        return new Response(JSON.stringify({ query_summary: steam ? { total_positive: 600, total_reviews: 1000 } : { total_positive: 490, total_reviews: 500 } }));
+      }
+      return new Response(JSON.stringify({ success: 1, total_count: 2, results_html: row(20, 'B', 75, '¥ 250', '¥ 1,000', 95, '9,000') + row(30, 'C', 10, '¥ 900', '¥ 1,000', 60, '300') }));
+    }));
+    let saved: Record<string, [number, number]> = {};
+    const trustStore = { load: async () => ({ ...saved }), save: async (m: Record<string, [number, number]>) => { saved = { ...m }; } };
+    const b = await createSteamDomain({ gapMs: 0, trustStore }).collect('steam:20');
+    const c = await createSteamDomain({ gapMs: 0, trustStore }).collect('steam:30');
+    expect(b.game).toMatchObject({ trust: 2, reviewWord: '圧倒的に好評' });
+    expect(c.game?.trust).toBe(0);
+    expect(urls.filter((u) => u.includes('/appreviews/'))).toHaveLength(2);
+    expect(saved['20']?.[0]).toBe(2);
+    expect(saved['30']).toBeUndefined();
+    // 次の回（プロセス）：置いた結果を読むだけ
+    resetSteamCache(); urls.length = 0;
+    const b2 = await createSteamDomain({ gapMs: 0, trustStore }).collect('steam:20');
+    expect(b2.game?.trust).toBe(2);
+    expect(urls.filter((u) => u.includes('/appreviews/'))).toHaveLength(0);
+  });
   it('取り直しが探索より先に来ても、検索を 1 回だけなめて使う（個別 API は呼ばない）。レビューが少ない品の行も使う', async () => {
     const urls: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (u: string) => {

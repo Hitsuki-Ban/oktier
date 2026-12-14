@@ -71,6 +71,8 @@ export interface Env {
   STEAM_MIN_REVIEWS?: string;
   /** Steam を続けて呼ぶときの間（ミリ秒） */
   STEAM_GAP_MS?: string;
+  /** ゲーム版：1 回の巡回で新しくレビューの付き方を確かめる本数（1 本に Steam を 2 回呼ぶ） */
+  STEAM_TRUST_PER_RUN?: string;
   /** セールの終わり（UNIX 秒）。過ぎたら、その前の一覧を終了時点の順位として残し、/api/tiers はそれを返す。空なら使わない */
   /** 前のやり方の「セールの終わり」（UNIX 秒）。入っていればそちらで動く。ふだんは空で、登録したセールの終わりを使う */
   FINAL_AT?: string;

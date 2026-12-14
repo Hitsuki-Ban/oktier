@@ -499,3 +499,10 @@ dd .wq{margin-left:4px;padding:1px 5px;border:1px solid #B8B2A3;border-radius:50
 html[data-site="games"] .ph{aspect-ratio:460/215}
 html[data-site="games"] .ph img{object-fit:cover}
 html[data-site="games"] .gv{margin:2px 0 0;font-size:12px;color:var(--sub)}
+/* ゲーム版：タグ（3 つまで）・レビューの付き方に気になる点がある品の好評率（薄く＋「？」）・ロゴ横の GAMES */
+html[data-site="games"] .gt{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 0}
+html[data-site="games"] .gt span{padding:1px 6px;border-radius:4px;background:var(--soft);color:var(--sub);font-size:11px;font-weight:700;line-height:1.5}
+html[data-site="games"] .dbt{opacity:.55}
+html[data-site="games"] .dbt b{margin-left:1px;font-weight:900}
+html[data-site="games"] h1.logo{display:flex;align-items:center;gap:6px}
+html[data-site="games"] h1.logo::after{content:"GAMES";padding:2px 6px;border-radius:4px;background:var(--ink);color:#fff;font:900 11px/1.4 Anton,sans-serif;letter-spacing:.08em}

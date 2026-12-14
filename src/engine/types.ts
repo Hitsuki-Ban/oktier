@@ -49,6 +49,8 @@ export interface Collected {
   reviews: number;
   /** 発売日（UNIX 秒。ゲーム版：発売直後の割引に印を付けるため） */
   released?: number;
+  /** ゲーム版だけ：Steam のタグ ID・評価の言葉・レビューの付き方の気になる点の数（0〜2） */
+  game?: { tags?: number[]; reviewWord?: string; trust?: number };
   title?: string;
   image?: string;
   leafGenre?: string;
