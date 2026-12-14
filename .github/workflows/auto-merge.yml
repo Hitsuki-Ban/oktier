@@ -1,0 +1,81 @@
+name: Auto-merge
+# CI の test が通った PR を GitHub 自身がマージし、続けて本体とゲーム版のデプロイを起動する。
+# （2026-12-14 Hitsuki さんが「自走できる開発体制の調整案」の案Bを選択。エージェントは PR を開くだけで、マージ操作をしない）
+#
+# マージするのは、次の全部を満たす PR だけ：
+#   - main 向けで、このリポ内のブランチから Hitsuki-Ban が開いたもの（fork やほかの人の PR は触らない）
+#   - ドラフトでない（本体に影響する共有コードの変更はドラフトで開き、奏が中身を見てからドラフトを外す）
+#   - hold ラベルがない（hold を付ければ、その PR だけ止まる）
+#   - いまの先頭コミットで CI の test が成功している
+# PR のコードは checkout も実行もしない（PR の番号・ラベル・チェック結果だけを見る）。
+# 毎時 :44〜:52（買いアリ巡回 :47 の起動前後）はマージを見送り、次の見回りで拾う。
+# Actions のトークンでのマージでは push のワークフローが起動しないので、deploy.yml と deploy-games.yml を workflow_dispatch で起こす。
+# Actions のトークンはワークフローのファイルを変えられないので、.github/workflows を変える PR はここではマージできない（人かエージェントがマージする）。
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  pull_request:
+    types: [ready_for_review, unlabeled]
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+concurrency:
+  group: auto-merge
+  cancel-in-progress: false
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+  checks: read
+jobs:
+  merge:
+    # CI の完了で起きたときは、PR の CI が成功したときだけ動く
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: マージできる PR を探してマージし、デプロイを起こす
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          AUTHOR: Hitsuki-Ban
+        run: |
+          set -euo pipefail
+          minute=$((10#$(date -u +%M)))
+          if [ "$minute" -ge 44 ] && [ "$minute" -le 52 ]; then
+            echo "巡回（:47）の前後なので見送り（${minute} 分）。次の見回りで拾う"
+            exit 0
+          fi
+          gh api "repos/$REPO/pulls?state=open&base=main&per_page=100" \
+            | jq -r --arg repo "$REPO" --arg author "$AUTHOR" '
+                .[]
+                | select(.draft == false)
+                | select(.user.login == $author)
+                | select((.head.repo.full_name // "" | ascii_downcase) == ($repo | ascii_downcase))
+                | select([.labels[].name] | index("hold") | not)
+                | [.number, .head.sha, .title] | @tsv' > candidates.tsv
+          echo "対象の候補：$(wc -l < candidates.tsv) 件"
+          merged=0
+          while IFS=$'\t' read -r num sha title; do
+            [ -n "$num" ] || continue
+            test_result=$(gh api "repos/$REPO/commits/$sha/check-runs?check_name=test&per_page=100" \
+              | jq -r '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.started_at) | last | .conclusion // "none"')
+            if [ "$test_result" != "success" ]; then
+              echo "#$num：test が成功していない（$test_result）ので見送り"
+              continue
+            fi
+            if gh api -X PUT "repos/$REPO/pulls/$num/merge" \
+                 -f merge_method=squash -f sha="$sha" -f commit_title="$title (#$num)" > /dev/null; then
+              echo "#$num をマージした：$title"
+              merged=1
+            else
+              echo "::warning::#$num はマージできなかった（競合・ワークフローの変更・先に別の PR が入った など）"
+            fi
+          done < candidates.tsv
+          if [ "$merged" = 1 ]; then
+            for wf in deploy.yml deploy-games.yml; do
+              gh api -X POST "repos/$REPO/actions/workflows/$wf/dispatches" -f ref=main
+              echo "$wf を起動した"
+            done
+          fi
