@@ -49,6 +49,7 @@ Cloudflare の API トークンに要る権限：Workers Scripts・D1・Workers 
 | `deploy-games.yml` | main への push・手動 | ゲーム版のデプロイ |
 | `auto-merge.yml` | PR の CI 成功・10 分ごと・ドラフト解除・ラベル外し | 条件を満たす PR をマージし、`deploy.yml` と `deploy-games.yml` を起動する（下の 5） |
 | `crawl.yml` | 1 時間ごと（毎時 17 分）・手動 | 巡回と Tier の組み立て（下の「巡回」） |
+| `crawl-games.yml` | 1 時間ごと（ふだんは `crawl.yml` が :47 ごろに起動。予備で毎時 37 分）・手動 | ゲーム版（Steam）の巡回と組み立て |
 | `admin.yml` | 手動 | Worker の管理 API（Tier の組み立て、セールの手動登録） |
 | `e2e-live.yml` | 手動 | 実キーでローカルの Worker と D1 を使って一通り動かす（本番には書かない） |
 | `keepa-probe.yml` | 手動 | Keepa の応答の確認 |
