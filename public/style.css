@@ -540,3 +540,7 @@ html[data-site="games"] .off.l1{background:transparent}
 html[data-site="games"] .off.wk{background:transparent;border-color:#4A4D5C;color:#8E8CA0}
 html[data-site="games"] h1.logo::after{background:var(--S);color:#fff}
 html[data-site="games"] .gtr:hover{color:var(--on-ink)}
+/* ゲーム版：暗い地でも読める注意の赤・茶 */
+html[data-site="games"] .w.warn,html[data-site="games"] .why.warn,html[data-site="games"] .ax.low b,html[data-site="games"] .row.best .num,html[data-site="games"] .calc .unk,html[data-site="games"] .rcp.up{color:#FF7A8E}
+html[data-site="games"] .pw>.ck>.ps{color:#FFC23D}
+html[data-site="games"] .rcp,html[data-site="games"] .pw>.ck,html[data-site="games"] .wq{color:#8E8CA0}
