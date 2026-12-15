@@ -138,7 +138,8 @@ const FIXED = [
 // 予算の軸。種類の軸とは別に選べる（同じ軸の中では 1 つだけ）
 // ゲーム版はゲームの値段に合わせた区切り
 const CAPS = GAME ? [[500, t('cap.500')], [1000, t('cap.1000')], [2000, t('cap.2000')]] : [[5000, t('cap.5000')], [10000, t('cap.10000')]];
-const capOk = (it) => st.cap == null || bestOf(it).eff <= st.cap;
+// 予算の軸と、ゲーム版の条件（gfOk）。件数・一覧のどちらにも効かせる
+const capOk = (it) => (st.cap == null || bestOf(it).eff <= st.cap) && gfOk(it);
 const capName = (v) => CAPS.find(([x]) => x === v)?.[1] ?? '';
 // 種類の軸の値 → 画面の言葉（決まった物はカタログ、分類は cat.<code>。知らない値はそのまま）
 const fltLabel = (g) => [...FIXED, ...GAME_FIXED].find(([x]) => x === g)?.[3] ?? (CATS[g] ? catLabel(g) : g);
@@ -149,6 +150,14 @@ function syncUrl() {
   q.delete('g'); q.delete('max'); q.delete('v');
   if (st.flt !== ALL) q.set('g', st.flt);
   if (st.cap != null) q.set('max', String(st.cap));
+  // ゲーム版の条件：?m=c,v&ja=1&y=2&tr=1
+  for (const k of ['m', 'ja', 'y', 'tr']) q.delete(k);
+  if (GAME) {
+    if (st.gf.m.size) q.set('m', GF_MODES.filter((k) => st.gf.m.has(k)).join(','));
+    if (st.gf.ja) q.set('ja', String(st.gf.ja));
+    if (st.gf.y) q.set('y', String(st.gf.y));
+    if (st.gf.tr) q.set('tr', '1');
+  }
   // アーカイブ中に今の一覧を見ているとき（?v=live）
   if (hasFinal() && st.view === 'live') q.set('v', 'live');
   const s = q.toString();
@@ -160,19 +169,68 @@ function readUrl() {
   st.flt = q.get('g') || ALL;
   const m = Number(q.get('max'));
   st.cap = CAPS.some(([x]) => x === m) ? m : null;
+  if (!GAME) return;
+  st.gf = gfEmpty();
+  for (const k of (q.get('m') ?? '').split(',')) if (GF_MODES.includes(k)) st.gf.m.add(k);
+  st.gf.ja = [1, 2].includes(Number(q.get('ja'))) ? Number(q.get('ja')) : 0;
+  st.gf.y = [2, 5].includes(Number(q.get('y'))) ? Number(q.get('y')) : 0;
+  st.gf.tr = q.get('tr') === '1';
+  // 前の URL（?g=ja・?g=party）は条件に読み替える
+  if (st.flt === 'ja') { st.flt = ALL; st.gf.ja ||= 1; }
+  if (st.flt === 'party') { st.flt = ALL; st.gf.m.add('p'); }
 }
-readUrl();
 // ゲーム版：ジャンルのチップ（Steam のタグで。カードのタグのどれかが当てはまれば入る）。いま多いジャンルから順に
 const GENRE_SETS = GAME_GENRES.map(([name, ids]) => [name, new Set(ids)]);
 const inGenre = (it, set) => !!it.c.tg?.some((id) => set.has(id));
 // ゲーム版：中身で絞るチップ（日本語あり・みんなで遊べる）。当てはまる品が無ければ出さない
 const PARTY = new Set(['c', 'v', 'm', 'l']);
-const GAME_FIXED = GAME ? [
-  ['ja', (it) => (it.c.gd?.ja ?? 0) > 0, null, t('game.f_ja')],
-  ['party', (it) => !!it.c.gd?.m?.some((m) => PARTY.has(m)), null, t('game.f_party')]
-] : [];
+const GAME_FIXED = [];
+// ゲーム版の条件（重ねて絞る。軸の中は OR、軸どうしは AND）。
+// m = 遊び方（p みんなで・s 1人用・c 協力・v 対戦・l 同じ画面で）、ja = 日本語（1 字幕以上・2 音声も）、y = 発売から何年以内、tr = 信頼できる高評価だけ
+const GF_MODES = ['p', 's', 'c', 'v', 'l'];
+const gfEmpty = () => ({ m: new Set(), ja: 0, y: 0, tr: false });
+st.gf = gfEmpty();
+st.gfOpen = false;
+const modeOk = (it, k) => { const m = it.c.gd?.m ?? []; return k === 'p' ? m.some((x) => PARTY.has(x)) : m.includes(k); };
+const YEAR = 365.25 * 86400;
+// 信頼できる高評価：好評 80% 以上で、レビューの付き方に気になる点が 2 つ以上無い
+const trusted = (it) => (it.c.r ?? 0) >= 80 && (it.c.ts ?? 0) < 2;
+const GF_AXES = {
+  m: (g) => g.m.size ? (it) => [...g.m].some((k) => modeOk(it, k)) : null,
+  ja: (g) => g.ja ? (it) => (it.c.gd?.ja ?? 0) >= g.ja : null,
+  y: (g) => g.y ? (it) => it.c.rel > 0 && Date.now() / 1000 - it.c.rel <= g.y * YEAR : null,
+  tr: (g) => g.tr ? trusted : null
+};
+const gfOk = (it, g = st.gf) => !GAME || Object.values(GF_AXES).every((ax) => { const f = ax(g); return !f || f(it); });
+const gfN = (g = st.gf) => g.m.size + (g.ja ? 1 : 0) + (g.y ? 1 : 0) + (g.tr ? 1 : 0);
+const gfClone = (g) => ({ ...g, m: new Set(g.m) });
+// 条件の値（data-gf の "軸:値"）を押したときの次の条件。同じものをもう一度押すと外れる
+function gfToggle(g, key) {
+  const [ax, v] = key.split(':');
+  const n = gfClone(g);
+  if (ax === 'm') n.m.has(v) ? n.m.delete(v) : n.m.add(v);
+  if (ax === 'ja') n.ja = n.ja === Number(v) ? 0 : Number(v);
+  // 上の列の「日本語あり」：字幕でも音声でも、選んでいれば外す
+  if (ax === 'jaq') n.ja = n.ja ? 0 : 1;
+  if (ax === 'y') n.y = n.y === Number(v) ? 0 : Number(v);
+  if (ax === 'tr') n.tr = !n.tr;
+  return n;
+}
+const gfOn = (g, key) => { const [ax, v] = key.split(':'); return ax === 'm' ? g.m.has(v) : ax === 'tr' ? g.tr : ax === 'jaq' ? g.ja > 0 : g[ax] === Number(v); };
+// 条件の値のうち、この値だけにしたときの条件（件数を出すため）。軸の中の他の値は外す
+function gfOnly(g, key) {
+  const [ax, v] = key.split(':');
+  const n = gfClone(g);
+  if (ax === 'm') n.m = new Set([v]); else if (ax === 'tr') n.tr = true; else n[ax] = Number(v);
+  return n;
+}
+const GF_LABEL = { 'm:p': 'game.f_party', 'm:s': 'game.m_s', 'm:c': 'game.m_c', 'm:v': 'game.m_v', 'm:l': 'game.m_l', 'ja:1': 'gf.ja1', 'ja:2': 'gf.ja2', 'y:2': 'gf.y2', 'y:5': 'gf.y5', 'tr:1': 'gf.trust' };
+const GF_SECTIONS = [['gf.mode', ['m:p', 'm:s', 'm:c', 'm:v', 'm:l']], ['gf.ja', ['ja:1', 'ja:2']], ['gf.new', ['y:2', 'y:5']], ['gf.rate', ['tr:1']]];
+// 選んでいる条件（札にする）
+const gfKeys = (g) => [...GF_MODES.filter((k) => g.m.has(k)).map((k) => `m:${k}`), ...(g.ja ? [`ja:${g.ja}`] : []), ...(g.y ? [`y:${g.y}`] : []), ...(g.tr ? ['tr:1'] : [])];
+readUrl();
 function gameFilters(items) {
-  const own = GAME_FIXED.filter(([, ok]) => items.some((it) => it.t !== 'T' && ok(it)));
+  const own = GAME_FIXED;
   const genres = GENRE_SETS
     .map(([name, set]) => [name, items.filter((it) => it.t !== 'T' && inGenre(it, set)).length, set])
     .filter(([, n]) => n > 0)
@@ -439,6 +497,24 @@ function miniSpark(it) {
   return `<span class="ms" style="color:${it.t === 'T' ? '#F5B400' : LINE[it.t]}" aria-hidden="true"><svg viewBox="0 0 100 30" preserveAspectRatio="none"><path d="${sp.u}" fill="none" stroke="#C9C3B5" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="${sp.d}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>${c.rec ? recBadge(c.rec) : c.ylt ? `<b class="rec">${esc(c.ylt)}</b>` : HOT.has(c.tr) ? `<b>${esc(c.tr)}</b>` : ''}</span>`;
 }
 
+// ゲーム版：条件の欄（開いているとき）か、選んでいる条件の札（閉じているとき）
+function gfPanel(cnt, shown) {
+  const el = $('#gpan');
+  const keys = gfKeys(st.gf);
+  if (st.gfOpen) {
+    const secs = GF_SECTIONS.map(([title, opts]) => `<div class="gps"><b>${esc(t(title))}</b><div class="gpo">${opts.map((k) => {
+      const on = gfOn(st.gf, k);
+      const n = cnt(gfOnly(st.gf, k));
+      return `<button type="button" class="chip" data-gf="${k}" aria-pressed="${on}"${!n && !on ? ' disabled' : ''}${k === 'tr:1' ? ` title="${esc(t('gf.trust_tip'))}"` : ''}>${esc(t(GF_LABEL[k]))}<span class="num">${n}</span></button>`;
+    }).join('')}</div></div>`).join('');
+    el.innerHTML = `<div class="gp" role="group" aria-label="${esc(t('gf.title'))}">${secs}<div class="gpf">${keys.length ? `<button type="button" class="chip" data-gf="clear">${esc(t('gf.clear'))}</button>` : ''}<button type="button" class="chip go" data-gfopen="0">${esc(t('gf.show', { n: shown }))}</button></div></div>`;
+    el.hidden = false;
+  } else if (keys.length) {
+    el.innerHTML = `<div class="gpills">${keys.map((k) => `<button type="button" class="pill" data-gf="${k}" aria-label="${esc(t('empty.remove', { name: t(GF_LABEL[k]) }))}">${esc(t(GF_LABEL[k]))}<span aria-hidden="true">×</span></button>`).join('')}<button type="button" class="pill clr" data-gf="clear">${esc(t('gf.clear'))}</button></div>`;
+    el.hidden = false;
+  } else { el.innerHTML = ''; el.hidden = true; }
+}
+
 function render() {
   const d = st.data;
   if (!d) return;
@@ -454,15 +530,23 @@ function render() {
   const kinds = F.map(([g, fn, col, label]) => {
     const n = items.filter((it) => it.t !== 'T' && fn(it) && capOk(it)).length;
     if (!n && g !== ALL && g !== st.flt) return '';
-    const on = g === ALL ? st.flt === ALL && st.cap == null : g === st.flt;
+    const on = g === ALL ? st.flt === ALL && st.cap == null && !gfN() : g === st.flt;
     return `<button type="button" class="chip${col ? ' cat' : ''}" data-flt="${esc(g)}" aria-pressed="${on}"${col ? ` style="--kb:${col.bg};--kf:${col.fg}"` : ''}>${esc(label)}<span class="num">${n}</span></button>`;
   });
   const caps = CAPS.map(([v, name]) => {
-    const n = items.filter((it) => it.t !== 'T' && f(it) && bestOf(it).eff <= v).length;
+    const n = items.filter((it) => it.t !== 'T' && f(it) && bestOf(it).eff <= v && gfOk(it)).length;
     return `<button type="button" class="chip cap" data-cap="${v}" aria-pressed="${st.cap === v}">${name}<span class="num">${n}</span></button>`;
   });
   // 「すべて」の次に予算、その後に種類（分類が多くても予算は左に見えるように）
-  $('#chips').innerHTML = [kinds[0], ...caps, '<span class="csep" aria-hidden="true"></span>', ...kinds.slice(1)].join('');
+  // ゲーム版：よく使う条件（日本語・みんなで）を予算の前に。残りの条件は「条件」から開く欄に
+  const cnt = (g) => items.filter((it) => it.t !== 'T' && f(it) && (st.cap == null || bestOf(it).eff <= st.cap) && gfOk(it, g)).length;
+  const quick = GAME ? [['jaq:1', t('game.f_ja')], ['m:p', t('game.f_party')]].map(([k, label]) => {
+    const on = gfOn(st.gf, k);
+    return `<button type="button" class="chip" data-gf="${k}" aria-pressed="${on}">${esc(label)}<span class="num">${cnt(on ? st.gf : gfToggle(st.gf, k))}</span></button>`;
+  }) : [];
+  const more = GAME ? [`<button type="button" class="chip gmore" data-gfopen="1" aria-expanded="${st.gfOpen}" aria-controls="gpan"${gfN() ? ' aria-pressed="true"' : ''}>${esc(gfN() ? t('gf.more_n', { n: gfN() }) : t('gf.more'))}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${st.gfOpen ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'}"/></svg></button>`] : [];
+  $('#chips').innerHTML = [kinds[0], ...quick, ...caps, ...more, '<span class="csep" aria-hidden="true"></span>', ...kinds.slice(1)].join('');
+  if (GAME) gfPanel(cnt, vis.filter((it) => it.t !== 'T').length);
   chipEdges();
 
   // S・A・B が少ないうちは C を畳まない（情報が少なく見えるため）
@@ -489,6 +573,7 @@ function render() {
       off.push(`<button type="button" class="chip" data-cap="${st.cap}">${esc(t('empty.remove', { name: capName(st.cap) }))}</button>`);
       off.push(`<button type="button" class="chip" data-flt="${esc(st.flt)}" data-off="1">${esc(t('empty.remove', { name: fltLabel(st.flt) }))}</button>`);
     }
+    if (GAME && gfN()) off.push(`<button type="button" class="chip" data-gf="clear">${esc(t('gf.clear'))}</button>`);
     html = `<div class="empty"><p>${t('empty.none')}</p><div class="eacts">${off.join('')}<button type="button" class="chip" data-flt="${ALL}">${t('empty.reset')}</button></div></div>`;
   }
   $('#main').innerHTML = html;
@@ -932,11 +1017,26 @@ document.addEventListener('click', (e) => {
     if (sec) { sec.scrollIntoView({ block: 'start', behavior: reduced.matches ? 'auto' : 'smooth' }); sec.focus({ preventScroll: true }); }
     return;
   }
+  // ゲーム版の条件：値を押すと重ねる／外す。「条件」で欄を開け閉め
+  const gfb = e.target.closest('[data-gf]');
+  if (gfb) {
+    const k = gfb.dataset.gf;
+    st.gf = k === 'clear' ? gfEmpty() : gfToggle(st.gf, k);
+    render();
+    return;
+  }
+  const gfo = e.target.closest('[data-gfopen]');
+  if (gfo) {
+    st.gfOpen = gfo.dataset.gfopen === '0' ? false : !st.gfOpen;
+    render();
+    if (!st.gfOpen && gfo.dataset.gfopen === '0') $('#cbar').scrollIntoView({ block: 'nearest', behavior: reduced.matches ? 'auto' : 'smooth' });
+    return;
+  }
   const chip = e.target.closest('[data-flt]');
   if (chip) {
     const g = chip.dataset.flt;
     // 「すべて」は両方の軸を外す。選んでいる種類をもう一度押すと外れる
-    if (g === ALL) { st.flt = ALL; st.cap = null; }
+    if (g === ALL) { st.flt = ALL; st.cap = null; if (GAME) st.gf = gfEmpty(); }
     else st.flt = st.flt === g && !chip.classList.contains('kind') ? ALL : g;
     render();
     // カードのバッジから絞り込んだら、絞り込みの列まで戻して、選んだチップを見せる
