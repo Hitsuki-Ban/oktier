@@ -20,7 +20,8 @@ function steamTrustStore(env: Env) {
         const raw = await env.KV.get('tiers');
         for (const it of (raw ? (JSON.parse(raw) as { items?: { t: string; c: { key?: string } }[] }).items ?? [] : [])) {
           const id = it.c.key?.match(/^steam:(\d+)$/)?.[1];
-          if (id && !(out.get(id)! <= (order[it.t] ?? 9))) out.set(id, order[it.t] ?? 9);
+          const r = order[it.t] ?? 9;
+          if (id && r < (out.get(id) ?? 99)) out.set(id, r);
         }
       } catch { /* 順なし */ }
       return out;

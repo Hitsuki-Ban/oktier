@@ -55,8 +55,6 @@ async function tiers(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   return res;
 }
 
-// 商品の訳（名前・タグ・説明・仕様）。KV の i18n:<言語> をそのまま返す（クロールが訳したときだけ書き換える）。
-// 日本語・対応していない言語・まだ訳が無いときは空（画面は日本語のまま出す）
 /** ゲーム版：ゲームの中身（一言説明・日本語対応・遊ぶ人数・画面写真）。巡回が KV gdetail に置く。無ければ空 */
 async function gdetail(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const cache = caches.default;
@@ -69,6 +67,8 @@ async function gdetail(req: Request, env: Env, ctx: ExecutionContext): Promise<R
   return res;
 }
 
+// 商品の訳（名前・タグ・説明・仕様）。KV の i18n:<言語> をそのまま返す（クロールが訳したときだけ書き換える）。
+// 日本語・対応していない言語・まだ訳が無いときは空（画面は日本語のまま出す）
 async function i18n(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const lang = resolveLocale(new URL(req.url).searchParams.get('lang'), null);
   if (lang === DEFAULT_LOCALE) return json({ lang, items: {} }, 200, { 'Cache-Control': 'public, max-age=3600' });
