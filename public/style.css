@@ -550,3 +550,18 @@ html[data-site="games"] .w.gw{color:var(--ink);font-weight:800;font-size:14px;li
 html[data-site="games"] .gwd{margin:0;font-size:14px;line-height:1.6;font-weight:700;color:var(--ink)}
 html[data-site="games"] .gwd .gno{display:block;margin-top:2px;font-size:12.5px;font-weight:500;color:var(--sub)}
 html[data-site="games"] .gwd b{display:block;margin-bottom:2px;font-size:11px;font-weight:700;letter-spacing:.04em;color:var(--sub)}
+/* ゲーム版：条件の欄と、選んでいる条件の札 */
+html[data-site="games"] .gmore svg{flex:0 0 auto}
+.gpan{margin:10px 0 0}
+.gp{display:grid;gap:12px;padding:14px;border:1.5px solid var(--line);border-radius:16px;background:var(--card)}
+.gps b{display:block;margin-bottom:6px;font-size:12px;font-weight:700;letter-spacing:.04em;color:var(--sub)}
+.gpo{display:flex;flex-wrap:wrap;gap:8px}
+.gpo .chip{min-height:40px;padding:0 12px;font-size:13.5px}
+.gp .chip:disabled{opacity:.38;cursor:default;transform:none}
+.gpf{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;padding-top:4px;border-top:1px solid var(--line)}
+.gpf .chip{margin-top:8px}
+.gpf .go{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.gpills{display:flex;flex-wrap:wrap;gap:6px}
+.pill{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 10px 0 12px;border-radius:999px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);font-size:13px;font-weight:700;cursor:pointer}
+.pill span{font-size:15px;line-height:1;opacity:.7}
+.pill.clr{border-color:var(--line);color:var(--sub)}
