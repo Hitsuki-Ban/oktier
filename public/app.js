@@ -379,7 +379,7 @@ function gameDtl(c) {
   const desc = descOf(c);
   return `<div class="gdx">
     ${shots.length ? `<div class="gss" role="list" aria-label="${esc(t('game.shots'))}">${shots.map((x) => `<a role="listitem" href="${SHOT(id, x).replace('.600x338', '.1920x1080')}" target="_blank" rel="${REL}"><img src="${SHOT(id, x)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></a>`).join('')}</div>` : ''}
-    ${wordOf(c) ? `<p class="gwd"><b>${esc(t('game.voice'))}</b>${esc(wordOf(c))}</p>` : ''}
+    ${wordOf(c) ? `<p class="gwd"><b>${esc(t('game.voice'))}</b>${esc(wordOf(c))}${LANG === 'ja' && c.gw?.no ? `<span class="gno">${esc(c.gw.no)}</span>` : ''}</p>` : ''}
     ${desc ? `<p class="gdd">${esc(desc)}</p>` : ''}
     <p class="gdm">${gdBadges(g)}${g.dev ? `<span class="dev">${esc(t('game.dev', { dev: g.dev }))}</span>` : ''}</p>
     <a class="gtr" href="${STEAM_APP(id)}" target="_blank" rel="${REL}">${esc(t(g.mv ? 'game.trailer' : 'game.store'))}</a>

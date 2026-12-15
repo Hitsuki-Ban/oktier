@@ -24,16 +24,18 @@ describe('カードの一言（レビューのまとめ）', () => {
     expect(s).toContain('👍 10時間：');
   });
   it('検査：長さ・値段や評価の言葉・括弧・ゲーム名', () => {
-    const ok = { ja: '友だちと指示を飛ばし合い、厨房を回すのが楽しい。1 人だとかなり忙しい', en: 'Chaotic co-op cooking fun with friends; hectic solo.', zh: '和朋友一起手忙脚乱地做菜很有趣' };
+    const ok = { ja: '友だちと叫び合って回す大混乱の厨房', no: 'ソロだと忙しい', en: 'Shouting orders in a chaotic co-op kitchen', zh: '和朋友喊着经营混乱厨房' };
     expect(checkWord(ok, 'Overcooked')).toEqual([]);
     expect(checkWord({ ...ok, ja: '短い' }, '')).toContain('ja の長さ（2）');
-    expect(checkWord({ ...ok, ja: 'セールなら買い。友だちと遊ぶと楽しいゲームです' }, '')).toContain('値段・評価の言葉');
-    expect(checkWord({ ...ok, ja: '「最高の協力ゲーム」と言われる、友だちと遊ぶ料理' }, '')).toContain('括弧');
-    expect(checkWord({ ...ok, ja: 'Overcooked は友だちと遊ぶと楽しい協力料理ゲーム' }, 'Overcooked')).toContain('ゲーム名');
+    expect(checkWord({ ...ok, ja: 'セールなら買い、友だちと遊ぶ料理' }, '')).toContain('値段・評価の言葉');
+    expect(checkWord({ ...ok, ja: '友だちと料理するのが楽しい' }, '')).toContain('決まり文句');
+    expect(checkWord({ ...ok, ja: '長'.repeat(31) }, '')).toContain('ja の長さ（31）');
+    expect(checkWord({ ...ok, ja: '「最高」と叫ぶ友だちと料理' }, '')).toContain('括弧');
+    expect(checkWord({ ...ok, ja: 'Overcooked で叫ぶ協力料理' }, 'Overcooked')).toContain('ゲーム名');
   });
-  it('英語・中国語は長すぎれば捨て、日本語は残す', () => {
-    expect(trimWord({ ja: 'あ', en: 'x'.repeat(141), zh: '中'.repeat(65) })).toEqual({ ja: 'あ', en: '', zh: '' });
-    expect(trimWord({ ja: 'あ', en: 'ok', zh: '好' })).toEqual({ ja: 'あ', en: 'ok', zh: '好' });
+  it('英語・中国語・向き不向きは長すぎれば捨て、日本語は残す（句点は外す）', () => {
+    expect(trimWord({ ja: 'あ。', no: 'の'.repeat(27), en: 'x'.repeat(81), zh: '中'.repeat(31) })).toEqual({ ja: 'あ', no: '', en: '', zh: '' });
+    expect(trimWord({ ja: 'あ', no: '短い。', en: 'ok', zh: '好' })).toEqual({ ja: 'あ', no: '短い', en: 'ok', zh: '好' });
   });
   it('作る順：無い物・版が古い物を Tier の上から、次に古い物', () => {
     const day = 100;
@@ -75,18 +77,18 @@ describe('カードの一言（レビューのまとめ）', () => {
   };
 
   it('作って置く：通った一言だけ、検査に通らない物は x、説明は残す', async () => {
-    const { r, puts, settled } = await run({ answer: (ids) => ({ items: ids.map((id) => ({ id, ja: id === 2 ? 'セールで買い' : '友だちと指示を飛ばし合い、厨房を回すのが楽しい', en: 'Fun co-op chaos.', zh: '和朋友一起很有趣' })) }) });
+    const { r, puts, settled } = await run({ answer: (ids) => ({ items: ids.map((id) => ({ id, ja: id === 2 ? 'セールで買い' : '友だちと叫び合って回す大混乱の厨房', no: 'ソロだと忙しい', en: 'Fun co-op chaos.', zh: '和朋友一起很有趣' })) }) });
     expect(r).toMatchObject({ shown: 3, made: 2, bad: 1, calls: 1, have: 2 });
     expect(settled).toEqual([[100, 20]]);
     const st = JSON.parse(puts[0]);
     expect(st.items[1].d).toBe('説明');
-    expect(st.w[1]).toMatchObject({ ja: '友だちと指示を飛ばし合い、厨房を回すのが楽しい', en: 'Fun co-op chaos.', v: WV, n: 4, at: dayOf(1_766_000_000) });
+    expect(st.w[1]).toMatchObject({ ja: '友だちと叫び合って回す大混乱の厨房', no: 'ソロだと忙しい', en: 'Fun co-op chaos.', v: WV, n: 4, at: dayOf(1_766_000_000) });
     expect(st.w[2]).toMatchObject({ x: 1 });
   });
   it('日本語のレビューが少なければ英語も読む。2 件未満なら AI を呼ばずに x', async () => {
     const { r, calls, settled } = await run({
       reviews: (url) => (url.includes('english') ? { response: { reviews: [] } } : { response: { reviews: url.includes('%22appid%22%3A1%2C') ? [rv(LONG)] : [rv(LONG), rv(LONG)] } }),
-      answer: (ids) => ({ items: ids.map((id) => ({ id, ja: '友だちと指示を飛ばし合い、厨房を回すのが楽しい', en: '', zh: '' })) })
+      answer: (ids) => ({ items: ids.map((id) => ({ id, ja: '友だちと叫び合って回す大混乱の厨房', no: '', en: '', zh: '' })) })
     });
     expect(calls.filter((u) => u.includes('english'))).toHaveLength(3);
     expect(r).toMatchObject({ empty: 1, made: 2 });

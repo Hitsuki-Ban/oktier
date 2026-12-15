@@ -126,7 +126,7 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe', 'longprobe', 'steamprobe', 'oosprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe', 'longprobe', 'steamprobe', 'oosprobe', 'wordprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   if (mode === 'steamprobe') {
@@ -223,6 +223,36 @@ async function main() {
     REENRICH_IDS: e.REENRICH_IDS || undefined
   } as unknown as Env;
 
+  if (mode === 'wordprobe') {
+    // 確かめる用（KV・D1 に書かない。AI の枠の予約だけは本体の D1 に書く）：決めた数本で、今の一言と、今の作り方で作った一言を並べる
+    const ids = (e.WORD_PROBE_IDS || '448510,1087760,645630,704850,870780,431240,658850,8850').split(',').map(Number).filter(Boolean);
+    const cur = JSON.parse((await kvGet(cf, GD_KEY)) ?? '{}') as { items?: Record<string, { n?: string }>; w?: Record<string, { ja?: string; no?: string; v?: number }> };
+    const old = { ...(cur.w ?? {}) };
+    const tiers = JSON.parse((await env.KV.get('tiers')) ?? '{}') as { items?: { c: { key?: string; n?: string } }[] };
+    const names = new Map((tiers.items ?? []).map((it) => [Number(String(it.c.key ?? '').split(':')[1]), it.c.n ?? '']));
+    for (const id of ids) delete cur.w?.[id];
+    let out = '';
+    const { budget: aiBudget, budgetDb, limits } = aiRoutes(env);
+    const r = await refreshWords({
+      tiersJson: JSON.stringify({ items: ids.map((id: number) => ({ t: 'S', c: { key: `steam:${id}`, n: names.get(id) ?? '' } })) }),
+      current: JSON.stringify(cur),
+      fetchJson: (url) => getJson('steam-reviews', url, { headers: { 'Accept-Language': 'ja' } }, { timeoutMs: 15000, retries: 0, retry429: false }),
+      put: async (v) => { out = v; },
+      apiKey: env.OPENAI_API_KEY!,
+      route: { model: e.GAME_WORDS_MODEL || 'gpt-5.6-luna', effort: (e.GAME_WORDS_EFFORT || 'low') as Effort },
+      budget: aiBudget, perRun: ids.length, gapMs: 1200, deadline: Date.now() + 8 * 60_000, nowSec: now, log
+    });
+    log(`WP|${JSON.stringify(r)}`);
+    const neu = (JSON.parse(out || '{}') as { w?: Record<string, { ja?: string; no?: string; en?: string; zh?: string; x?: 1 }> }).w ?? {};
+    for (const id of ids) {
+      log(`WP|#${id} ${names.get(id) ?? ''}`);
+      log(`WP|  前：${old[id]?.ja ?? '（無し）'}`);
+      log(`WP|  後：${neu[id]?.ja ?? '（無し）'}${neu[id]?.x ? '（作らず）' : ''}`);
+      log(`WP|  向き：${neu[id]?.no ?? ''} / en：${neu[id]?.en ?? ''} / zh：${neu[id]?.zh ?? ''}`);
+    }
+    log(await budgetReport(budgetDb, limits));
+    return;
+  }
   if (mode === 'oosprobe') {
     // 確かめる用（書かない・外部 API を呼ばない）：本番の行で、値段の取れなかった品（最後の取り直しの日より offers_daily の最後の日が古い）に
     // oos を付けたとして、Tier の組み立てがどう変わるか
