@@ -11,7 +11,7 @@ const API = 'https://api.steampowered.com';
 export const WV = 1;
 /** 作り直す間（日）。作れなかった品（x）は早めにやり直す */
 export const WORD_DAYS = 30;
-const RETRY_DAYS = 5;
+const RETRY_DAYS = 2;
 /** 一覧から外れてこれだけたった品は消す */
 const KEEP_DAYS = 21;
 /** 1 回の呼び出しに入れる本数 */
@@ -94,12 +94,15 @@ const len = (s: string) => [...s].length;
 /** 値段・評価の言葉（一言に入れない） */
 const PRICEY = /(円|¥|￥|セール|割引|値引|安い|安く|お得|コスパ|\d+\s*%|好評|不評|高評価|低評価|神ゲー|ネタバレ|sale|discount|cheap|price|折扣|便宜|特价)/i;
 
+/** 英語・中国語は長すぎれば捨てる（今の画面は日本語だけ。日本語の一言は残す） */
+export function trimWord(w: { ja: string; en: string; zh: string }): { ja: string; en: string; zh: string } {
+  return { ja: w.ja, en: len(w.en) <= 140 ? w.en : '', zh: len(w.zh) <= 64 ? w.zh : '' };
+}
+
 /** 検査。通らなければ理由 */
 export function checkWord(w: { ja: string; en: string; zh: string }, name: string): string[] {
   const out: string[] = [];
   if (len(w.ja) < 12 || len(w.ja) > 64) out.push(`ja の長さ（${len(w.ja)}）`);
-  if (w.en && len(w.en) > 140) out.push(`en の長さ（${len(w.en)}）`);
-  if (w.zh && len(w.zh) > 64) out.push(`zh の長さ（${len(w.zh)}）`);
   if (PRICEY.test(w.ja) || PRICEY.test(w.en) || PRICEY.test(w.zh)) out.push('値段・評価の言葉');
   if (/[「」『』"“”]/.test(w.ja)) out.push('括弧');
   if (/[\u{1F300}-\u{1FAFF}☀-➿]/u.test(w.ja + w.en + w.zh)) out.push('絵文字');
@@ -228,8 +231,9 @@ export async function refreshWords(o: WordOpts): Promise<WordResult> {
     await o.budget.settle(t, a.input, a.output);
     r.calls++; r.input += a.input; r.output += a.output;
     for (const g of batch) {
-      const got = a.out.get(g.id);
-      if (!got) { r.failed++; continue; }   // 応答に無かった品は書かない（次の回にやり直す）
+      const raw = a.out.get(g.id);
+      if (!raw) { r.failed++; continue; }
+      const got = trimWord(raw);   // 応答に無かった品は書かない（次の回にやり直す）
       changed = true;
       if (!got.ja) { w[g.id] = { at: day, n: g.reviews.length, v: WV, x: 1 }; r.empty++; continue; }
       const issues = checkWord(got, g.name);

@@ -51,5 +51,5 @@ jobs:
           # カードの一言（Steam のレビューを AI で 1 行に）。キーは本体と同じ。OpenAI の 1 日の枠は本体の本番 D1（oktier）の ai_budget で分け合う
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           AI_BUDGET_D1_ID: ${{ secrets.D1_DATABASE_ID }}
-          GAME_WORDS_PER_RUN: '60'
+          GAME_WORDS_PER_RUN: '120'
         run: npx tsx src/node/crawl.ts
