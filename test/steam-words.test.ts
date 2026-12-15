@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkWord, dueWords, inputOfW, parseReviews, refreshWords, reviewTextUrl, shownGames, WV, type Word } from '../src/domains/steam/words';
+import { checkWord, dueWords, trimWord, inputOfW, parseReviews, refreshWords, reviewTextUrl, shownGames, WV, type Word } from '../src/domains/steam/words';
 import { dayOf } from '../src/domains/steam/details';
 
 const tiers = (rows: [string, number, string][]) => JSON.stringify({ items: rows.map(([t, id, n]) => ({ t, c: { key: `steam:${id}`, n } })) });
@@ -31,13 +31,17 @@ describe('カードの一言（レビューのまとめ）', () => {
     expect(checkWord({ ...ok, ja: '「最高の協力ゲーム」と言われる、友だちと遊ぶ料理' }, '')).toContain('括弧');
     expect(checkWord({ ...ok, ja: 'Overcooked は友だちと遊ぶと楽しい協力料理ゲーム' }, 'Overcooked')).toContain('ゲーム名');
   });
+  it('英語・中国語は長すぎれば捨て、日本語は残す', () => {
+    expect(trimWord({ ja: 'あ', en: 'x'.repeat(141), zh: '中'.repeat(65) })).toEqual({ ja: 'あ', en: '', zh: '' });
+    expect(trimWord({ ja: 'あ', en: 'ok', zh: '好' })).toEqual({ ja: 'あ', en: 'ok', zh: '好' });
+  });
   it('作る順：無い物・版が古い物を Tier の上から、次に古い物', () => {
     const day = 100;
     const w: Record<string, Word> = {
       2: { ja: 'x', at: day - 31, n: 5, v: WV },
       3: { ja: 'x', at: day - 1, n: 5, v: WV },
       4: { ja: 'x', at: day - 1, n: 5, v: WV - 1 },
-      5: { at: day - 6, n: 0, v: WV, x: 1 }
+      5: { at: day - 2, n: 0, v: WV, x: 1 }
     };
     expect(dueWords([1, 2, 3, 4, 5], w, day)).toEqual([1, 4, 2, 5]);
   });
