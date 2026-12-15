@@ -387,11 +387,12 @@ function offHtml(it, save) {
 }
 
 // カードの一言。ゲーム版は遊んだ人の声（レビューのまとめ）を出す。注意の札（アリ？・評価の割れ・確かめ中など）のときと、一言がまだ無いときは値段の理由
+const wordWarn = (it, trap) => trap || it.ax[1] < 35 || it.ser === 'old' || it.vr;
+// レビューの付き方に気になる点がある品・発売直後の割引は、その理由を残す
+const headWord = (it, c, trap) => (GAME && !(wordWarn(it, trap) || (c.ts ?? 0) >= 2 || it.ln) ? wordOf(c) : '');
 function cardWord(it, c, trap) {
-  const warn = trap || it.ax[1] < 35 || it.ser === 'old' || it.vr;
-  // レビューの付き方に気になる点がある品・発売直後の割引は、その理由を残す
-  const keep = warn || (c.ts ?? 0) >= 2 || it.ln;
-  const gw = GAME && !keep ? wordOf(c) : '';
+  const warn = wordWarn(it, trap);
+  const gw = headWord(it, c, trap);
   if (gw) return `<p class="w gw">${esc(gw)}</p>`;
   return `<p class="w${warn ? ' warn' : ''}">${esc(it.w || it.why)}</p>`;
 }
@@ -429,7 +430,7 @@ const STEAM_APP = (id) => `https://store.steampowered.com/app/${id}/`;
 const SHOT = (id, stem) => `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${id}/${stem}.600x338.jpg`;
 const appidOf = (c) => { const m = /^steam:(\d+)$/.exec(c.key ?? ''); return m ? Number(m[1]) : 0; };
 // 詳細：画面写真（4 枚まで）・開発元・ストア（予告編）への案内
-function gameDtl(c) {
+function gameDtl(c, head) {
   const g = c.gd;
   const id = appidOf(c);
   if (!g || !id) return '';
@@ -437,7 +438,7 @@ function gameDtl(c) {
   const desc = descOf(c);
   return `<div class="gdx">
     ${shots.length ? `<div class="gss" role="list" aria-label="${esc(t('game.shots'))}">${shots.map((x) => `<a role="listitem" href="${SHOT(id, x).replace('.600x338', '.1920x1080')}" target="_blank" rel="${REL}"><img src="${SHOT(id, x)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></a>`).join('')}</div>` : ''}
-    ${wordOf(c) ? `<p class="gwd"><b>${esc(t('game.voice'))}</b>${esc(wordOf(c))}${LANG === 'ja' && c.gw?.no ? `<span class="gno">${esc(c.gw.no)}</span>` : ''}</p>` : ''}
+    ${head ? (LANG === 'ja' && c.gw?.no ? `<p class="gwd"><span class="gno">${esc(c.gw.no)}</span></p>` : '') : wordOf(c) ? `<p class="gwd"><b>${esc(t('game.voice'))}</b>${esc(wordOf(c))}${LANG === 'ja' && c.gw?.no ? `<span class="gno">${esc(c.gw.no)}</span>` : ''}</p>` : ''}
     ${desc ? `<p class="gdd">${esc(desc)}</p>` : ''}
     <p class="gdm">${gdBadges(g)}${g.dev ? `<span class="dev">${esc(t('game.dev', { dev: g.dev }))}</span>` : ''}</p>
     <a class="gtr" href="${STEAM_APP(id)}" target="_blank" rel="${REL}">${esc(t(g.mv ? 'game.trailer' : 'game.store'))}</a>
@@ -598,6 +599,8 @@ function dtlHtml(it) {
     return `<span class="ax${v < 35 ? ' low' : ''}"><span><span>${l}</span><b>${v}</b></span><i><i style="width:${v}%"></i></i></span>`;
   }).join('');
   const img = c.img ? `<img src="${safeUrl(c.img)}" alt="" decoding="async" referrerpolicy="no-referrer">` : TAG;
+  // ゲーム版：見出しは「何をして遊ぶか＋なぜ面白いか」の一言。注意の札のときは値段の理由のまま
+  const hw = headWord(it, c, it.t === 'T');
   return `<section class="dtl t${it.t}" id="dtl-${c.id}" data-id="${c.id}" aria-label="${esc(t('dtl.label', { name: qname(it) }))}"><div class="sh-in">
     <header class="sh-h">
       <span class="sh-ph">${img}</span>
@@ -607,8 +610,8 @@ function dtlHtml(it) {
       </div>
       <button type="button" class="x" data-act="det" aria-label="${t('dtl.close')}">${CLOSE}</button>
     </header>
-    <p class="why${it.ax[1] < 35 || it.ser === 'old' || it.t === 'T' ? ' warn' : ''}">${esc(it.why)}</p>
-    ${GAME ? gameDtl(c) : ''}
+    ${hw ? `<p class="why gwh">${esc(hw)}</p>` : `<p class="why${it.ax[1] < 35 || it.ser === 'old' || it.t === 'T' ? ' warn' : ''}">${esc(it.why)}</p>`}
+    ${GAME ? gameDtl(c, !!hw) : ''}
     <div class="rows" role="group" aria-label="${t('dtl.rows')}">${shopRows(it, shopsOf(c))}</div>
     ${graphHtml(it, T.line, hasHist)}
     ${calcHtml(it)}
