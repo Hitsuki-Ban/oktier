@@ -544,3 +544,8 @@ html[data-site="games"] .gtr:hover{color:var(--on-ink)}
 html[data-site="games"] .w.warn,html[data-site="games"] .why.warn,html[data-site="games"] .ax.low b,html[data-site="games"] .row.best .num,html[data-site="games"] .calc .unk,html[data-site="games"] .rcp.up{color:#FF7A8E}
 html[data-site="games"] .pw>.ck>.ps{color:#FFC23D}
 html[data-site="games"] .rcp,html[data-site="games"] .pw>.ck,html[data-site="games"] .wq{color:#8E8CA0}
+/* ゲーム版：カードの一言（遊んだ人の声）。値段の理由より目立たせ、3 行まで（狭いカードは 2 行） */
+html[data-site="games"] .w.gw{color:var(--ink);font-weight:700;font-size:12.5px;line-height:1.5;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
+@container (max-width:200px){html[data-site="games"] .w.gw{-webkit-line-clamp:2;line-clamp:2}}
+html[data-site="games"] .gwd{margin:0;font-size:14px;line-height:1.6;font-weight:700;color:var(--ink)}
+html[data-site="games"] .gwd b{display:block;margin-bottom:2px;font-size:11px;font-weight:700;letter-spacing:.04em;color:var(--sub)}

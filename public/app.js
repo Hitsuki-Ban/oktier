@@ -328,6 +328,17 @@ function offHtml(it, save) {
   return `<button type="button" class="${cls}" data-act="sv" aria-pressed="${on}" aria-label="${t('card.save_label', { save: yen(save), pct: off(it.c) })}">${pct}<span class="num os">${t('card.save', { save: yen(save) })}</span></button>`;
 }
 
+// カードの一言。ゲーム版は遊んだ人の声（レビューのまとめ）を出す。注意の札（アリ？・評価の割れ・確かめ中など）のときと、一言がまだ無いときは値段の理由
+function cardWord(it, c, trap) {
+  const warn = trap || it.ax[1] < 35 || it.ser === 'old' || it.vr;
+  // レビューの付き方に気になる点がある品・発売直後の割引は、その理由を残す
+  const keep = warn || (c.ts ?? 0) >= 2 || it.ln;
+  const gw = GAME && !keep ? wordOf(c) : '';
+  if (gw) return `<p class="w gw">${esc(gw)}</p>`;
+  return `<p class="w${warn ? ' warn' : ''}">${esc(it.w || it.why)}</p>`;
+}
+// ゲーム版：遊んだ人の声（/api/gdetail の w）。画面の言語の物だけ
+const wordOf = (c) => c.gw?.[LANG === 'en' ? 'en' : LANG.startsWith('zh') ? 'zh' : 'ja'] ?? '';
 // ゲーム版：評価の行（Steam の評価の言葉・好評率・件数・発売年）とタグ。
 // レビューの付き方に気になる点が 2 つ以上（ts）の品は、好評率を薄くして「？」を付ける（理由の一言はカードの上の行に出る）
 function gameLine(c) {
@@ -337,7 +348,8 @@ function gameLine(c) {
   const rv = r ? (doubt ? `<span class="dbt" title="${esc(t('game.trust_tip'))}">${esc(r)}<b aria-hidden="true">${t('game.doubt')}</b></span>` : esc(r)) : '';
   const parts = [rv, y ? esc(t('game.year', { y })) : ''].filter(Boolean).join(t('dtl.sep'));
   const tags = tagsOf(c);
-  const desc = descOf(c);
+  // 遊んだ人の声があるときは、ストアの説明は詳しい画面だけに（カードに文が 2 つ並ばないように）
+  const desc = wordOf(c) ? '' : descOf(c);
   const badges = gdBadges(c.gd);
   return `${parts ? `<p class="gv">${parts}</p>` : ''}${badges ? `<p class="gb">${badges}</p>` : ''}${desc ? `<p class="gd">${esc(desc)}</p>` : ''}${tags.length ? `<p class="gt">${tags.map((x) => `<span>${esc(x)}</span>`).join('')}</p>` : ''}`;
 }
@@ -367,6 +379,7 @@ function gameDtl(c) {
   const desc = descOf(c);
   return `<div class="gdx">
     ${shots.length ? `<div class="gss" role="list" aria-label="${esc(t('game.shots'))}">${shots.map((x) => `<a role="listitem" href="${SHOT(id, x).replace('.600x338', '.1920x1080')}" target="_blank" rel="${REL}"><img src="${SHOT(id, x)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></a>`).join('')}</div>` : ''}
+    ${wordOf(c) ? `<p class="gwd"><b>${esc(t('game.voice'))}</b>${esc(wordOf(c))}</p>` : ''}
     ${desc ? `<p class="gdd">${esc(desc)}</p>` : ''}
     <p class="gdm">${gdBadges(g)}${g.dev ? `<span class="dev">${esc(t('game.dev', { dev: g.dev }))}</span>` : ''}</p>
     <a class="gtr" href="${STEAM_APP(id)}" target="_blank" rel="${REL}">${esc(t(g.mv ? 'game.trailer' : 'game.store'))}</a>
@@ -395,7 +408,7 @@ function cardHtml(it) {
     </a>
     ${kindBtn(it, ' kb')}
     <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${ariLabel(n, it.t === 'T')}" data-tip="${t('ari.tip')}"><span class="ab">${ANT}<span class="at">${ariWord(it.t === 'T')}</span><span class="an num">${n || ''}</span></span></button>
-    <div class="mid">${miniSpark(it)}<p class="w${trap || it.ax[1] < 35 || it.ser === 'old' || it.vr ? ' warn' : ''}">${esc(it.w || it.why)}</p>${GAME ? gameLine(c) : ''}</div>
+    <div class="mid">${miniSpark(it)}${cardWord(it, c, trap)}${GAME ? gameLine(c) : ''}</div>
     <div class="pw${st.sv.has(c.id) ? ' saved' : ''}" style="--pl:${[...yen(best.eff)].length}">
       <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(t('card.price', { shop: best.nm, price: yen(best.eff) }))}${rowsLen(c) > 1 ? t('card.price_more', { n: rowsLen(c) - 1 }) : ''}${off(c) >= 1 ? t('card.price_off', { pct: off(c) }) : ''}${open ? t('card.price_close') : t('card.price_open')}">
         <span class="pt"><small class="sh"><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 && !mori ? `<span class="sx">${t('card.more_shops', { n: rowsLen(c) - 1 })}</span>` : ''}</small>${mori}${GAME ? listHtml(c, best) : save ? `<small class="bl" aria-hidden="true"><span class="blw">${t('card.usual')}<s>${yen(c.usual)}</s></span><b class="bln">${t('card.save', { save: yen(save) })}</b></small>` : ''}</span>
@@ -974,7 +987,7 @@ async function getTiers(live = false) {
   const [res, tr, gd] = await Promise.all([fetch('/api/tiers' + (live ? '?live=1' : '')), getI18n(), getGdetail()]);
   const d = localize(await res.json(), tr);
   // ゲーム版：ゲームの中身を appid で付ける（返らなかった品 x は付けない）
-  if (gd?.items) for (const it of d.items ?? []) { const g = gd.items[appidOf(it.c)]; if (g && !g.x) it.c.gd = g; }
+  if (gd?.items) for (const it of d.items ?? []) { const id = appidOf(it.c); const g = gd.items[id]; if (g && !g.x) it.c.gd = g; const w = gd.w?.[id]; if (w && !w.x) it.c.gw = w; }
   // 追跡を始めたばかり（大半が 3 日以内）のうちは、全部が NEW になって意味が無いので付けない
   const its = d.items ?? [];
   if (its.filter((it) => it.c.nw).length > its.length / 2) for (const it of its) it.c.nw = false;
