@@ -502,12 +502,12 @@ function gfPanel(cnt, shown) {
   const el = $('#gpan');
   const keys = gfKeys(st.gf);
   if (st.gfOpen) {
-    const secs = GF_SECTIONS.map(([title, opts]) => `<div class="gps"><b>${esc(t(title))}</b><div class="gpo">${opts.map((k) => {
+    const secs = GF_SECTIONS.map(([title, opts]) => `<div class="gfs"><b>${esc(t(title))}</b><div class="gfo">${opts.map((k) => {
       const on = gfOn(st.gf, k);
       const n = cnt(gfOnly(st.gf, k));
       return `<button type="button" class="chip" data-gf="${k}" aria-pressed="${on}"${!n && !on ? ' disabled' : ''}${k === 'tr:1' ? ` title="${esc(t('gf.trust_tip'))}"` : ''}>${esc(t(GF_LABEL[k]))}<span class="num">${n}</span></button>`;
     }).join('')}</div></div>`).join('');
-    el.innerHTML = `<div class="gp" role="group" aria-label="${esc(t('gf.title'))}">${secs}<div class="gpf">${keys.length ? `<button type="button" class="chip" data-gf="clear">${esc(t('gf.clear'))}</button>` : ''}<button type="button" class="chip go" data-gfopen="0">${esc(t('gf.show', { n: shown }))}</button></div></div>`;
+    el.innerHTML = `<div class="gfp" role="group" aria-label="${esc(t('gf.title'))}">${secs}<div class="gff">${keys.length ? `<button type="button" class="chip" data-gf="clear">${esc(t('gf.clear'))}</button>` : ''}<button type="button" class="chip gfgo" data-gfopen="0">${esc(t('gf.show', { n: shown }))}</button></div></div>`;
     el.hidden = false;
   } else if (keys.length) {
     el.innerHTML = `<div class="gpills">${keys.map((k) => `<button type="button" class="pill" data-gf="${k}" aria-label="${esc(t('empty.remove', { name: t(GF_LABEL[k]) }))}">${esc(t(GF_LABEL[k]))}<span aria-hidden="true">×</span></button>`).join('')}<button type="button" class="pill clr" data-gf="clear">${esc(t('gf.clear'))}</button></div>`;
@@ -545,7 +545,7 @@ function render() {
     return `<button type="button" class="chip" data-gf="${k}" aria-pressed="${on}">${esc(label)}<span class="num">${cnt(on ? st.gf : gfToggle(st.gf, k))}</span></button>`;
   }) : [];
   const more = GAME ? [`<button type="button" class="chip gmore" data-gfopen="1" aria-expanded="${st.gfOpen}" aria-controls="gpan"${gfN() ? ' aria-pressed="true"' : ''}>${esc(gfN() ? t('gf.more_n', { n: gfN() }) : t('gf.more'))}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${st.gfOpen ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'}"/></svg></button>`] : [];
-  $('#chips').innerHTML = [kinds[0], ...quick, ...caps, ...more, '<span class="csep" aria-hidden="true"></span>', ...kinds.slice(1)].join('');
+  $('#chips').innerHTML = [kinds[0], ...more, ...quick, ...caps, '<span class="csep" aria-hidden="true"></span>', ...kinds.slice(1)].join('');
   if (GAME) gfPanel(cnt, vis.filter((it) => it.t !== 'T').length);
   chipEdges();
 
