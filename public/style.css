@@ -502,6 +502,21 @@ html[data-site="games"] .gv{margin:2px 0 0;font-size:12px;color:var(--sub)}
 /* ゲーム版：タグ（3 つまで）・レビューの付き方に気になる点がある品の好評率（薄く＋「？」）・ロゴ横の GAMES */
 html[data-site="games"] .gt{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 0;min-width:0;max-height:19px;overflow:hidden}
 html[data-site="games"] .gt span{max-width:100%;flex:none;box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:1px 6px;border-radius:4px;background:var(--soft);color:var(--sub);font-size:11px;font-weight:700;line-height:1.5}
+/* ゲーム版：ゲームの中身（日本語対応・遊び方の札、一言説明 2 行まで）。詳細は画面写真の横並び・開発元・ストアへの案内 */
+html[data-site="games"] .gb{display:flex;flex-wrap:wrap;gap:4px;margin:0;max-height:19px;overflow:hidden}
+html[data-site="games"] .gb span,html[data-site="games"] .gdm span{flex:none;padding:0 6px;border:1px solid var(--line);border-radius:4px;color:var(--ink);font-size:11px;font-weight:700;line-height:17px;white-space:nowrap}
+html[data-site="games"] .gb .ja,html[data-site="games"] .gdm .ja{border-color:var(--B);color:var(--B)}
+html[data-site="games"] .gb .ja.no,html[data-site="games"] .gdm .ja.no{border-color:var(--line);color:var(--sub)}
+html[data-site="games"] .gd{margin:0;font-size:12px;line-height:1.5;color:var(--sub);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+html[data-site="games"] .gdx{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+html[data-site="games"] .gss{display:flex;gap:6px;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+html[data-site="games"] .gss a{flex:0 0 min(72%,300px);scroll-snap-align:start;border-radius:8px;overflow:hidden;background:var(--soft);aspect-ratio:16/9}
+html[data-site="games"] .gss img{display:block;width:100%;height:100%;object-fit:cover}
+html[data-site="games"] .gdd{margin:0;font-size:14px;line-height:1.6}
+html[data-site="games"] .gdm{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0}
+html[data-site="games"] .gdm .dev{border:0;padding:0 0 0 4px;color:var(--sub);font-weight:500}
+html[data-site="games"] .gtr{align-self:flex-start;display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1.5px solid var(--ink);border-radius:999px;font-size:13px;font-weight:700;text-decoration:none}
+@media (hover:hover){html[data-site="games"] .gtr:hover{background:var(--ink);color:#fff}}
 html[data-site="games"] .dbt{opacity:.55}
 html[data-site="games"] .dbt b{margin-left:1px;font-weight:900}
 html[data-site="games"] h1.logo{display:flex;align-items:center;gap:6px}

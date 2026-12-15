@@ -8,6 +8,7 @@ import type { Job } from './jobs';
 import { buildAndStore, detect, detectSale, MODE_KEY, MODE_OVERRIDE_KEY, recapKeyOf, runJob, scheduleCrawl, servedFinal, siteInfoOf, withSite } from './pipeline';
 import { resolve as resolveLocale, DEFAULT_LOCALE } from './i18n/locale';
 import { i18nKey } from './i18n/translate';
+import { GD_KEY } from './domains/steam/details';
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(typeof data === 'string' ? data : JSON.stringify(data), {
@@ -56,6 +57,18 @@ async function tiers(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
 
 // 商品の訳（名前・タグ・説明・仕様）。KV の i18n:<言語> をそのまま返す（クロールが訳したときだけ書き換える）。
 // 日本語・対応していない言語・まだ訳が無いときは空（画面は日本語のまま出す）
+/** ゲーム版：ゲームの中身（一言説明・日本語対応・遊ぶ人数・画面写真）。巡回が KV gdetail に置く。無ければ空 */
+async function gdetail(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const cache = caches.default;
+  const key = new Request(new URL('/api/gdetail', req.url).toString());
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const body = await env.KV.get(GD_KEY);
+  const res = json(body ?? '{"v":1,"items":{}}', 200, { 'Cache-Control': 'public, max-age=300' });
+  ctx.waitUntil(cache.put(key, res.clone()));
+  return res;
+}
+
 async function i18n(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const lang = resolveLocale(new URL(req.url).searchParams.get('lang'), null);
   if (lang === DEFAULT_LOCALE) return json({ lang, items: {} }, 200, { 'Cache-Control': 'public, max-age=3600' });
@@ -173,6 +186,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (path === '/robots.txt' && env.NOINDEX === '1') return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     if (path === '/api/tiers' && req.method === 'GET') return await tiers(req, env, ctx);
     if (path === '/api/i18n' && req.method === 'GET') return await i18n(req, env, ctx);
+    if (path === '/api/gdetail' && req.method === 'GET') return await gdetail(req, env, ctx);
     if (path === '/api/vote' && req.method === 'POST') return await vote(req, env);
     if (path === '/api/recap' && req.method === 'GET') {
       // 答え合わせ（アーカイブ中のセールの、終了時点の S・A・TRAP のその後の値段）。アーカイブでなければ 404

@@ -86,6 +86,24 @@ describe('Steam のドメイン', () => {
     expect(b3.game?.trust).toBe(2);
     expect(urls.filter((u) => u.includes('/GetAppReviews/'))).toHaveLength(0);
   });
+  it('待ちは、いま一覧で上の Tier の品から確かめる（同じ順なら古い順）', async () => {
+    const asked: number[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => {
+      if (String(u).includes('/GetAppReviews/')) {
+        const j = JSON.parse(new URL(String(u)).searchParams.get('input_json') ?? '{}');
+        if (j.purchase_type === 0) asked.push(Number(j.appid ?? new URL(String(u)).searchParams.get('appid')));
+        return new Response(JSON.stringify({ response: { query_summary: { total_positive: 90, total_reviews: 100 } } }));
+      }
+      return new Response(JSON.stringify({ success: 1, total_count: 1, results_html: row(20, 'B', 75, '¥ 250', '¥ 1,000', 95, '9,000') }));
+    }));
+    const trustStore = {
+      load: async () => ({ 1: [0, 5, 1], 2: [0, 1, 1], 3: [0, 9, 1], 4: [0, 2, 1] }) as never,
+      save: async () => {},
+      rank: async () => new Map([['3', 0], ['4', 1]])
+    };
+    await createSteamDomain({ gapMs: 0, trustStore, trustPerRun: 3 }).collect('steam:20');
+    expect(asked).toEqual([3, 4, 2]);
+  });
   it('確かめが 2 度 429 なら、この回の確かめを止めて検索・価格は続ける', async () => {
     vi.stubGlobal('fetch', vi.fn(async (u: string) => String(u).includes('/GetAppReviews/')
       ? new Response('', { status: 429 })

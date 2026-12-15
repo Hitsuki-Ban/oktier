@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { Env } from '../env';
 import type { Job } from '../jobs';
 import { dayIndexOfDay, jstDay, nowSec } from '../engine';
-import { redact } from '../lib/http';
+import { getJson, redact } from '../lib/http';
 import { aiUsage, buildInput, enrich, PROMPT_VERSION, type AiInfo, type Effort, type Route } from '../ai';
 import { domainFrom } from '../domain';
 import { aiRoutes, assess, buildAndStore, buildRows, factsOf, runJob, scheduleCrawl, servedFinal, type ProductRow } from '../pipeline';
@@ -22,6 +22,7 @@ import { windows } from '../engine/sale';
 import { dayIndex } from '../engine/time';
 import { scoringOf } from '../domain';
 import { d1Bookmark, d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
+import { GD_KEY, refreshDetails } from '../domains/steam/details';
 import { LocalD1, LocalKV, LocalQueue, longShownSame, packSql } from './localD1';
 
 /** セール終了時点の順位を置く KV のキー（tiers・mode より先に置く） */
@@ -1157,6 +1158,22 @@ async function main() {
         if (map !== await env.KV.get(i18nKey(lang))) { await kvPut(cf, i18nKey(lang), map); log(`KV ${i18nKey(lang)}: ${map.length} バイト`); }
       }
     }
+  }
+  // 5. ゲームの中身（ゲーム版だけ）：一言説明・日本語対応・遊ぶ人数・画面写真。Steam の appdetails から KV gdetail へ。D1 には書かない
+  if ((env as Env).DOMAIN === 'steam' && (mode === 'crawl' || mode === 'build') && e.GAME_DETAIL_PER_RUN !== '0') {
+    try {
+      const r = await refreshDetails({
+        tiersJson: kv.puts.get('tiers') ?? await env.KV.get('tiers'),
+        current: await kvGet(cf, GD_KEY),
+        fetchJson: (url) => getJson('steam-details', url, { headers: { 'Accept-Language': 'ja' } }, { timeoutMs: 15000, retries: 0, retry429: false }),
+        put: async (v) => { if (!dry) await kvPut(cf, GD_KEY, v); },
+        perRun: Number(e.GAME_DETAIL_PER_RUN ?? 150),
+        gapMs: Number(e.GAME_DETAIL_GAP_MS ?? 1600),
+        deadline: Math.min(Date.now() + Number(e.GAME_DETAIL_MINUTES ?? 6) * 60_000, started + Number(e.TRANSLATE_END ?? 53) * 60_000),
+        nowSec: now
+      });
+      log(`ゲームの中身: ${JSON.stringify(r)}${dry ? '（dry なので置かない）' : ''}`);
+    } catch (err) { log(`ゲームの中身：失敗 ${String((err as Error)?.message ?? err).slice(0, 120)}`); }
   }
   // 長期の要約（表示だけ）：一覧に 1 年の最安が付いた件数・「1年で最安」・食い違いで出さなかった記録
   {
