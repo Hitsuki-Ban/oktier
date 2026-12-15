@@ -8,7 +8,7 @@ import { dayOf, type DetailStore } from './details';
 
 const API = 'https://api.steampowered.com';
 /** プロンプトの版。上げると全部作り直す */
-export const WV = 1;
+export const WV = 2;
 /** 作り直す間（日）。作れなかった品（x）は早めにやり直す */
 export const WORD_DAYS = 30;
 const RETRY_DAYS = 2;
@@ -18,8 +18,8 @@ const KEEP_DAYS = 21;
 export const BATCH = 4;
 export const MAX_OUT = 4000;
 
-/** 1 本分。ja・en・zh = 一言、at = 作った日（日本時間の日番号）、n = 読んだレビューの数、v = 版、x = 作れなかった（レビューが中身を語っていない・検査に通らない） */
-export interface Word { ja?: string; en?: string; zh?: string; at: number; n: number; v: number; x?: 1 }
+/** 1 本分。ja = 一言（面白さの核）、no = 向き不向き（詳しい画面）、en・zh = 一言の訳、at = 作った日（日本時間の日番号）、n = 読んだレビューの数、v = 版、x = 作れなかった（レビューが中身を語っていない・検査に通らない） */
+export interface Word { ja?: string; no?: string; en?: string; zh?: string; at: number; n: number; v: number; x?: 1 }
 export type WordStore = DetailStore & { w?: Record<string, Word> };
 
 /** レビューの本文（「参考になった」順）。day_range 0＝期間で絞らない。言語ごとに取る */
@@ -48,17 +48,19 @@ export function parseReviews(j: unknown): Review[] {
 /** AI に渡す 1 本分の材料 */
 export interface WordSrc { id: number; name: string; desc?: string; reviews: Review[] }
 
-export const SYSTEM_W = `あなたは Steam のゲームを紹介する編集者です。遊んだ人のレビューから、そのゲームの面白さと向き不向きを、買うか迷っている人に一言で伝えます。
+export const SYSTEM_W = `あなたは Steam のゲームのキャッチコピーを書く編集者です。遊んだ人のレビューを読み、「これ面白そう」と一目で思える一言を書きます。
 
-ゲームごとに ja・en・zh を返します。
-- ja：日本語で 20〜50 字の 1 文。「何が楽しいか（遊んだ感触）」と「どんな人に向くか、または気をつける点」。
-- レビューの多くが言っていることだけを書く。1 人だけの意見や、あなたの知識・想像は入れない。
-- 値段・セール・割引・お得さ・点数・「好評」などの評価の言葉には触れない（別に出ている）。
-- ネタバレ、誇張（神ゲー・最高・必ずハマる など）、レビューの言い回しの丸写し、絵文字、かぎ括弧は使わない。
-- 評価が割れているなら、割れ方を素直に（例：〜が楽しい一方、〜に不満の声も）。
-- レビューがゲームの中身を語っていない（冗談・ネタ・一言だけ・不具合の話だけ）なら、ja・en・zh を空にする。
-- en：ja と同じ内容を自然な英語で 100 字以内。zh：简体中文，45 字以内。
-- ゲーム名は書かない（カードに出ている）。`;
+ゲームごとに ja・no・en・zh を返します。
+- ja：何をして遊ぶゲームで、なぜ面白いのかが一読でわかる一言を、12〜26 字で。形は「何をするか、＋面白さ」。前半に遊ぶ中身を具体的な動詞で、後半にその面白さの正体（〜の緊張感・〜する快感・〜が笑える・〜がクセになる・〜の手応え など、レビューが言っている気持ち）を置く（例：崩れそうな橋を組んで車を渡す、失敗まで笑える物理パズル／拾った物を組み合わせ、無人島で生き延びる工夫の楽しさ／倒すほど強くなる、あと一回が止まらない周回）。何をするかだけで終わらせない。
+  - 声に出して自然に読める日本語で。助詞を省いて漢字を詰め込まない。
+  - 体言止めでよい。句点（。）は付けない。読点は 1 つまで。
+  - 「楽しい」「魅力」「爽快」「おすすめ」「〜できる」だけで済ませない。ジャンル名の言い換え（例：本格的な FPS）にしない。
+  - 欠点・注意・向き不向きは書かない（no に書く）。
+- no：向き不向きか注意を 1 つだけ、6〜20 字で（例：ソロだと忙しい／後半は作業の繰り返し／数時間で終わる）。日本語に対応しているかどうかは書かない（別に表示する）。レビューの多くが言うことがなければ空。
+- どちらも、レビューの多くが言っていることだけ。1 人だけの意見や、あなたの知識・想像は入れない。
+- 値段・セール・割引・お得さ・点数・「好評」などの評価の言葉、ネタバレ、誇張（神ゲー・必ずハマる など）、絵文字、かぎ括弧、ゲーム名は使わない。
+- レビューがゲームの中身を語っていない（冗談・ネタ・一言だけ・不具合の話だけ）なら、全部を空にする。
+- en：ja を自然な英語で 50 字以内。zh：ja を简体中文で 20 字以内。`;
 
 export const W_SCHEMA = {
   name: 'game_words',
@@ -73,8 +75,8 @@ export const W_SCHEMA = {
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['id', 'ja', 'en', 'zh'],
-          properties: { id: { type: 'integer' }, ja: { type: 'string' }, en: { type: 'string' }, zh: { type: 'string' } }
+          required: ['id', 'ja', 'no', 'en', 'zh'],
+          properties: { id: { type: 'integer' }, ja: { type: 'string' }, no: { type: 'string' }, en: { type: 'string' }, zh: { type: 'string' } }
         }
       }
     }
@@ -94,25 +96,28 @@ const len = (s: string) => [...s].length;
 /** 値段・評価の言葉（一言に入れない） */
 const PRICEY = /(円|¥|￥|セール|割引|値引|安い|安く|お得|コスパ|\d+\s*%|好評|不評|高評価|低評価|神ゲー|ネタバレ|sale|discount|cheap|price|折扣|便宜|特价)/i;
 
-/** 英語・中国語は長すぎれば捨てる（今の画面は日本語だけ。日本語の一言は残す） */
-export function trimWord(w: { ja: string; en: string; zh: string }): { ja: string; en: string; zh: string } {
-  return { ja: w.ja, en: len(w.en) <= 140 ? w.en : '', zh: len(w.zh) <= 64 ? w.zh : '' };
+export interface Got { ja: string; no: string; en: string; zh: string }
+
+/** 英語・中国語・向き不向きは長すぎれば捨てる（今の画面は日本語だけ。日本語の一言は残す） */
+export function trimWord(w: Got): Got {
+  return { ja: w.ja.replace(/。$/, ''), no: len(w.no) <= 26 ? w.no.replace(/。$/, '') : '', en: len(w.en) <= 80 ? w.en : '', zh: len(w.zh) <= 30 ? w.zh : '' };
 }
 
 /** 検査。通らなければ理由 */
-export function checkWord(w: { ja: string; en: string; zh: string }, name: string): string[] {
+export function checkWord(w: Got, name: string): string[] {
   const out: string[] = [];
-  if (len(w.ja) < 12 || len(w.ja) > 64) out.push(`ja の長さ（${len(w.ja)}）`);
-  if (PRICEY.test(w.ja) || PRICEY.test(w.en) || PRICEY.test(w.zh)) out.push('値段・評価の言葉');
-  if (/[「」『』"“”]/.test(w.ja)) out.push('括弧');
+  if (len(w.ja) < 8 || len(w.ja) > 30) out.push(`ja の長さ（${len(w.ja)}）`);
+  if (/(楽しい|魅力|爽快|おすすめ|できる)$/.test(w.ja)) out.push('決まり文句');
+  if (PRICEY.test(w.ja) || PRICEY.test(w.no) || PRICEY.test(w.en) || PRICEY.test(w.zh)) out.push('値段・評価の言葉');
+  if (/[「」『』"“”]/.test(w.ja + w.no)) out.push('括弧');
   if (/[\u{1F300}-\u{1FAFF}☀-➿]/u.test(w.ja + w.en + w.zh)) out.push('絵文字');
-  if (name && len(name) >= 4 && w.ja.includes(name)) out.push('ゲーム名');
+  if (name && len(name) >= 4 && (w.ja + w.no).includes(name)) out.push('ゲーム名');
   return out;
 }
 
 type ChatResponse = { choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
 
-async function ask(apiKey: string, route: Route, batch: WordSrc[]): Promise<{ out: Map<number, { ja: string; en: string; zh: string }>; input: number; output: number }> {
+export async function askWords(apiKey: string, route: Route, batch: WordSrc[]): Promise<{ out: Map<number, Got>; input: number; output: number }> {
   const data = await getJson<ChatResponse>('OpenAI', 'https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
@@ -126,14 +131,14 @@ async function ask(apiKey: string, route: Route, batch: WordSrc[]): Promise<{ ou
       max_completion_tokens: MAX_OUT
     })
   }, { timeoutMs: 90000 });
-  const out = new Map<number, { ja: string; en: string; zh: string }>();
+  const out = new Map<number, Got>();
   const text = data.choices?.[0]?.message?.content;
   if (text) {
     try {
-      for (const x of (JSON.parse(text) as { items?: { id?: unknown; ja?: unknown; en?: unknown; zh?: unknown }[] }).items ?? []) {
+      for (const x of (JSON.parse(text) as { items?: { id?: unknown; ja?: unknown; no?: unknown; en?: unknown; zh?: unknown }[] }).items ?? []) {
         const id = Number(x.id);
         if (!batch.some((g) => g.id === id)) continue;
-        out.set(id, { ja: String(x.ja ?? '').trim(), en: String(x.en ?? '').trim(), zh: String(x.zh ?? '').trim() });
+        out.set(id, { ja: String(x.ja ?? '').trim(), no: String(x.no ?? '').trim(), en: String(x.en ?? '').trim(), zh: String(x.zh ?? '').trim() });
       }
     } catch { /* 読めなければ空（次の回にやり直す） */ }
   }
@@ -219,9 +224,9 @@ export async function refreshWords(o: WordOpts): Promise<WordResult> {
     const input = inputOfW(batch);
     const t = await o.budget.reserve(o.route.model, estimateTokens(SYSTEM_W + input + JSON.stringify(W_SCHEMA)) + MAX_OUT);
     if (!t) { r.stop = '今日の枠'; break; }
-    let a: Awaited<ReturnType<typeof ask>>;
+    let a: Awaited<ReturnType<typeof askWords>>;
     try {
-      a = await ask(o.apiKey, o.route, batch);
+      a = await askWords(o.apiKey, o.route, batch);
     } catch (err) {
       await o.budget.settle(t, 0, 0);
       o.log?.(`一言：呼び出しに失敗（${redact(String(err)).slice(0, 160)}）`);
@@ -239,7 +244,7 @@ export async function refreshWords(o: WordOpts): Promise<WordResult> {
       const issues = checkWord(got, g.name);
       for (const k of issues) { const key = k.replace(/（.*$/, ''); r.issues[key] = (r.issues[key] ?? 0) + 1; }
       if (issues.length) { w[g.id] = { at: day, n: g.reviews.length, v: WV, x: 1 }; r.bad++; continue; }
-      w[g.id] = { ja: got.ja, ...(got.en ? { en: got.en } : {}), ...(got.zh ? { zh: got.zh } : {}), at: day, n: g.reviews.length, v: WV };
+      w[g.id] = { ja: got.ja, ...(got.no ? { no: got.no } : {}), ...(got.en ? { en: got.en } : {}), ...(got.zh ? { zh: got.zh } : {}), at: day, n: g.reviews.length, v: WV };
       r.made++;
     }
   }
