@@ -23,6 +23,7 @@ import { dayIndex } from '../engine/time';
 import { scoringOf } from '../domain';
 import { d1Bookmark, d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
 import { GD_KEY, refreshDetails } from '../domains/steam/details';
+import { refreshWords } from '../domains/steam/words';
 import { LocalD1, LocalKV, LocalQueue, longShownSame, packSql } from './localD1';
 
 /** セール終了時点の順位を置く KV のキー（tiers・mode より先に置く） */
@@ -211,8 +212,9 @@ async function main() {
     OPENAI_MODEL_HARD: over('OPENAI_MODEL_HARD'),
     // OpenAI の枠は LocalD1 でなく本番 D1 に直接予約・確定する（並列の巡回・Worker と同じ枠を見る）。dry でも OpenAI は本当に呼ぶので同じ
     // ここで書いた行（ai_budget・ai_usage・ai_reconcile）も今日の D1 書き込みに数える（LocalD1 を通らないので、次の flush でまとめて足す）
+    // ゲーム版は AI_BUDGET_D1_ID（本体の本番 D1）の枠を見る（OpenAI の無料枠は本体と同じ）
     AI_BUDGET_DB: { query: async (sql: string, params: unknown[]) => {
-      const res = await d1Query(cf, sql, params);
+      const res = await d1Query(e.AI_BUDGET_D1_ID ? { ...cf, d1Id: e.AI_BUDGET_D1_ID } : cf, sql, params);
       direct += res.reduce((a, x) => a + (x.meta.rows_written ?? 0), 0);
       return res[0]?.results ?? [];
     } },
@@ -1160,13 +1162,15 @@ async function main() {
     }
   }
   // 5. ゲームの中身（ゲーム版だけ）：一言説明・日本語対応・遊ぶ人数・画面写真。Steam の appdetails から KV gdetail へ。D1 には書かない
+  let gdNow: string | null | undefined;
   if ((env as Env).DOMAIN === 'steam' && (mode === 'crawl' || mode === 'build') && e.GAME_DETAIL_PER_RUN !== '0') {
     try {
+      gdNow = await kvGet(cf, GD_KEY);
       const r = await refreshDetails({
         tiersJson: kv.puts.get('tiers') ?? await env.KV.get('tiers'),
-        current: await kvGet(cf, GD_KEY),
+        current: gdNow,
         fetchJson: (url) => getJson('steam-details', url, { headers: { 'Accept-Language': 'ja' } }, { timeoutMs: 15000, retries: 0, retry429: false }),
-        put: async (v) => { if (!dry) await kvPut(cf, GD_KEY, v); },
+        put: async (v) => { gdNow = v; if (!dry) await kvPut(cf, GD_KEY, v); },
         perRun: Number(e.GAME_DETAIL_PER_RUN ?? 150),
         gapMs: Number(e.GAME_DETAIL_GAP_MS ?? 1600),
         deadline: Math.min(Date.now() + Number(e.GAME_DETAIL_MINUTES ?? 6) * 60_000, started + Number(e.TRANSLATE_END ?? 53) * 60_000),
@@ -1174,6 +1178,33 @@ async function main() {
       });
       log(`ゲームの中身: ${JSON.stringify(r)}${dry ? '（dry なので置かない）' : ''}`);
     } catch (err) { log(`ゲームの中身：失敗 ${String((err as Error)?.message ?? err).slice(0, 120)}`); }
+  }
+  // 6. カードの一言（ゲーム版だけ）：Steam のレビューを AI で 1 行に。KV gdetail の w へ。AI の枠は本体と同じ（AI_BUDGET_D1_ID の ai_budget）
+  const wordsPerRun = Number(e.GAME_WORDS_PER_RUN ?? 60);
+  if ((env as Env).DOMAIN === 'steam' && (mode === 'crawl' || mode === 'build') && wordsPerRun > 0) {
+    if (!env.OPENAI_API_KEY) log('一言：OPENAI_API_KEY が無いので飛ばす');
+    else if (!e.AI_BUDGET_D1_ID) log('一言：AI_BUDGET_D1_ID（本体と分け合う AI の枠）が無いので飛ばす');
+    else {
+      try {
+        const { budget: aiBudget, budgetDb, limits } = aiRoutes(env);
+        const r = await refreshWords({
+          tiersJson: kv.puts.get('tiers') ?? await env.KV.get('tiers'),
+          current: gdNow !== undefined ? gdNow : await kvGet(cf, GD_KEY),
+          fetchJson: (url) => getJson('steam-reviews', url, { headers: { 'Accept-Language': 'ja' } }, { timeoutMs: 15000, retries: 0, retry429: false }),
+          put: async (v) => { gdNow = v; if (!dry) await kvPut(cf, GD_KEY, v); },
+          apiKey: env.OPENAI_API_KEY,
+          route: { model: e.GAME_WORDS_MODEL || 'gpt-5.6-luna', effort: (e.GAME_WORDS_EFFORT || 'low') as Effort },
+          budget: aiBudget,
+          perRun: wordsPerRun,
+          gapMs: Number(e.GAME_WORDS_GAP_MS ?? 1200),
+          deadline: Math.min(Date.now() + Number(e.GAME_WORDS_MINUTES ?? 10) * 60_000, started + Number(e.TRANSLATE_END ?? 53) * 60_000),
+          nowSec: now,
+          log
+        });
+        log(`一言: ${JSON.stringify(r)}${dry ? '（dry なので置かない）' : ''}`);
+        log(await budgetReport(budgetDb, limits));
+      } catch (err) { log(`一言：失敗 ${redact(String((err as Error)?.message ?? err)).slice(0, 120)}`); }
+    }
   }
   // 長期の要約（表示だけ）：一覧に 1 年の最安が付いた件数・「1年で最安」・食い違いで出さなかった記録
   {

@@ -1,6 +1,6 @@
 name: Crawl (games)
 # ゲーム版（Steam だけ）の巡回。毎時 37 分（買いアリの巡回 47 分とずらす）。
-# Steam の公開 API（キー不要）だけを呼び、ゲーム版の D1・KV に書く。AI 補足はしない。
+# Steam の公開 API（キー不要）を呼び、ゲーム版の D1・KV に書く。AI はカードの一言（レビューのまとめ）だけに使い、枠は本体と分け合う。
 # D1 の書き込みは 1 日 15,000 行まで（アカウントの無料枠 10 万行を、買いアリの 70,000 と分ける）
 on:
   # 毎時 37 分（予備。GitHub の schedule は当てにならないので、ふだんは買いアリの crawl.yml の kick-games ジョブが :47 ごろに起動する）
@@ -48,4 +48,8 @@ jobs:
           KV_NAMESPACE_ID: d408b9c9778f42708b8c2018b4d11574
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # カードの一言（Steam のレビューを AI で 1 行に）。キーは本体と同じ。OpenAI の 1 日の枠は本体の本番 D1（oktier）の ai_budget で分け合う
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          AI_BUDGET_D1_ID: ${{ secrets.D1_DATABASE_ID }}
+          GAME_WORDS_PER_RUN: '60'
         run: npx tsx src/node/crawl.ts

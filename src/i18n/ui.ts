@@ -130,6 +130,7 @@ export const UI_JA = {
   'game.dev': '開発：{dev}',
   'game.trailer': '予告編を見る（Steam）',
   'game.store': 'Steam のストアで見る',
+  'game.voice': '遊んだ人の声',
   'cap.500': '〜500円',
   'cap.1000': '〜1,000円',
   'cap.2000': '〜2,000円',
