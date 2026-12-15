@@ -42,10 +42,10 @@ const catLabel = (c) => t(`cat.${(CATS[c] ?? CATS['その他']).code}`);
 const mdOf = (ms) => date(ms, LANG, { month: 'numeric', day: 'numeric' });
 
 const TIERS = {
-  S: { name: t('tier.name', { t: 'S' }), desc: t('tier.S'), line: '#D8361C' },
-  A: { name: t('tier.name', { t: 'A' }), desc: t('tier.A'), line: '#A67100' },
-  B: GAME ? { name: t('game.tier_b_name'), desc: t('game.tier_b'), line: '#2563C9' } : { name: t('tier.name', { t: 'B' }), desc: t('tier.B'), line: '#2563C9' },
-  C: { name: t('tier.name', { t: 'C' }), desc: t('tier.C'), line: '#8A8578' }
+  S: { name: t('tier.name', { t: 'S' }), desc: t('tier.S'), line: GAME ? '#FF4D6A' : '#D8361C' },
+  A: { name: t('tier.name', { t: 'A' }), desc: t('tier.A'), line: GAME ? '#FFC23D' : '#A67100' },
+  B: GAME ? { name: t('game.tier_b_name'), desc: t('game.tier_b'), line: '#4F9DFF' } : { name: t('tier.name', { t: 'B' }), desc: t('tier.B'), line: '#2563C9' },
+  C: { name: t('tier.name', { t: 'C' }), desc: t('tier.C'), line: GAME ? '#8E8CA0' : '#8A8578' }
 };
 const ARROW = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>';
 const CHEV = '<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
@@ -412,7 +412,8 @@ function cardHtml(it) {
 const rowsLen = (c) => c.sh.length;
 // ゲーム版の Steam へのリンクは nofollow・sponsored を付けない（買いアリはアフィリエイトなので sponsored）
 const REL = GAME ? 'noopener' : 'noopener sponsored';
-const LINE = { S: '#D8361C', A: '#A67100', B: '#2563C9', C: '#8A8578', T: '#2B2233' };
+// 線の色（グラフ・ミニグラフ）。ゲーム版は暗い地なので明るめ（style.css のゲーム版の色と合わせる）
+const LINE = GAME ? { S: '#FF4D6A', A: '#FFC23D', B: '#4F9DFF', C: '#8E8CA0', T: '#B9A6E0' } : { S: '#D8361C', A: '#A67100', B: '#2563C9', C: '#8A8578', T: '#2B2233' };
 // 最安の記録のバッジ。幅の狭いカード（2 列の 320px など）では短い形にする
 const REC_SHORT = { [t('rec.first')]: t('card.rec_first_short') };
 const recBadge = (r) => REC_SHORT[r] ? `<b class="rec"><span class="rl">${esc(r)}</span><span class="rs">${esc(REC_SHORT[r])}</span></b>` : `<b class="rec">${esc(r)}</b>`;
@@ -490,7 +491,7 @@ function sparkHtml(c, color) {
 
 function dtlHtml(it) {
   const c = it.c;
-  const T = it.t === 'T' ? { name: 'TRAP', line: '#2B2233' } : TIERS[it.t];
+  const T = it.t === 'T' ? { name: 'TRAP', line: GAME ? '#B9A6E0' : '#2B2233' } : TIERS[it.t];
   const ai = it.ai || {};
   const ser = it.ser === 'old' ? t('dtl.old') : it.ser === 'new' ? t('dtl.new') : '';
   const hasHist = c.us === 'history' && c.h.length > 2;
