@@ -25,7 +25,8 @@ export interface SteamConfig {
   /** 検索に出てこなかった品を個別に取る上限（1 回の巡回＝1 プロセスで）。超えた品は次の回に回す */
   fallbackPerRun?: number;
   /** レビューの付き方の確かめの結果を置く所（無ければ確かめない） */
-  trustStore?: { load(): Promise<TrustMap>; save(m: TrustMap): Promise<void> };
+  /** rank：確かめる順（appid → 小さいほど先。いま一覧で上の Tier の品を先に） */
+  trustStore?: { load(): Promise<TrustMap>; save(m: TrustMap): Promise<void>; rank?(): Promise<Map<string, number>> };
   /** 1 回の巡回で新しく確かめる本数（1 本に Steam を 2 回呼ぶ） */
   trustPerRun?: number;
   log?: (s: string) => void;
@@ -220,7 +221,10 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
   async function runTrustQueue(): Promise<void> {
     const m = await loadTrust();
     if (!m) return;
-    const queued = Object.keys(m).filter((k) => m[k][2]).sort((a, b) => m[a][1] - m[b][1]);
+    // 一覧で上の Tier の品から（S・A を公開前に確かめ終えるため）、同じ順なら前に確かめた日の古い順
+    const rank = (await c.trustStore?.rank?.().catch(() => undefined)) ?? new Map<string, number>();
+    const r = (k: string) => rank.get(k) ?? 9;
+    const queued = Object.keys(m).filter((k) => m[k][2]).sort((a, b) => r(a) - r(b) || m[a][1] - m[b][1]);
     for (const k of queued.slice(0, c.trustPerRun ?? 40)) {
       if (trustBlocked) break;
       try {

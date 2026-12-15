@@ -11,7 +11,21 @@ import { num } from './env';
 function steamTrustStore(env: Env) {
   return {
     load: async () => JSON.parse((await env.DB.prepare("SELECT value FROM crawl_state WHERE key = 'steam_trust'").first<{ value: string }>())?.value ?? '{}'),
-    save: async (m: Record<string, number[]>) => { await env.DB.prepare("INSERT INTO crawl_state (key, value) VALUES ('steam_trust', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(m)).run(); }
+    save: async (m: Record<string, number[]>) => { await env.DB.prepare("INSERT INTO crawl_state (key, value) VALUES ('steam_trust', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(m)).run(); },
+    // 確かめる順：いま一覧に出ている品の Tier（S が先）。読めなければ順なし（日付の古い順だけ）
+    rank: async () => {
+      const out = new Map<string, number>();
+      const order: Record<string, number> = { S: 0, A: 1, B: 2, T: 3, C: 4 };
+      try {
+        const raw = await env.KV.get('tiers');
+        for (const it of (raw ? (JSON.parse(raw) as { items?: { t: string; c: { key?: string } }[] }).items ?? [] : [])) {
+          const id = it.c.key?.match(/^steam:(\d+)$/)?.[1];
+          const r = order[it.t] ?? 9;
+          if (id && r < (out.get(id) ?? 99)) out.set(id, r);
+        }
+      } catch { /* 順なし */ }
+      return out;
+    }
   };
 }
 

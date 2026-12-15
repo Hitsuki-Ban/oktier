@@ -1,0 +1,183 @@
+// ゲーム版：ゲームの中身（一言説明・日本語対応・遊ぶ人数・画面写真・予告編の有無・開発元）。
+// Steam の appdetails（キー不要・cc=JP・l=japanese）から、画面に出ている品だけ取り、KV の gdetail に置く。
+// D1 には書かない（無料枠の書き込みを使わない）。説明などはめったに変わらないので、REFRESH_DAYS 日ごとに取り直す。
+// 日本語の無いゲームは、説明も英語で返る（それ自体が「日本語なし」の判断材料になる）。
+
+export const GD_KEY = 'gdetail';
+const STORE = 'https://store.steampowered.com';
+
+/**
+ * 1 本分。d = 一言説明、ja = 日本語（0 なし・1 字幕や画面・2 音声も）、m = 遊び方のコード、
+ * ss = 画面写真のファイル名（.600x338.jpg の前まで）、mv = 予告編あり、dev = 開発元、at = 取った日（日本時間の日番号）、
+ * x = Steam がデータを返さなかった（無料化・地域で売っていないなど。表示はしない）
+ */
+export interface GameDetail { d?: string; ja?: 0 | 1 | 2; m?: string[]; ss?: string[]; mv?: 1; dev?: string; at: number; x?: 1 }
+export interface DetailStore { v: 1; items: Record<string, GameDetail> }
+
+/** 取り直す間（日）。返らなかった品（x）は早めに取り直す */
+export const REFRESH_DAYS = 14;
+const MISS_DAYS = 3;
+/** 一覧から外れてこれだけたった品は消す（KV の値を小さく保つ） */
+const KEEP_DAYS = 21;
+
+export const detailUrl = (appid: number) =>
+  `${STORE}/api/appdetails?${new URLSearchParams({ appids: String(appid), cc: 'JP', l: 'japanese', filters: 'basic,developers,categories,screenshots,movies' })}`;
+
+/** Steam のカテゴリ ID → 遊び方。s 1人用・c 協力・v 対戦・m マルチ（協力か対戦か分からない）・l 同じ画面で */
+const MODE_OF: Record<number, string> = { 2: 's', 9: 'c', 38: 'c', 39: 'c', 48: 'c', 36: 'v', 37: 'v', 47: 'v', 49: 'v', 1: 'm', 20: 'm', 27: 'm', 24: 'l' };
+const LOCAL = new Set([24, 37, 39, 44]);
+export const MODE_ORDER = ['s', 'c', 'v', 'm', 'l'];
+
+const ENT: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+/** HTML のタグを外し、文字参照を戻して、空白をまとめる */
+export function plain(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, k: string) => {
+      if (k[0] === '#') { const n = k[1].toLowerCase() === 'x' ? parseInt(k.slice(2), 16) : Number(k.slice(1)); return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : ''; }
+      return ENT[k.toLowerCase()] ?? m;
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** 長すぎる説明は文の切れ目（なければ字数）で切る */
+function clip(s: string, max = 160): string {
+  if ([...s].length <= max) return s;
+  const head = [...s].slice(0, max).join('');
+  const cut = Math.max(head.lastIndexOf('。'), head.lastIndexOf('. '));
+  return cut > max * 0.5 ? head.slice(0, cut + 1) : head.replace(/\s+\S*$/, '') + '…';
+}
+
+/** supported_languages（日本語のページでは「日本語<strong>*</strong>」が音声つき）から日本語の対応 */
+export function japaneseOf(langs: string | undefined): 0 | 1 | 2 {
+  if (!langs) return 0;
+  const m = langs.match(/日本語\s*(<strong>\s*\*\s*<\/strong>|\*)?/);
+  return !m ? 0 : m[1] ? 2 : 1;
+}
+
+export function modesOf(cats: { id: number }[] | undefined): string[] {
+  const set = new Set<string>();
+  for (const { id } of cats ?? []) {
+    const k = MODE_OF[id];
+    if (k) set.add(k);
+    if (LOCAL.has(id)) set.add('l');
+  }
+  // 協力・対戦が分かっていれば、ただの「マルチ」は出さない
+  if (set.has('c') || set.has('v')) set.delete('m');
+  return MODE_ORDER.filter((k) => set.has(k));
+}
+
+/** 画面写真の URL からファイル名（.600x338.jpg の前）。形が違う物は使わない */
+export function shotOf(path: string | undefined, appid: number): string | undefined {
+  const m = path?.match(/^https:\/\/[a-z0-9.-]+\.steamstatic\.com\/store_item_assets\/steam\/apps\/(\d+)\/([A-Za-z0-9_]+)\.600x338\.jpg(\?|$)/);
+  return m && Number(m[1]) === appid ? m[2] : undefined;
+}
+
+interface AppData {
+  short_description?: string; supported_languages?: string; developers?: string[];
+  categories?: { id: number; description?: string }[]; screenshots?: { path_thumbnail?: string }[]; movies?: unknown[];
+}
+
+/** appdetails の返事から 1 本分 */
+export function parseDetail(reply: unknown, appid: number, day: number): GameDetail {
+  const e = (reply as Record<string, { success?: boolean; data?: AppData | [] }> | undefined)?.[String(appid)];
+  const d = e?.success && e.data && !Array.isArray(e.data) ? e.data : undefined;
+  if (!d) return { at: day, x: 1 };
+  const out: GameDetail = { at: day };
+  const desc = clip(plain(d.short_description ?? ''));
+  if (desc) out.d = desc;
+  out.ja = japaneseOf(d.supported_languages);
+  const m = modesOf(d.categories);
+  if (m.length) out.m = m;
+  const ss = (d.screenshots ?? []).map((s) => shotOf(s.path_thumbnail, appid)).filter((x): x is string => !!x).slice(0, 4);
+  if (ss.length) out.ss = ss;
+  if (d.movies?.length) out.mv = 1;
+  const dev = plain(d.developers?.[0] ?? '').slice(0, 60);
+  if (dev) out.dev = dev;
+  return out;
+}
+
+/** 一覧（KV tiers）から、画面に出ている品の appid を Tier の上から */
+export function shownAppids(tiersJson: string | null | undefined): number[] {
+  if (!tiersJson) return [];
+  const order: Record<string, number> = { S: 0, A: 1, B: 2, T: 3, C: 4 };
+  const its = (JSON.parse(tiersJson) as { items?: { t: string; c: { key?: string } }[] }).items ?? [];
+  const out: number[] = [];
+  const seen = new Set<number>();
+  for (const it of [...its].sort((a, b) => (order[a.t] ?? 9) - (order[b.t] ?? 9))) {
+    const m = it.c.key?.match(/^steam:(\d+)$/);
+    const id = m ? Number(m[1]) : 0;
+    if (id && !seen.has(id)) { seen.add(id); out.push(id); }
+  }
+  return out;
+}
+
+/** 取り直す順：まだ無い物（Tier の上から）→ 古い物（古い順） */
+export function dueAppids(shown: number[], store: DetailStore, day: number): number[] {
+  const missing = shown.filter((id) => !store.items[id]);
+  const stale = shown
+    .filter((id) => { const g = store.items[id]; return g && day - g.at >= (g.x ? MISS_DAYS : REFRESH_DAYS); })
+    .sort((a, b) => store.items[a].at - store.items[b].at);
+  return [...missing, ...stale];
+}
+
+/** 一覧に無く、KEEP_DAYS 日より前に取った物を消す */
+export function prune(store: DetailStore, shown: number[], day: number): number {
+  const keep = new Set(shown.map(String));
+  let n = 0;
+  for (const [k, g] of Object.entries(store.items)) if (!keep.has(k) && day - g.at > KEEP_DAYS) { delete store.items[k]; n++; }
+  return n;
+}
+
+export const dayOf = (sec: number) => Math.floor((sec + 9 * 3600) / 86400);
+
+export interface RefreshOpts {
+  tiersJson: string | null | undefined;
+  /** KV gdetail の今の値 */
+  current: string | null | undefined;
+  /** appdetails を呼ぶ（429・JSON でない返事は投げる） */
+  fetchJson: (url: string) => Promise<unknown>;
+  /** 書き込み（中身が変わったときだけ呼ぶ） */
+  put: (value: string) => Promise<void>;
+  perRun: number;
+  /** 呼ぶ間（ミリ秒）。appdetails の目安は 5 分 200 回 */
+  gapMs: number;
+  deadline: number;
+  nowSec: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** 画面に出ている品のうち、まだ無い・古い物を perRun 本まで取り、KV に置く。呼びすぎ（429 など）が出たらこの回はやめる */
+export async function refreshDetails(o: RefreshOpts): Promise<{ shown: number; have: number; due: number; fetched: number; missing: number; failed: number; pruned: number; stopped?: string; bytes?: number }> {
+  const wait = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const day = dayOf(o.nowSec);
+  let store: DetailStore = { v: 1, items: {} };
+  try { const p = o.current ? JSON.parse(o.current) as DetailStore : null; if (p?.items) store = p; } catch { /* 壊れていれば作り直す */ }
+  const shown = shownAppids(o.tiersJson);
+  const due = dueAppids(shown, store, day);
+  let fetched = 0, missing = 0, failed = 0;
+  let stopped: string | undefined;
+  for (const id of due.slice(0, o.perRun)) {
+    if (Date.now() > o.deadline) { stopped = 'deadline'; break; }
+    if (fetched + failed) await wait(o.gapMs);
+    try {
+      const g = parseDetail(await o.fetchJson(detailUrl(id)), id, day);
+      store.items[id] = g;
+      fetched++;
+      if (g.x) missing++;
+    } catch (e) {
+      failed++;
+      stopped = String((e as Error)?.message ?? e).slice(0, 80);
+      break;
+    }
+  }
+  const pruned = prune(store, shown, day);
+  const have = shown.filter((id) => store.items[id] && !store.items[id].x).length;
+  const r = { shown: shown.length, have, due: due.length, fetched, missing, failed, pruned, ...(stopped ? { stopped } : {}) };
+  if (!fetched && !pruned) return r;
+  const v = JSON.stringify(store);
+  if (v !== o.current) await o.put(v);
+  return { ...r, bytes: v.length };
+}

@@ -141,7 +141,7 @@ const CAPS = GAME ? [[500, t('cap.500')], [1000, t('cap.1000')], [2000, t('cap.2
 const capOk = (it) => st.cap == null || bestOf(it).eff <= st.cap;
 const capName = (v) => CAPS.find(([x]) => x === v)?.[1] ?? '';
 // 種類の軸の値 → 画面の言葉（決まった物はカタログ、分類は cat.<code>。知らない値はそのまま）
-const fltLabel = (g) => FIXED.find(([x]) => x === g)?.[3] ?? (CATS[g] ? catLabel(g) : g);
+const fltLabel = (g) => [...FIXED, ...GAME_FIXED].find(([x]) => x === g)?.[3] ?? (CATS[g] ? catLabel(g) : g);
 
 // 絞り込みを URL に残す（再読み込み・共有で同じ条件を出す）。?g=種類&max=上限の円。条件なしは / のまま
 function syncUrl() {
@@ -165,13 +165,20 @@ readUrl();
 // ゲーム版：ジャンルのチップ（Steam のタグで。カードのタグのどれかが当てはまれば入る）。いま多いジャンルから順に
 const GENRE_SETS = GAME_GENRES.map(([name, ids]) => [name, new Set(ids)]);
 const inGenre = (it, set) => !!it.c.tg?.some((id) => set.has(id));
+// ゲーム版：中身で絞るチップ（日本語あり・みんなで遊べる）。当てはまる品が無ければ出さない
+const PARTY = new Set(['c', 'v', 'm', 'l']);
+const GAME_FIXED = GAME ? [
+  ['ja', (it) => (it.c.gd?.ja ?? 0) > 0, null, t('game.f_ja')],
+  ['party', (it) => !!it.c.gd?.m?.some((m) => PARTY.has(m)), null, t('game.f_party')]
+] : [];
 function gameFilters(items) {
+  const own = GAME_FIXED.filter(([, ok]) => items.some((it) => it.t !== 'T' && ok(it)));
   const genres = GENRE_SETS
     .map(([name, set]) => [name, items.filter((it) => it.t !== 'T' && inGenre(it, set)).length, set])
     .filter(([, n]) => n > 0)
     .sort((a, b) => b[1] - a[1])
     .map(([name, , set]) => [name, (it) => inGenre(it, set), null, name]);
-  return [...FIXED, ...genres];
+  return [...FIXED, ...own, ...genres];
 }
 // カードに出すタグ（名前の分かるものから 3 つ）
 const tagsOf = (c) => (c.tg ?? []).map((id) => TAG_NAMES[id]).filter(Boolean).slice(0, 3);
@@ -330,7 +337,40 @@ function gameLine(c) {
   const rv = r ? (doubt ? `<span class="dbt" title="${esc(t('game.trust_tip'))}">${esc(r)}<b aria-hidden="true">${t('game.doubt')}</b></span>` : esc(r)) : '';
   const parts = [rv, y ? esc(t('game.year', { y })) : ''].filter(Boolean).join(t('dtl.sep'));
   const tags = tagsOf(c);
-  return `${parts ? `<p class="gv">${parts}</p>` : ''}${tags.length ? `<p class="gt">${tags.map((x) => `<span>${esc(x)}</span>`).join('')}</p>` : ''}`;
+  const desc = descOf(c);
+  const badges = gdBadges(c.gd);
+  return `${parts ? `<p class="gv">${parts}</p>` : ''}${badges ? `<p class="gb">${badges}</p>` : ''}${desc ? `<p class="gd">${esc(desc)}</p>` : ''}${tags.length ? `<p class="gt">${tags.map((x) => `<span>${esc(x)}</span>`).join('')}</p>` : ''}`;
+}
+// ゲーム版：ゲームの中身（Steam のストアから。/api/gdetail）。ja 0 なし・1 字幕など・2 音声も
+const JA_LABEL = ['game.ja0', 'game.ja1', 'game.ja2'];
+function gdBadges(g) {
+  if (!g) return '';
+  const ja = `<span class="ja${g.ja ? '' : ' no'}">${esc(t(JA_LABEL[g.ja ?? 0]))}</span>`;
+  return ja + (g.m ?? []).map((m) => `<span>${esc(t(`game.m_${m}`))}</span>`).join('');
+}
+// 一言説明。Steam は日本語の無いゲームでは英語で返す。日本語の画面ではどちらも出し、英語の画面では英語だけ出す
+// （中国語の画面は日本語の説明も漢字で大まかに読めるので出す）
+const descOf = (c) => {
+  const d = c.gd?.d;
+  if (!d) return '';
+  return LANG === 'en' && /[\u3040-\u30ff\u4e00-\u9fff]/.test(d) ? '' : d;
+};
+const STEAM_APP = (id) => `https://store.steampowered.com/app/${id}/`;
+const SHOT = (id, stem) => `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${id}/${stem}.600x338.jpg`;
+const appidOf = (c) => { const m = /^steam:(\d+)$/.exec(c.key ?? ''); return m ? Number(m[1]) : 0; };
+// 詳細：画面写真（4 枚まで）・開発元・ストア（予告編）への案内
+function gameDtl(c) {
+  const g = c.gd;
+  const id = appidOf(c);
+  if (!g || !id) return '';
+  const shots = (g.ss ?? []).filter((x) => /^[A-Za-z0-9_]+$/.test(x)).slice(0, 4);
+  const desc = descOf(c);
+  return `<div class="gdx">
+    ${shots.length ? `<div class="gss" role="list" aria-label="${esc(t('game.shots'))}">${shots.map((x) => `<a role="listitem" href="${SHOT(id, x).replace('.600x338', '.1920x1080')}" target="_blank" rel="${REL}"><img src="${SHOT(id, x)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></a>`).join('')}</div>` : ''}
+    ${desc ? `<p class="gdd">${esc(desc)}</p>` : ''}
+    <p class="gdm">${gdBadges(g)}${g.dev ? `<span class="dev">${esc(t('game.dev', { dev: g.dev }))}</span>` : ''}</p>
+    <a class="gtr" href="${STEAM_APP(id)}" target="_blank" rel="${REL}">${esc(t(g.mv ? 'game.trailer' : 'game.store'))}</a>
+  </div>`;
 }
 // ゲーム版：定価（Steam の割引前の値段）の取り消し線
 const listHtml = (c, best) => (c.list > best.eff ? `<small class="bl" aria-hidden="true"><span class="blw">${t('game.list')} <s>${yen(c.list)}</s></span></small>` : '');
@@ -469,6 +509,7 @@ function dtlHtml(it) {
       <button type="button" class="x" data-act="det" aria-label="${t('dtl.close')}">${CLOSE}</button>
     </header>
     <p class="why${it.ax[1] < 35 || it.ser === 'old' || it.t === 'T' ? ' warn' : ''}">${esc(it.why)}</p>
+    ${GAME ? gameDtl(c) : ''}
     <div class="rows" role="group" aria-label="${t('dtl.rows')}">${shopRows(it, shopsOf(c))}</div>
     ${graphHtml(it, T.line, hasHist)}
     ${calcHtml(it)}
@@ -929,14 +970,23 @@ toggle('oktier.virt', $('#virt'), 'virt');
 // 一覧を読む。live = アーカイブ中の今の一覧（?live=1）
 // 一覧は言語に依らない（index.html の preload と同じ URL）。日本語以外は、読んだ後に手元で訳す（localize）
 async function getTiers(live = false) {
-  const [res, tr] = await Promise.all([fetch('/api/tiers' + (live ? '?live=1' : '')), getI18n()]);
+  const [res, tr, gd] = await Promise.all([fetch('/api/tiers' + (live ? '?live=1' : '')), getI18n(), getGdetail()]);
   const d = localize(await res.json(), tr);
+  // ゲーム版：ゲームの中身を appid で付ける（返らなかった品 x は付けない）
+  if (gd?.items) for (const it of d.items ?? []) { const g = gd.items[appidOf(it.c)]; if (g && !g.x) it.c.gd = g; }
   // 追跡を始めたばかり（大半が 3 日以内）のうちは、全部が NEW になって意味が無いので付けない
   const its = d.items ?? [];
   if (its.filter((it) => it.c.nw).length > its.length / 2) for (const it of its) it.c.nw = false;
   // 投票済みの分はサーバーの数に含まれているので、二重に足さない
   if (!d.demo) for (const it of its) if (st.voted.has(it.c.id) && it.v > 0) it.v -= 1;
   return d;
+}
+// ゲーム版：ゲームの中身（/api/gdetail）。1 回だけ読む。読めなければ中身なしで出す
+let gdP = null;
+function getGdetail() {
+  if (!GAME) return Promise.resolve(null);
+  gdP ??= fetch('/api/gdetail').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  return gdP;
 }
 // 商品の訳（/api/i18n。日本語では読まない）。1 回だけ読んで使い回す。読めなければ訳なし（商品名は日本語のまま）
 let i18nP = null;
