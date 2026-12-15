@@ -153,6 +153,9 @@ export function finish(res: Response, env: Pick<Env, 'SITE_NAME' | 'NOINDEX' | '
     let rw = new HTMLRewriter();
     // ゲーム版：画面の印（app.js が見る）・日本語だけ・切り替え（ポイント込み・サービス類・言語）を外す・フッター
     if (games) rw = rw.on('html', { element: (e) => { e.setAttribute('data-site', 'games'); e.setAttribute('lang', 'ja'); } })
+      // ゲーム版は暗い地（style.css）なので、ロゴは暗い地用・ブラウザの帯の色も合わせる
+      .on('h1.logo img', { element: (e) => { e.setAttribute('src', '/brand/header-dark.svg'); } })
+      .on('meta[name="theme-color"]', { element: (e) => { e.setAttribute('content', '#0F1118'); } })
       .on('span.tgs', { element: (e) => { e.remove(); } })
       .on('footer.foot', { element: (e) => { e.setInnerContent(GAMES_FOOT, { html: true }); } });
     if (name && name !== BRAND) rw = rw
