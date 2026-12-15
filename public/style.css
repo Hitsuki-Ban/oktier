@@ -522,3 +522,7 @@ html[data-site="games"] .dbt b{margin-left:1px;font-weight:900}
 html[data-site="games"] h1.logo{display:flex;align-items:center;gap:6px}
 html[data-site="games"] h1.logo::after{content:"GAMES";padding:2px 6px;border-radius:4px;background:var(--ink);color:#fff;font:900 11px/1.4 Anton,sans-serif;letter-spacing:.08em}
 html[data-site="games"] .pt .bl .blw{display:inline}
+/* ゲーム版：暗い地でも読める注意の赤・茶 */
+html[data-site="games"] .w.warn,html[data-site="games"] .why.warn,html[data-site="games"] .ax.low b,html[data-site="games"] .row.best .num,html[data-site="games"] .calc .unk,html[data-site="games"] .rcp.up{color:#FF7A8E}
+html[data-site="games"] .pw>.ck>.ps{color:#FFC23D}
+html[data-site="games"] .rcp,html[data-site="games"] .pw>.ck,html[data-site="games"] .wq{color:#8E8CA0}
