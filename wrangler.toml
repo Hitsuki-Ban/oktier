@@ -49,6 +49,8 @@ max_concurrency = 1
 crons = ["47 * * * *"]
 
 [vars]
+# 巡回（Actions）の D1 読み取りの 1 日の上限（UTC の日）。無料枠は 2 つの D1 の合計で 500 万行。ゲーム版の 100 万と合わせて 460 万（Worker の分の余り）
+D1_READS_PER_DAY = "3600000"
 # 公開 URL（楽天 API の Referer チェックと、アプリ登録の「WebサイトURL」に合わせる）
 SITE_URL = "https://oktier.hitsuki.space"
 # 楽天の新エンドポイント（2026 年移行後）。仕様が変わったらここだけ直す。
@@ -124,6 +126,8 @@ binding = "KV"
 id = "d408b9c9778f42708b8c2018b4d11574"
 
 [env.games.vars]
+# 巡回の D1 読み取りの 1 日の上限（本体の [vars] の説明を見る）
+D1_READS_PER_DAY = "1000000"
 # 画面の名前（仮）。変えるときはここだけ
 SITE_NAME = "買いアリRANKING ゲーム版"
 SITE_URL = "https://gamesale.test.hitsuki.space"

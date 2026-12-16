@@ -21,7 +21,8 @@ import { computeMetrics, dayInfoOf, dropSolo, dropUntrusted, listCapOf, usualCap
 import { windows } from '../engine/sale';
 import { dayIndex } from '../engine/time';
 import { scoringOf } from '../domain';
-import { d1Bookmark, d1Query, d1ReadAll, kvGet, kvPut, type CfConfig } from './cloudflare';
+import { d1Bookmark, d1Query, d1ReadAll, d1Reads, kvGet, kvGetBytes, kvPut, kvPutBytes, type CfConfig } from './cloudflare';
+import { loadOffers, OD_CACHE_KEY, READS_KEY, readsAllow, readsOf } from './readCache';
 import { GD_KEY, refreshDetails } from '../domains/steam/details';
 import { refreshWords } from '../domains/steam/words';
 import { LocalD1, LocalKV, LocalQueue, longShownSame, packSql } from './localD1';
@@ -142,14 +143,33 @@ async function main() {
   const budget = budgetOf(new Date().toISOString().slice(0, 10));
   const now = nowSec();
 
+  const writes = mode === 'crawl' || mode === 'build';
+  // 0. D1 の読み取りの歯止め：今日（UTC）の読み取りが上限に近ければ、この回は何もしない（表示は KV のまま。次の回か UTC の 0 時から戻る）。
+  // 上限は D1_READS_PER_DAY（環境変数か wrangler.toml の vars）。0・無しなら止めない。数えるのはこの巡回が読んだ分だけ（Worker の分は入らない）
+  const readCap = Number(e.D1_READS_PER_DAY ?? tomlVars(readFileSync('wrangler.toml', 'utf8'), e.CRAWL_ENV || undefined).D1_READS_PER_DAY ?? 0);
+  const utcDay = () => new Date().toISOString().slice(0, 10);
+  const reads0 = writes ? readsOf((await d1Query<{ value: string }>(cf, 'SELECT value FROM crawl_state WHERE key = ?', [READS_KEY]))[0]?.results[0]?.value, utcDay()) : null;
+  if (reads0) {
+    log(`今日（UTC）の D1 読み取り（巡回の分）: ${reads0.n} / ${readCap || '上限なし'} 行（前の回 ${reads0.last} 行）`);
+    if (!readsAllow(reads0, readCap)) { log(`今日の D1 読み取りが上限に近いので、この回は巡回しない（UTC の 0 時に戻る）`); return; }
+  }
+
   // 1. 本番の行を読む
   const db = new LocalD1(schema());
   for (const [t, where] of loadPlan(now)) {
     // 新しい表は、本番にマイグレーションが当たる前（ブランチでの確認など）だと無いので、空として進める
-    const rows = await d1ReadAll(cf, t, where).catch((err) => {
+    const readT = (w: string) => d1ReadAll(cf, t, w).catch((err) => {
       if (/no such table/i.test(String(err))) { log(`${t} はまだ本番にありません（空として進めます）`); return []; }
       throw err;
     });
+    // offers_daily は、もう変わらない前の日までの行を KV の控えから戻し、D1 からは前の日から後だけを読む（src/node/readCache.ts）
+    const rows = t === 'offers_daily' && e.OD_CACHE !== '0'
+      ? await loadOffers({
+          now, start: jstDay(now - SOLO_DAYS * 86400), read: readT,
+          getCache: () => kvGetBytes(cf, OD_CACHE_KEY),
+          putCache: writes ? (b) => kvPutBytes(cf, OD_CACHE_KEY, b) : undefined
+        }).then((r) => { log(`offers_daily: KV の控えから ${r.fromCache} 行、D1 から ${r.fromD1} 行${r.wrote ? '（控えを書き直した）' : ''}${r.note ? `。${r.note}` : ''}`); return r.rows; })
+      : await readT(where);
     db.load(t, rows);
     log(`読み込み ${t}: ${rows.length} 行`);
   }
@@ -158,6 +178,14 @@ async function main() {
   // LocalD1 を通さず本番に直接書いた行（OpenAI の枠の予約・確定など）。flush で今日の数に足す
   let direct = 0;
   log(`今日（UTC）の D1 書き込み: ${used} / ${budget} 行`);
+  // 読み取りの数を置く（読み込みが読み取りのほとんど。この 1 行の書き込みは今日の書き込みに足す）
+  if (reads0) {
+    const run = d1Reads.n;
+    const s = readsOf(JSON.stringify(reads0), utcDay());
+    const res = await d1Query(cf, 'INSERT INTO crawl_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [READS_KEY, JSON.stringify({ day: s.day, n: s.n + run, last: run })]);
+    direct += res.reduce((a, x) => a + (x.meta.rows_written ?? 0), 0);
+    log(`この回の D1 読み取り: ${run} 行（今日 ${s.n + run} 行）`);
+  }
   // 戻すときの印（D1 Time Travel の bookmark）。この回が書き始める前の時点
   // bookmark は時点の印で秘密ではないが、長い英数字なので log の伏せ字に当たる。形を確かめてからそのまま出す
   {
