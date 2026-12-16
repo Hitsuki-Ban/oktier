@@ -17,6 +17,9 @@ async function call(c: CfConfig, path: string, init: RequestInit): Promise<Respo
   }
 }
 
+/** この回に D1 の API が数えた読み取り（行）。無料枠の歯止めに使う（src/node/readCache.ts） */
+export const d1Reads = { n: 0 };
+
 export interface D1Result<T> { results: T[]; meta: { rows_written?: number; rows_read?: number } }
 
 export async function d1Query<T = Record<string, unknown>>(c: CfConfig, sql: string, params: unknown[] = []): Promise<D1Result<T>[]> {
@@ -27,6 +30,7 @@ export async function d1Query<T = Record<string, unknown>>(c: CfConfig, sql: str
   });
   const j = (await res.json().catch(() => ({}))) as { success?: boolean; errors?: { message?: string }[]; result?: { results?: T[]; meta?: D1Result<T>['meta'] }[] };
   if (!res.ok || !j.success) throw new Error(`D1 の API が ${res.status}: ${redact((j.errors ?? []).map((e) => e.message).join('; ').slice(0, 300))}`);
+  for (const r of j.result ?? []) d1Reads.n += Number(r.meta?.rows_read ?? 0) || 0;
   return (j.result ?? []).map((r) => ({ results: r.results ?? [], meta: r.meta ?? {} }));
 }
 
@@ -55,6 +59,21 @@ export async function kvGet(c: CfConfig, key: string): Promise<string | null> {
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`KV の読み込みが ${res.status}`);
   return res.text();
+}
+
+/** KV の値をバイト列のまま読む（gzip の控えなど）。無ければ null */
+export async function kvGetBytes(c: CfConfig, key: string): Promise<Uint8Array | null> {
+  const res = await call(c, `/storage/kv/namespaces/${c.kvId}/values/${encodeURIComponent(key)}`, { method: 'GET' });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`KV の読み込みが ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+export async function kvPutBytes(c: CfConfig, key: string, value: Uint8Array): Promise<void> {
+  const res = await call(c, `/storage/kv/namespaces/${c.kvId}/values/${encodeURIComponent(key)}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: value
+  });
+  if (!res.ok) throw new Error(`KV の書き込みが ${res.status}`);
 }
 
 export async function kvPut(c: CfConfig, key: string, value: string): Promise<void> {
