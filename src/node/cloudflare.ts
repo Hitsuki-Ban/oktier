@@ -34,10 +34,13 @@ export async function d1Query<T = Record<string, unknown>>(c: CfConfig, sql: str
   return (j.result ?? []).map((r) => ({ results: r.results ?? [], meta: r.meta ?? {} }));
 }
 
-/** テーブルを rowid 順にページで読む */
-export async function d1ReadAll(c: CfConfig, table: string, where = '1', pageSize = 2000): Promise<Record<string, unknown>[]> {
+/**
+ * テーブルを rowid 順にページで読む。from を渡すと rowid がそれより大きい行だけ（rowid で飛ぶので、D1 が数える読み取りもその行だけ）。
+ * where だけで絞ると、索引の無い列では D1 は表を丸ごと数える（読み取りが減らない）
+ */
+export async function d1ReadAll(c: CfConfig, table: string, where = '1', pageSize = 2000, from = 0): Promise<Record<string, unknown>[]> {
   const out: Record<string, unknown>[] = [];
-  let last = 0;
+  let last = from;
   for (;;) {
     const [{ results: rows }] = await d1Query(c, `SELECT rowid AS _rid, * FROM ${table} WHERE rowid > ? AND (${where}) ORDER BY rowid LIMIT ?`, [last, pageSize]);
     out.push(...rows);
