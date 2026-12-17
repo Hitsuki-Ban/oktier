@@ -280,12 +280,16 @@ export const UI_JA = {
   // セールの名前（tiers の sale.name。src/domains/shopping/saleNames.ts と手入れのセール。日本語は名前そのもの）
   'sale.n.BLACK FRIDAY': 'BLACK FRIDAY',
   'sale.n.Amazonブラックフライデー': 'Amazonブラックフライデー',
+  'sale.n.Amazonクリスマスセール': 'Amazonクリスマスセール',
   'sale.n.楽天スーパーSALE': '楽天スーパーSALE',
   'sale.n.楽天お買い物マラソン': '楽天お買い物マラソン',
   'sale.n.プライムデー': 'プライムデー',
   'sale.n.初売り': '初売り',
   'sale.n.Yahoo!ショッピングのセール': 'Yahoo!ショッピングのセール',
   'sale.n.SALE': 'SALE',
+
+  // クリスマスの時期のセール中だけ、ヒーロー帯の札に出す一言（app.js が出し入れ）
+  'xmas.tag': 'Merry Christmas',
 
   // 言語の切り替え（選択肢の名前は、その言語自身の書き方）
   'lang.label': '表示言語',

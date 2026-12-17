@@ -263,6 +263,8 @@ export const UI_EN: Ui = {
 
   'sale.n.BLACK FRIDAY': 'BLACK FRIDAY',
   'sale.n.Amazonブラックフライデー': 'Amazon Black Friday',
+  'sale.n.Amazonクリスマスセール': 'Amazon Christmas Sale',
+  'xmas.tag': 'Merry Christmas',
   'sale.n.楽天スーパーSALE': 'Rakuten Super SALE',
   'sale.n.楽天お買い物マラソン': 'Rakuten Shopping Marathon',
   'sale.n.プライムデー': 'Prime Day',
@@ -533,6 +535,8 @@ export const UI_ZH: Ui = {
 
   'sale.n.BLACK FRIDAY': 'BLACK FRIDAY',
   'sale.n.Amazonブラックフライデー': '亚马逊黑色星期五',
+  'sale.n.Amazonクリスマスセール': '亚马逊圣诞促销',
+  'xmas.tag': '圣诞快乐',
   'sale.n.楽天スーパーSALE': '乐天超级促销',
   'sale.n.楽天お買い物マラソン': '乐天购物马拉松',
   'sale.n.プライムデー': 'Prime Day',
