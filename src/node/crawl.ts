@@ -158,11 +158,11 @@ async function main() {
   const db = new LocalD1(schema());
   for (const [t, where] of loadPlan(now)) {
     // 新しい表は、本番にマイグレーションが当たる前（ブランチでの確認など）だと無いので、空として進める
-    const readT = (w: string) => d1ReadAll(cf, t, w).catch((err) => {
+    const readT = (w: string, from = 0) => d1ReadAll(cf, t, w, 2000, from).catch((err) => {
       if (/no such table/i.test(String(err))) { log(`${t} はまだ本番にありません（空として進めます）`); return []; }
       throw err;
     });
-    // offers_daily は、もう変わらない前の日までの行を KV の控えから戻し、D1 からは前の日から後だけを読む（src/node/readCache.ts）
+    // offers_daily は、もう変わらない前の日までの行を KV の控えから戻し、D1 からは控えより後の rowid だけを読む（src/node/readCache.ts）
     const rows = t === 'offers_daily' && e.OD_CACHE !== '0'
       ? await loadOffers({
           now, start: jstDay(now - SOLO_DAYS * 86400), read: readT,
