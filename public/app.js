@@ -887,6 +887,11 @@ function vote(btn, id) {
   if (!st.data.demo) fetch('/api/vote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, on }) }).catch(() => {});
 }
 
+// 日本時間で 12/15〜12/25 か（クリスマスの飾りを出す時期）
+function isXmas(now = Date.now()) {
+  const j = new Date(now + 9 * 3600e3);
+  return j.getUTCMonth() === 11 && j.getUTCDate() >= 15 && j.getUTCDate() <= 25;
+}
 function renderHead() {
   const d = st.data;
   $('#pts')?.setAttribute('aria-pressed', String(st.pts));
@@ -896,6 +901,11 @@ function renderHead() {
   const sale = saleOf(st.base ?? d);
   const hero = $('#hero');
   hero.className = `hero ${m}`;
+  // クリスマスの飾り（買いアリだけ）：セール開催中で、日本時間の 12/15〜12/25 のとき。セールが終わってモードが変われば自動で外れる
+  const xmas = !GAME && m === 'active' && isXmas();
+  document.documentElement.classList.toggle('xmas', xmas);
+  $('#xtag').textContent = xmas ? t('xmas.tag') : '';
+  $('#xtag').hidden = !xmas;
   $('#mode b').textContent = modeLabel(m, sale) + (d.demo ? t('mode.demo') : '');
   $('#updated').textContent = rel(d.updatedAt);
   // 見出し：開催中・まもなくはセールの名前。アーカイブの終了時点は終了の一文。それ以外（待機・終了後のいま）は「いまの値下がり」
