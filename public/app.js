@@ -1174,7 +1174,7 @@ function renderEpic() {
     if (!x.sa) return '';
     const tr = tierOf(x.sa);
     const txt = tr && 'SABC'.includes(tr) ? t('epic.steam_tier', { t: tr }) : t('epic.steam');
-    return `<a class="es" href="https://store.steampowered.com/app/${Number(x.sa)}/" target="_blank" rel="noopener">${txt}</a>`;
+    return `<a class="es" href="${STEAM_APP(Number(x.sa))}" target="_blank" rel="noopener">${txt}</a>`;
   };
   const row = (x) => `<li><a class="et" href="${href(x)}" target="_blank" rel="noopener" aria-label="${esc(t('epic.go', { name: x.my ? t('epic.mystery') : x.t }))}">${nm(x)}</a>`
     + `<span class="eu">${x.my ? t('epic.mystery_now') + t('dtl.sep') : ''}${t('epic.until', { at: at(x.e) })}</span>${steam(x)}</li>`;

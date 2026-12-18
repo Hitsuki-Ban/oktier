@@ -1276,9 +1276,9 @@ async function main() {
         current: cur,
         fetchJson: (url) => getJson('steam-details', url, {}, { timeoutMs: 15000, retries: 0, retry429: false }),
         put: async (v) => { if (!dry) await kvPut(cf, GLOC_KEY, v); },
-        perRun: Number(e.GAME_LOCAL_PER_RUN ?? 50),
+        perRun: Number(e.GAME_LOCAL_PER_RUN ?? 80),
         gapMs: Number(e.GAME_DETAIL_GAP_MS ?? 1600),
-        deadline: Math.min(Date.now() + Number(e.GAME_LOCAL_MINUTES ?? 4) * 60_000, started + Number(e.TRANSLATE_END ?? 53) * 60_000),
+        deadline: Math.min(Date.now() + Number(e.GAME_LOCAL_MINUTES ?? 5) * 60_000, started + Number(e.TRANSLATE_END ?? 53) * 60_000),
         nowSec: now
       });
       log(`ゲームの英中の名前・説明: ${JSON.stringify(r)}${dry ? '（dry なので置かない）' : ''}`);
