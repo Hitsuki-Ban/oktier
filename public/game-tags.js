@@ -43,3 +43,63 @@ export const GAME_GENRES = [
   ['格闘', [1743, 4736, 6506]],
   ['カジュアル', [597, 1654, 97376]]
 ];
+
+// 英語・中国語（簡体字）の画面での名前（tagdata/populartags/english・schinese の公式名。12/18 に確かめた）。キーは TAG_NAMES と同じ
+export const TAG_NAMES_L = {
+  en: {
+  9: "Strategy", 19: "Action", 21: "Adventure", 113: "Free to Play", 122: "RPG", 128: "MMO", 493: "Early Access",
+  597: "Casual", 599: "Simulation", 699: "Racing", 701: "Sports", 1621: "Music", 1625: "Platformer",
+  1628: "Metroidvania", 1643: "Building", 1645: "Tower Defense", 1646: "Hack and Slash", 1654: "Relaxing",
+  1659: "Zombies", 1662: "Survival", 1663: "FPS", 1664: "Puzzle", 1665: "Match 3", 1666: "Card Game", 1667: "Horror",
+  1670: "4X", 1676: "RTS", 1684: "Fantasy", 1685: "Co-op", 1687: "Stealth", 1695: "Open World", 1697: "Third Person",
+  1698: "Point & Click", 1702: "Crafting", 1708: "Tactical", 1716: "Roguelike", 1718: "MOBA", 1719: "Comedy",
+  1720: "Dungeon Crawler", 1721: "Psychological Horror", 1738: "Hidden Object", 1741: "Turn-Based Strategy",
+  1743: "Fighting", 1752: "Rhythm", 1754: "MMORPG", 1755: "Space", 1770: "Board Game", 1773: "Arcade", 1774: "Shooter",
+  1775: "PvP", 3799: "Visual Novel", 3810: "Sandbox", 3813: "Real Time Tactics", 3814: "Third-Person Shooter",
+  3835: "Post-apocalyptic", 3839: "First-Person", 3841: "Local Co-Op", 3843: "Online Co-Op", 3859: "Multiplayer",
+  3877: "Precision Platformer", 3878: "Competitive", 3920: "Cooking", 3942: "Sci-fi", 3955: "Character Action Game",
+  3959: "Roguelite", 3964: "Pixel Graphics", 3978: "Survival Horror", 4004: "Retro", 4026: "Difficult", 4064: "Thriller",
+  4085: "Anime", 4106: "Action-Adventure", 4115: "Cyberpunk", 4136: "Funny", 4158: "Beat 'em up", 4231: "Action RPG",
+  4234: "Short", 4255: "Shoot 'Em Up", 4325: "Turn-Based Combat", 4328: "City Builder", 4342: "Dark",
+  4364: "Grand Strategy", 4434: "JRPG", 4508: "Co-op Campaign", 4604: "Dark Fantasy", 4637: "Top-Down Shooter",
+  4726: "Cute", 4736: "2D Fighter", 4758: "Twin Stick Shooter", 4791: "Top-Down", 4821: "Mechs", 4885: "Bullet Hell",
+  4947: "Romance", 5125: "Procedural Generation", 5350: "Family Friendly", 5379: "2D Platformer", 5395: "3D Platformer",
+  5608: "Emotional", 5613: "Detective", 5652: "Collectathon", 5711: "Team-Based", 5716: "Mystery",
+  5900: "Walking Simulator", 6426: "Choices Matter", 6506: "3D Fighter", 6971: "Multiple Endings", 7178: "Party Game",
+  7208: "Female Protagonist", 7332: "Base Building", 7368: "Local Multiplayer", 8945: "Resource Management",
+  9271: "Trading Card Game", 9551: "Dating Sim", 10235: "Life Sim", 10695: "Party-Based RPG", 12472: "Management",
+  14139: "Turn-Based Tactics", 15564: "Fishing", 16598: "Space Sim", 17305: "Strategy RPG", 17389: "Tabletop",
+  21725: "Tactical RPG", 21978: "VR", 29482: "Souls-like", 32322: "Deckbuilding", 35079: "Job Simulator",
+  42804: "Action Roguelike", 87918: "Farming Sim", 97376: "Cozy", 176981: "Battle Royale", 198631: "Mystery Dungeon",
+  220585: "Colony Sim", 323922: "Musou", 353880: "Looter Shooter", 454187: "Traditional Roguelike",
+  560542: "Incremental", 615955: "Idler", 620519: "Hero Shooter", 769306: "Escape Room", 791774: "Card Battler",
+  916648: "Creature Collector", 1023537: "Boomer Shooter", 1084988: "Auto Battler", 1091588: "Roguelike Deckbuilder",
+  1100689: "Open World Survival Craft", 1199779: "Extraction Shooter"
+},
+  'zh-Hans': {
+  9: "策略", 19: "动作", 21: "冒险", 113: "免费开玩", 122: "角色扮演", 128: "大型多人在线", 493: "抢先体验", 597: "休闲", 599: "模拟", 699: "竞速",
+  701: "体育", 1621: "音乐", 1625: "平台游戏", 1628: "类银河战士恶魔城", 1643: "建造", 1645: "塔防", 1646: "砍杀", 1654: "放松", 1659: "僵尸",
+  1662: "生存", 1663: "第一人称射击", 1664: "解谜", 1665: "三消", 1666: "卡牌游戏", 1667: "恐怖", 1670: "4X", 1676: "即时战略", 1684: "奇幻",
+  1685: "合作", 1687: "潜行", 1695: "开放世界", 1697: "第三人称", 1698: "指向点击", 1702: "制作", 1708: "战术", 1716: "类 Rogue",
+  1718: "多人在线战术竞技", 1719: "喜剧", 1720: "迷宫探索", 1721: "心理恐怖", 1738: "隐藏物体", 1741: "回合战略", 1743: "格斗", 1752: "节奏",
+  1754: "大型多人在线角色扮演", 1755: "太空", 1770: "棋盘游戏", 1773: "街机", 1774: "射击", 1775: "玩家对战", 3799: "视觉小说", 3810: "沙盒",
+  3813: "即时战术", 3814: "第三人称射击", 3835: "后末日", 3839: "第一人称", 3841: "本地合作", 3843: "在线合作", 3859: "多人", 3877: "精确平台",
+  3878: "竞技", 3920: "烹饪", 3942: "科幻", 3955: "角色动作", 3959: "轻度 Rogue", 3964: "像素图形", 3978: "生存恐怖", 4004: "复古",
+  4026: "低容错", 4064: "惊悚", 4085: "动漫", 4106: "动作冒险", 4115: "赛博朋克", 4136: "欢乐", 4158: "清版动作", 4231: "动作角色扮演", 4234: "短篇",
+  4255: "清版射击", 4325: "回合制战斗", 4328: "城市营造", 4342: "黑暗", 4364: "大战略", 4434: "日系角色扮演", 4508: "合作战役", 4604: "黑暗奇幻",
+  4637: "俯视射击", 4726: "可爱", 4736: "2D 格斗", 4758: "双摇杆射击", 4791: "俯视", 4821: "机甲", 4885: "弹幕射击", 4947: "爱情", 5125: "程序生成",
+  5350: "阖家", 5379: "2D 平台", 5395: "3D 平台", 5608: "情感", 5613: "推理", 5652: "收集马拉松", 5711: "团队导向", 5716: "悬疑",
+  5900: "步行模拟", 6426: "选择取向", 6506: "3D 格斗", 6971: "多结局", 7178: "社交聚会游戏", 7208: "女性主角", 7332: "基地建设", 7368: "本地多人",
+  8945: "资源管理", 9271: "集换式卡牌游戏", 9551: "恋爱模拟", 10235: "生活模拟", 10695: "团队角色扮演", 12472: "管理", 14139: "回合制战术", 15564: "钓鱼",
+  16598: "太空模拟", 17305: "策略角色扮演", 17389: "桌上游戏", 21725: "战术角色扮演", 21978: "虚拟现实", 29482: "类魂系列", 32322: "牌组构建",
+  35079: "工作模拟", 42804: "动作类 Rogue", 87918: "农场模拟", 97376: "温馨惬意", 176981: "大逃杀", 198631: "不可思议迷宫", 220585: "殖民模拟",
+  323922: "无双", 353880: "刷宝射击游戏", 454187: "传统类 Rogue", 560542: "增量", 615955: "挂机游戏", 620519: "英雄射击", 769306: "密室逃脱",
+  791774: "卡牌战斗", 916648: "生物收集", 1023537: "复古射击", 1084988: "自走棋", 1091588: "牌组构建式类 Rogue", 1100689: "开放世界生存制作",
+  1199779: "撤离射击"
+}
+};
+// ジャンルの絞り込みの見出し（値・URL の ?g= は日本語の名前のまま）
+export const GENRE_NAMES_L = {
+  en: { 'アクション': 'Action', RPG: 'RPG', 'ストラテジー': 'Strategy', 'シミュレーション': 'Simulation', 'アドベンチャー': 'Adventure', 'ローグライク': 'Roguelike', 'シューティング': 'Shooter', 'ホラー': 'Horror', 'パズル': 'Puzzle', '格闘': 'Fighting', 'カジュアル': 'Casual' },
+  'zh-Hans': { 'アクション': '动作', RPG: '角色扮演', 'ストラテジー': '策略', 'シミュレーション': '模拟', 'アドベンチャー': '冒险', 'ローグライク': '类 Rogue', 'シューティング': '射击', 'ホラー': '恐怖', 'パズル': '解谜', '格闘': '格斗', 'カジュアル': '休闲' }
+};

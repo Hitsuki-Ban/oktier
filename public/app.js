@@ -1,21 +1,23 @@
 // 買いアリRANKING フロント。/api/tiers を 1 回取って、全部手元で描く。
 import { CATS, catOf } from './cats.js';
-import { TAG_NAMES, GAME_GENRES } from './game-tags.js';
-import { t, tx, yen, num, date, resolve, setLocale, savedLang, DEFAULT_LOCALE, LOCALES } from './i18n.js';
+import { TAG_NAMES, TAG_NAMES_L, GAME_GENRES, GENRE_NAMES_L } from './game-tags.js';
+import { t, tx, yen, num, date, resolve, setLocale, savedLang, keyOfJa, DEFAULT_LOCALE, LOCALES } from './i18n.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const safeUrl = (u) => (/^https?:\/\//.test(String(u)) ? esc(u) : '#');
 // 表示言語：?lang= → 保存した選択（localStorage の oktier.lang・cookie の lang）→ 端末の言語。どれも合わなければ日本語
-// ゲーム版（Worker が <html data-site="games"> を付ける）。画面は日本語だけ
+// ゲーム版（Worker が <html data-site="games"> を付ける）。言語の決め方は本体と同じ
 const GAME = document.documentElement.dataset.site === 'games';
-const LANG = GAME ? DEFAULT_LOCALE : (() => {
+const LANG = (() => {
   let stored = null;
   try { stored = localStorage.getItem('oktier.lang'); } catch {}
   return resolve(new URLSearchParams(location.search).get('lang'), savedLang(stored, document.cookie), navigator.languages ?? []);
 })();
 setLocale(LANG);
 document.documentElement.lang = LANG;
+// ゲーム版の英中の画面：タブの名前も画面の言語に（日本語は Worker が SITE_NAME に差し替え済み）
+if (GAME && LANG !== DEFAULT_LOCALE) document.title = t('game.site');
 // HTML に最初から書いてある言葉（data-i18n＝中身、data-i18n-attr＝「属性:キー;…」）。サイトの名前は書かない（ゲーム版は Worker が差し替える）
 for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
 for (const el of document.querySelectorAll('[data-i18n-attr]')) {
@@ -94,6 +96,8 @@ function shopsOf(c) {
 }
 const bestOf = (it) => shopsOf(it.c)[0];
 const qname = (it) => it.ai?.name || it.c.n;
+// ゲーム版：画面の言語の対応（日本語の画面は gdetail の ja、英中の画面は gloc の lv）。0 なし・1 字幕など・2 音声も
+const langLv = (c) => (LANG === DEFAULT_LOCALE ? c.gd?.ja : c.gl?.lv) ?? 0;
 // 種類のバッジ：AI の判定。無ければショップの細かいジャンル名が短いときだけ
 // 「その他」（AI が一覧から選べなかった）はバッジにしない
 // 日本語以外は種類のコード（kc）を訳す（ショップのジャンル名は日本語なので出さない）
@@ -198,7 +202,7 @@ const YEAR = 365.25 * 86400;
 const trusted = (it) => (it.c.r ?? 0) >= 80 && (it.c.ts ?? 0) < 2;
 const GF_AXES = {
   m: (g) => g.m.size ? (it) => [...g.m].some((k) => modeOk(it, k)) : null,
-  ja: (g) => g.ja ? (it) => (it.c.gd?.ja ?? 0) >= g.ja : null,
+  ja: (g) => g.ja ? (it) => langLv(it.c) >= g.ja : null,
   y: (g) => g.y ? (it) => it.c.rel > 0 && Date.now() / 1000 - it.c.rel <= g.y * YEAR : null,
   tr: (g) => g.tr ? trusted : null
 };
@@ -236,11 +240,12 @@ function gameFilters(items) {
     .map(([name, set]) => [name, items.filter((it) => it.t !== 'T' && inGenre(it, set)).length, set])
     .filter(([, n]) => n > 0)
     .sort((a, b) => b[1] - a[1])
-    .map(([name, , set]) => [name, (it) => inGenre(it, set), null, name]);
+    .map(([name, , set]) => [name, (it) => inGenre(it, set), null, GENRE_NAMES_L[LANG]?.[name] ?? name]);
   return [...FIXED, ...own, ...genres];
 }
 // カードに出すタグ（名前の分かるものから 3 つ）
-const tagsOf = (c) => (c.tg ?? []).map((id) => TAG_NAMES[id]).filter(Boolean).slice(0, 3);
+const TAGS = TAG_NAMES_L[LANG] ?? TAG_NAMES;
+const tagsOf = (c) => (c.tg ?? []).map((id) => TAGS[id]).filter(Boolean).slice(0, 3);
 function filters(items) {
   if (GAME) return gameFilters(items);
   // 分類のチップは、いま多い分類から順に。「その他」は最後
@@ -404,30 +409,39 @@ const wordOf = (c) => c.gw?.[LANG === 'en' ? 'en' : LANG.startsWith('zh') ? 'zh'
 function gameLine(c) {
   const y = c.rel ? new Date((c.rel + 9 * 3600) * 1000).getUTCFullYear() : 0;
   const doubt = (c.ts ?? 0) >= 2;
-  const r = c.r ? (c.rd ? t('game.reviews_w', { w: c.rd, r: Math.round(c.r), n: num(c.rc, LANG) }) : t('game.reviews', { r: Math.round(c.r), n: num(c.rc, LANG) })) : '';
+  const rk = keyOfJa('game.rd', c.rd);
+  const rd = LANG === DEFAULT_LOCALE ? c.rd : rk ? t(rk) : '';
+  const r = c.r ? (rd ? t('game.reviews_w', { w: rd, r: Math.round(c.r), n: num(c.rc, LANG) }) : t('game.reviews', { r: Math.round(c.r), n: num(c.rc, LANG) })) : '';
   const rv = r ? (doubt ? `<span class="dbt" title="${esc(t('game.trust_tip'))}">${esc(r)}<b aria-hidden="true">${t('game.doubt')}</b></span>` : esc(r)) : '';
   const parts = [rv, y ? esc(t('game.year', { y })) : ''].filter(Boolean).join(t('dtl.sep'));
   const tags = tagsOf(c);
   // 遊んだ人の声があるときは、ストアの説明は詳しい画面だけに（カードに文が 2 つ並ばないように）
   const desc = wordOf(c) ? '' : descOf(c);
-  const badges = gdBadges(c.gd);
+  const badges = gdBadges(c);
   return `${parts ? `<p class="gv">${parts}</p>` : ''}${badges ? `<p class="gb">${badges}</p>` : ''}${desc ? `<p class="gd">${esc(desc)}</p>` : ''}${tags.length ? `<p class="gt">${tags.map((x) => `<span>${esc(x)}</span>`).join('')}</p>` : ''}`;
 }
-// ゲーム版：ゲームの中身（Steam のストアから。/api/gdetail）。ja 0 なし・1 字幕など・2 音声も
+// ゲーム版：ゲームの中身（Steam のストアから。/api/gdetail）。画面の言語の対応（langLv）と遊び方。
+// 英語の画面では、英語の字幕・画面はほぼどのゲームにもあるので、無いときと音声つきのときだけ出す
 const JA_LABEL = ['game.ja0', 'game.ja1', 'game.ja2'];
-function gdBadges(g) {
+function gdBadges(c) {
+  const g = c.gd;
   if (!g) return '';
-  const ja = `<span class="ja${g.ja ? '' : ' no'}">${esc(t(JA_LABEL[g.ja ?? 0]))}</span>`;
+  const known = LANG === DEFAULT_LOCALE || c.gl;
+  const lv = langLv(c);
+  const ja = known && !(LANG === 'en' && lv === 1) ? `<span class="ja${lv ? '' : ' no'}">${esc(t(JA_LABEL[lv]))}</span>` : '';
   return ja + (g.m ?? []).map((m) => `<span>${esc(t(`game.m_${m}`))}</span>`).join('');
 }
 // 一言説明。Steam は日本語の無いゲームでは英語で返す。日本語の画面ではどちらも出し、英語の画面では英語だけ出す
 // （中国語の画面は日本語の説明も漢字で大まかに読めるので出す）
 const descOf = (c) => {
+  if (LANG !== DEFAULT_LOCALE && c.gl?.d) return c.gl.d;
   const d = c.gd?.d;
   if (!d) return '';
   return LANG === 'en' && /[\u3040-\u30ff\u4e00-\u9fff]/.test(d) ? '' : d;
 };
-const STEAM_APP = (id) => `https://store.steampowered.com/app/${id}/`;
+// Steam のストアは ?l= でページの言語を選べる（日本語の画面はそのまま）
+const STEAM_L = { en: 'english', 'zh-Hans': 'schinese' }[LANG];
+const STEAM_APP = (id) => `https://store.steampowered.com/app/${id}/${STEAM_L ? `?l=${STEAM_L}` : ''}`;
 const SHOT = (id, stem) => `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${id}/${stem}.600x338.jpg`;
 const appidOf = (c) => { const m = /^steam:(\d+)$/.exec(c.key ?? ''); return m ? Number(m[1]) : 0; };
 // 詳細：画面写真（4 枚まで）・開発元・ストア（予告編）への案内
@@ -441,7 +455,7 @@ function gameDtl(c, head) {
     ${shots.length ? `<div class="gss" role="list" aria-label="${esc(t('game.shots'))}">${shots.map((x) => `<a role="listitem" href="${SHOT(id, x).replace('.600x338', '.1920x1080')}" target="_blank" rel="${REL}"><img src="${SHOT(id, x)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></a>`).join('')}</div>` : ''}
     ${head ? (LANG === 'ja' && c.gw?.no ? `<p class="gwd"><span class="gno">${esc(c.gw.no)}</span></p>` : '') : wordOf(c) ? `<p class="gwd"><b>${esc(t('game.voice'))}</b>${esc(wordOf(c))}${LANG === 'ja' && c.gw?.no ? `<span class="gno">${esc(c.gw.no)}</span>` : ''}</p>` : ''}
     ${desc ? `<p class="gdd">${esc(desc)}</p>` : ''}
-    <p class="gdm">${gdBadges(g)}${g.dev ? `<span class="dev">${esc(t('game.dev', { dev: g.dev }))}</span>` : ''}</p>
+    <p class="gdm">${gdBadges(c)}${g.dev ? `<span class="dev">${esc(t('game.dev', { dev: g.dev }))}</span>` : ''}</p>
     <a class="gtr" href="${STEAM_APP(id)}" target="_blank" rel="${REL}">${esc(t(g.mv ? 'game.trailer' : 'game.store'))}</a>
   </div>`;
 }
@@ -542,7 +556,8 @@ function render() {
   // 「すべて」の次に予算、その後に種類（分類が多くても予算は左に見えるように）
   // ゲーム版：よく使う条件（日本語・みんなで）を予算の前に。残りの条件は「条件」から開く欄に
   const cnt = (g) => items.filter((it) => it.t !== 'T' && f(it) && (st.cap == null || bestOf(it).eff <= st.cap) && gfOk(it, g)).length;
-  const quick = GAME ? [['jaq:1', t('game.f_ja')], ['m:p', t('game.f_party')]].map(([k, label]) => {
+  // 英語の画面では「英語あり」はほぼ全部に当てはまるので、すぐ押せる所には出さない（条件の欄には残す）
+  const quick = GAME ? [...(LANG === 'en' ? [] : [['jaq:1', t('game.f_ja')]]), ['m:p', t('game.f_party')]].map(([k, label]) => {
     const on = gfOn(st.gf, k);
     return `<button type="button" class="chip" data-gf="${k}" aria-pressed="${on}">${esc(label)}<span class="num">${cnt(on ? st.gf : gfToggle(st.gf, k))}</span></button>`;
   }) : [];
@@ -1098,16 +1113,30 @@ toggle('oktier.virt', $('#virt'), 'virt');
 // 一覧を読む。live = アーカイブ中の今の一覧（?live=1）
 // 一覧は言語に依らない（index.html の preload と同じ URL）。日本語以外は、読んだ後に手元で訳す（localize）
 async function getTiers(live = false) {
-  const [res, tr, gd] = await Promise.all([fetch('/api/tiers' + (live ? '?live=1' : '')), getI18n(), getGdetail()]);
+  const [res, tr, gd, gl] = await Promise.all([fetch('/api/tiers' + (live ? '?live=1' : '')), getI18n(), getGdetail(), getGloc()]);
   const d = localize(await res.json(), tr);
   // ゲーム版：ゲームの中身を appid で付ける（返らなかった品 x は付けない）
   if (gd?.items) for (const it of d.items ?? []) { const id = appidOf(it.c); const g = gd.items[id]; if (g && !g.x) it.c.gd = g; const w = gd.w?.[id]; if (w && !w.x) it.c.gw = w; }
+  // ゲーム版の英中の画面：Steam の公式の作品名・説明・その言語の対応（/api/gloc）。名前は Steam の日本語の名前と違うときだけ差し替える
+  if (gl?.items) for (const it of d.items ?? []) {
+    const x = gl.items[appidOf(it.c)];
+    if (!x) continue;
+    it.c.gl = x;
+    if (x.n && x.n !== it.c.n) it.ai = { ...(it.ai ?? {}), name: x.n };
+  }
   // 追跡を始めたばかり（大半が 3 日以内）のうちは、全部が NEW になって意味が無いので付けない
   const its = d.items ?? [];
   if (its.filter((it) => it.c.nw).length > its.length / 2) for (const it of its) it.c.nw = false;
   // 投票済みの分はサーバーの数に含まれているので、二重に足さない
   if (!d.demo) for (const it of its) if (st.voted.has(it.c.id) && it.v > 0) it.v -= 1;
   return d;
+}
+// ゲーム版の英中の画面：作品名・説明（/api/gloc）。1 回だけ読む。日本語の画面では読まない
+let glP = null;
+function getGloc() {
+  if (!GAME || LANG === DEFAULT_LOCALE) return Promise.resolve(null);
+  glP ??= fetch(`/api/gloc?lang=${encodeURIComponent(LANG)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  return glP;
 }
 // ゲーム版：ゲームの中身（/api/gdetail）。1 回だけ読む。読めなければ中身なしで出す
 let gdP = null;
@@ -1118,8 +1147,9 @@ function getGdetail() {
 }
 // ゲーム版：Epic の無料配布（/api/epic）。一覧の後に 1 回読み、絞り込みの上に小さな枠で出す。読めない・何も無いときは出さない。
 // 今無料か・次かは手元の時刻で分ける（巡回は 1 時間ごとなので、切り替わりの直後でも正しく出る）。時刻は日本時間
-const EPIC_P = 'https://store.epicgames.com/ja/p/';
-const EPIC_FREE = 'https://store.epicgames.com/ja/free-games';
+const EPIC_L = { en: 'en-US', 'zh-Hans': 'zh-CN' }[LANG] ?? 'ja';
+const EPIC_P = `https://store.epicgames.com/${EPIC_L}/p/`;
+const EPIC_FREE = `https://store.epicgames.com/${EPIC_L}/free-games`;
 async function loadEpic() {
   if (!GAME) return;
   try { const r = await fetch('/api/epic'); if (!r.ok) return; st.epic = await r.json(); } catch { return; }
@@ -1144,7 +1174,7 @@ function renderEpic() {
     if (!x.sa) return '';
     const tr = tierOf(x.sa);
     const txt = tr && 'SABC'.includes(tr) ? t('epic.steam_tier', { t: tr }) : t('epic.steam');
-    return `<a class="es" href="https://store.steampowered.com/app/${Number(x.sa)}/" target="_blank" rel="noopener">${txt}</a>`;
+    return `<a class="es" href="${STEAM_APP(Number(x.sa))}" target="_blank" rel="noopener">${txt}</a>`;
   };
   const row = (x) => `<li><a class="et" href="${href(x)}" target="_blank" rel="noopener" aria-label="${esc(t('epic.go', { name: x.my ? t('epic.mystery') : x.t }))}">${nm(x)}</a>`
     + `<span class="eu">${x.my ? t('epic.mystery_now') + t('dtl.sep') : ''}${t('epic.until', { at: at(x.e) })}</span>${steam(x)}</li>`;
@@ -1177,6 +1207,8 @@ function localize(d, tr) {
     const c = it.c;
     it.why = code('reason', it.wc) ?? it.why;
     it.w = code('short', it.wsc) ?? (it.wc ? it.why : it.w);
+    // ゲーム版の理由（コードは付かないので、日本語の言葉からキーを逆引き）。訳せなければ日本語のまま
+    if (GAME) { const kw = keyOfJa('game.r', it.why), ks = keyOfJa('game.r', it.w); if (kw) it.why = t(kw); if (ks) it.w = t(ks); }
     c.tr = code('trend', c.tc) ?? c.tr;
     c.rec = code('rec', c.rcd) ?? c.rec;
     // 順位：楽天の大ジャンルが分からない物は出さない（ジャンル名が日本語のため）

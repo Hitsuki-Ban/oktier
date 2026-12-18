@@ -9,6 +9,7 @@ import { buildAndStore, detect, detectSale, MODE_KEY, MODE_OVERRIDE_KEY, recapKe
 import { resolve as resolveLocale, DEFAULT_LOCALE } from './i18n/locale';
 import { i18nKey } from './i18n/translate';
 import { GD_KEY } from './domains/steam/details';
+import { GLOC_KEY, isLocalLang, pickLang } from './domains/steam/local';
 import { EPIC_KEY, type EpicStore } from './domains/steam/epic';
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -64,6 +65,19 @@ async function gdetail(req: Request, env: Env, ctx: ExecutionContext): Promise<R
   if (hit) return hit;
   const body = await env.KV.get(GD_KEY);
   const res = json(body ?? '{"v":1,"items":{}}', 200, { 'Cache-Control': 'public, max-age=300' });
+  ctx.waitUntil(cache.put(key, res.clone()));
+  return res;
+}
+
+/** ゲーム版：英語・中国語の作品名・短い説明・その言語の対応（?lang=en / zh-Hans の 1 言語分だけ）。巡回が KV gloc に置く */
+async function gloc(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const lang = new URL(req.url).searchParams.get('lang');
+  if (env.DOMAIN !== 'steam' || !isLocalLang(lang)) return json({ v: 1, items: {} }, 200, { 'Cache-Control': 'public, max-age=3600' });
+  const cache = caches.default;
+  const key = new Request(new URL(`/api/gloc?lang=${lang}`, req.url).toString());
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const res = json(JSON.stringify(pickLang(await env.KV.get(GLOC_KEY), lang)), 200, { 'Cache-Control': 'public, max-age=300' });
   ctx.waitUntil(cache.put(key, res.clone()));
   return res;
 }
@@ -158,9 +172,9 @@ const BRAND = '買いアリRANKING';
  *  - SITE_NAME：HTML の <title>・og:site_name・og:title・ロゴの alt を差し替える
  */
 /** ゲーム版のフッター（Valve・Steam との関係を思わせる書き方をしない） */
-const GAMES_FOOT = '<p>Steam のデータを使った非公式のまとめです。</p><p>価格・割引・評価は更新時点のもの。買う前に Steam のストアで確かめてください。</p>'
-  // Epic のファンコンテンツ方針（1.10）が求める表記。原文のまま
-  + '<p>Epic の無料配布は Epic Games Store の情報から。Portions of the materials used are trademarks and/or copyrighted works of Epic Games, Inc. All rights reserved by Epic. This material is not official and is not endorsed by Epic.</p>';
+const GAMES_FOOT = '<p data-i18n="game.foot1">Steam のデータを使った非公式のまとめです。</p><p data-i18n="game.foot2">価格・割引・評価は更新時点のもの。買う前に Steam のストアで確かめてください。</p>'
+  // Epic のファンコンテンツ方針（1.10）が求める表記。英語の部分は原文のまま（訳さない）
+  + '<p><span data-i18n="game.foot_epic">Epic の無料配布は Epic Games Store の情報から。</span> Portions of the materials used are trademarks and/or copyrighted works of Epic Games, Inc. All rights reserved by Epic. This material is not official and is not endorsed by Epic.</p>';
 
 export function finish(res: Response, env: Pick<Env, 'SITE_NAME' | 'NOINDEX' | 'DOMAIN'>): Response {
   if (env.NOINDEX !== '1' && !env.SITE_NAME && env.DOMAIN !== 'steam') return res;
@@ -170,12 +184,12 @@ export function finish(res: Response, env: Pick<Env, 'SITE_NAME' | 'NOINDEX' | '
   const games = env.DOMAIN === 'steam';
   if (((name && name !== BRAND) || games) && (out.headers.get('Content-Type') ?? '').includes('text/html') && typeof HTMLRewriter !== 'undefined') {
     let rw = new HTMLRewriter();
-    // ゲーム版：画面の印（app.js が見る）・日本語だけ・切り替え（ポイント込み・サービス類・言語）を外す・フッター
-    if (games) rw = rw.on('html', { element: (e) => { e.setAttribute('data-site', 'games'); e.setAttribute('lang', 'ja'); } })
+    // ゲーム版：画面の印（app.js が見る）・切り替え（ポイント込み・サービス類）を外す（言語は残す）・フッター
+    if (games) rw = rw.on('html', { element: (e) => { e.setAttribute('data-site', 'games'); } })
       // ゲーム版は暗い地（style.css）なので、ロゴは暗い地用・ブラウザの帯の色も合わせる
       .on('h1.logo img', { element: (e) => { e.setAttribute('src', '/brand/header-dark.svg'); } })
       .on('meta[name="theme-color"]', { element: (e) => { e.setAttribute('content', '#0F1118'); } })
-      .on('span.tgs', { element: (e) => { e.remove(); } })
+      .on('#pts, #virt', { element: (e) => { e.remove(); } })
       .on('footer.foot', { element: (e) => { e.setInnerContent(GAMES_FOOT, { html: true }); } });
     if (name && name !== BRAND) rw = rw
       .on('title', { element: (e) => { e.setInnerContent(name); } })
@@ -209,6 +223,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (path === '/api/tiers' && req.method === 'GET') return await tiers(req, env, ctx);
     if (path === '/api/i18n' && req.method === 'GET') return await i18n(req, env, ctx);
     if (path === '/api/gdetail' && req.method === 'GET') return await gdetail(req, env, ctx);
+    if (path === '/api/gloc' && req.method === 'GET') return await gloc(req, env, ctx);
     if (path === '/api/epic' && req.method === 'GET') return await epic(req, env, ctx);
     if (path === '/api/vote' && req.method === 'POST') return await vote(req, env);
     if (path === '/api/recap' && req.method === 'GET') {

@@ -43,19 +43,22 @@ export function plain(html: string): string {
 }
 
 /** 長すぎる説明は文の切れ目（なければ字数）で切る */
-function clip(s: string, max = 160): string {
+export function clip(s: string, max = 160): string {
   if ([...s].length <= max) return s;
   const head = [...s].slice(0, max).join('');
   const cut = Math.max(head.lastIndexOf('。'), head.lastIndexOf('. '));
   return cut > max * 0.5 ? head.slice(0, cut + 1) : head.replace(/\s+\S*$/, '') + '…';
 }
 
-/** supported_languages（日本語のページでは「日本語<strong>*</strong>」が音声つき）から日本語の対応 */
-export function japaneseOf(langs: string | undefined): 0 | 1 | 2 {
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** supported_languages の中の 1 言語の対応（0 なし・1 字幕や画面・2 音声も）。「<strong>*</strong>」が音声つき */
+export function levelOf(langs: string | undefined, word: string): 0 | 1 | 2 {
   if (!langs) return 0;
-  const m = langs.match(/日本語\s*(<strong>\s*\*\s*<\/strong>|\*)?/);
+  const m = langs.match(new RegExp(`(?:^|[,，、>\\s])${esc(word)}\\s*(<strong>\\s*\\*\\s*<\\/strong>|\\*)?`));
   return !m ? 0 : m[1] ? 2 : 1;
 }
+/** supported_languages（日本語のページでは「日本語<strong>*</strong>」が音声つき）から日本語の対応 */
+export const japaneseOf = (langs: string | undefined) => levelOf(langs, '日本語');
 
 export function modesOf(cats: { id: number }[] | undefined): string[] {
   const set = new Set<string>();
@@ -115,7 +118,7 @@ export function shownAppids(tiersJson: string | null | undefined): number[] {
 }
 
 /** 取り直す順：まだ無い物（Tier の上から）→ 古い物（古い順） */
-export function dueAppids(shown: number[], store: DetailStore, day: number): number[] {
+export function dueAppids(shown: number[], store: { items: Record<string, { at: number; x?: 1 }> }, day: number): number[] {
   const missing = shown.filter((id) => !store.items[id]);
   const stale = shown
     .filter((id) => { const g = store.items[id]; return g && day - g.at >= (g.x ? MISS_DAYS : REFRESH_DAYS); })
@@ -124,7 +127,7 @@ export function dueAppids(shown: number[], store: DetailStore, day: number): num
 }
 
 /** 一覧に無く、KEEP_DAYS 日より前に取った物を消す */
-export function prune(store: DetailStore, shown: number[], day: number): number {
+export function prune(store: { items: Record<string, { at: number }> }, shown: number[], day: number): number {
   const keep = new Set(shown.map(String));
   let n = 0;
   for (const [k, g] of Object.entries(store.items)) if (!keep.has(k) && day - g.at > KEEP_DAYS) { delete store.items[k]; n++; }
