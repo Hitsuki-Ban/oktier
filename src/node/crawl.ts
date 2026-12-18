@@ -1086,11 +1086,13 @@ async function main() {
     for (const c of changes) byTable[c.table] = (byTable[c.table] ?? 0) + 1;
     const skip = `（同じ中身で送らない ${same} 行、取り直しの時刻だけ ${newMarks.size} 件）`;
     let n = 0;
-    const packs = packSql(changes.map((c) => c.sql));
+    const packs = packSql(changes.filter((c) => !c.bound).map((c) => c.sql));
+    // 1 文が長すぎる行（埋め込むと D1 が SQLITE_TOOBIG で断る）は、値を ? で渡して 1 行ずつ送る
+    const bounds = changes.flatMap((c) => (c.bound ? [c.bound] : []));
     if (dry) {
       const bytes = packs.reduce((a, p) => a + Buffer.byteLength(p), 0);
       log(`違った列（累計）: ${JSON.stringify(Object.entries(db.diffs).sort((x, y) => y[1] - x[1]).slice(0, 40))}`);
-      log(`書き戻し（${label}、dry なので送らない）: ${changes.length} 行 ${JSON.stringify(byTable)}${skip}、${packs.length} 回分 ${bytes} バイト`);
+      log(`書き戻し（${label}、dry なので送らない）: ${changes.length} 行 ${JSON.stringify(byTable)}${skip}、${packs.length} 回分 ${bytes} バイト${bounds.length ? `、長い行 ${bounds.length} 件は 1 行ずつ` : ''}`);
       return;
     }
     // D1_STOP_MID='1'（ゲーム版）：送っている途中でも今日の上限を越えたら、残りは送らない（次の回が本番を読み直して拾う）
@@ -1102,6 +1104,12 @@ async function main() {
       const w = res.reduce((a, x) => a + (x.meta.rows_written ?? 0), 0);
       packMax = Math.max(packMax, w);
       n += w;
+    }
+    for (const [i, b] of bounds.entries()) {
+      if (stopped) break;
+      if (stopMid && counter.add(today(), 0).n + n + packMax + BUDGET_PUT_ROWS >= budgetOf(today())) { log(`今日の D1 書き込みが上限に達したので、長い行の残り ${bounds.length - i} 件を送らない`); stopped = true; break; }
+      const res = await d1Query(cf, b.sql, b.params);
+      n += res.reduce((a, x) => a + (x.meta.rows_written ?? 0), 0);
     }
     const put = async (key: string, value: string) => {
       const res = await d1Query(cf, 'INSERT INTO crawl_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [key, value]);

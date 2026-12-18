@@ -105,8 +105,8 @@ export class LocalD1 {
   lastTake: { same: number; marks: Map<number, number> } = { same: 0, marks: new Map() };
   /** 本番と違った行の、違った列（JSON の列は違ったキー）の数（書き込みが増えた原因を見る） */
   diffs: Record<string, number> = {};
-  takeChanges(opts: { markMaxAge?: number; keepAll?: boolean; soft?: SoftKeys } = {}): { table: string; sql: string }[] {
-    const out: { table: string; sql: string }[] = [];
+  takeChanges(opts: { markMaxAge?: number; keepAll?: boolean; soft?: SoftKeys } = {}): Change[] {
+    const out: Change[] = [];
     const marks = new Map<number, number>();
     let same = 0;
     const rows = this.db.prepare('SELECT tbl, rid FROM _changed ORDER BY tbl, rid').all() as { tbl: string; rid: number }[];
@@ -127,7 +127,9 @@ export class LocalD1 {
         continue;
       }
       this.synced.set(key, r);
-      out.push({ table: tbl, sql: upsertSql(tbl, r, this.pk(tbl)) });
+      const sql = upsertSql(tbl, r, this.pk(tbl));
+      // 1 文が D1 の上限（100,000 バイト）に近い行は、値を埋め込まずに ? で渡す（ゲーム版の steam_trust が冬セールで 10 万バイトを越えた）
+      out.push(Buffer.byteLength(sql) > INLINE_MAX ? { table: tbl, sql, bound: upsertBound(tbl, r, this.pk(tbl)) } : { table: tbl, sql });
     }
     this.lastTake = { same, marks };
     return out;
@@ -175,6 +177,18 @@ export function lit(v: unknown): string {
   if (x === null) return 'NULL';
   if (typeof x === 'number') return Number.isFinite(x) ? String(x) : 'NULL';
   return `'${x.replace(/'/g, "''")}'`;
+}
+
+/** 書き戻す 1 行。bound があれば、その行は値を ? で渡して 1 文ずつ送る（sql は dry の見積もりと記録用） */
+export type Change = { table: string; sql: string; bound?: { sql: string; params: Val[] } };
+/** これより長い 1 文は埋め込みで送らない（D1 の 1 文の上限は 100,000 バイト。packSql の 1 回分と同じ 90,000 で切る） */
+export const INLINE_MAX = 90_000;
+
+/** upsertSql と同じ文を、値を ? にして返す（値は params） */
+export function upsertBound(table: string, r: Record<string, unknown>, pk: string[]): { sql: string; params: Val[] } {
+  const cols = Object.keys(r);
+  const sql = upsertSql(table, Object.fromEntries(cols.map((c) => [c, null])), pk).replace(/VALUES \([^)]*\)/, `VALUES (${cols.map(() => '?').join(',')})`);
+  return { sql, params: cols.map((c) => { const x = norm(r[c]); return typeof x === 'number' && !Number.isFinite(x) ? null : x; }) };
 }
 
 export function upsertSql(table: string, r: Record<string, unknown>, pk: string[]): string {

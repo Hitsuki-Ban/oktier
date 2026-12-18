@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../src/env';
 import type { Job } from '../src/jobs';
-import { LocalD1, LocalKV, LocalQueue, lit, packSql, upsertSql } from '../src/node/localD1';
+import { INLINE_MAX, LocalD1, LocalKV, LocalQueue, lit, packSql, upsertBound, upsertSql } from '../src/node/localD1';
 import { drain, loadPlan, schema, tomlVars, WriteCounter } from '../src/node/crawl';
 import { buildAndStore, scheduleCrawl } from '../src/pipeline';
 import { readFileSync } from 'node:fs';
@@ -75,6 +75,30 @@ describe('D1 の代わり（node:sqlite）', () => {
     expect(dump(remote, 'crawl_state')).toEqual(dump(local, 'crawl_state'));
     const ev = dump(remote, 'sale_events') as { name: string }[];
     expect(ev.map((e) => e.name)).toEqual(['手動', '自動']);
+  });
+
+  it('1 文が D1 の上限に近い行（冬セールの steam_trust）は値を ? で渡す形も返し、それで書いても同じ中身になる', async () => {
+    const local = new LocalD1(schema());
+    const remote = new LocalD1(schema());
+    local.track();
+    const big = JSON.stringify(Object.fromEntries(Array.from({ length: 6000 }, (_, i) => [String(i * 10), [0, 0, 1]])));
+    expect(Buffer.byteLength(big)).toBeGreaterThan(INLINE_MAX);
+    await local.prepare("INSERT INTO crawl_state (key, value) VALUES ('steam_trust', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(big).run();
+    await local.prepare("INSERT INTO crawl_state (key, value) VALUES ('small', 'It''s')").run();
+    const ch = local.takeChanges();
+    const longOne = ch.find((c) => c.sql.includes('steam_trust'));
+    expect(longOne?.bound?.sql).toBe('INSERT INTO crawl_state (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+    expect(longOne?.bound?.params).toEqual(['steam_trust', big]);
+    expect(ch.find((c) => c.sql.includes("'small'"))?.bound).toBeUndefined();
+    for (const sql of packSql(ch.filter((c) => !c.bound).map((c) => c.sql))) remote.db.exec(sql);
+    for (const c of ch) if (c.bound) remote.db.prepare(c.bound.sql).run(...c.bound.params);
+    expect(dump(remote, 'crawl_state')).toEqual(dump(local, 'crawl_state'));
+  });
+
+  it('? で渡す形は埋め込みの文と同じ列・同じ衝突時の扱い', () => {
+    expect(upsertBound('rank_daily', { product_id: 1, day: 'd', genre_id: 'g', rank: NaN }, ['product_id', 'day', 'genre_id']))
+      .toEqual({ sql: 'INSERT INTO rank_daily (product_id,day,genre_id,rank) VALUES (?,?,?,?) ON CONFLICT(product_id,day,genre_id) DO UPDATE SET rank = excluded.rank', params: [1, 'd', 'g', null] });
+    expect(upsertBound('sale_events', { id: 1, name: 'x' }, ['id']).sql).toMatch(/WHERE sale_events.source != 'manual'$/);
   });
 });
 
