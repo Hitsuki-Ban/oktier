@@ -588,3 +588,9 @@ html[data-site="games"] .epic .eu{font-size:12px;color:var(--sub)}
 html[data-site="games"] .epic .es{flex:none;padding:0 6px;border:1px solid var(--B);border-radius:4px;color:var(--B);font-size:11px;font-weight:700;line-height:17px;text-decoration:none}
 html[data-site="games"] .epic .en{margin-top:4px;font-size:12px;color:var(--sub)}
 html[data-site="games"] .epic .en a{color:inherit}
+/* 値段の国の切り替え：ゲーム版だけ出す（本体の画面には出さない） */
+html:not([data-site="games"]) #ccw{display:none}
+/* 米国・中国の値段で、その国で売っていない・値段が無い・確かめ中の品：値段の代わりに短い言葉 */
+html[data-site="games"] .pw.rgx .pb b{font-size:15px;white-space:normal;text-decoration:none;color:var(--sub)}
+/* 詳細：値動き・計算が日本のストアの記録だという断り */
+html[data-site="games"] .rgn{margin:10px 0 -4px;font-size:11px;color:var(--sub)}

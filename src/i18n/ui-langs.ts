@@ -309,7 +309,17 @@ export const UI_EN: Ui = {
   'sale.n.Steam のセール': 'Steam Sale',
 
   'lang.label': 'Language',
-  'lang.short': 'EN'
+  'lang.short': 'EN',
+  'cc.label': 'Price region',
+  'cc.JP': 'Japan (JPY)',
+  'cc.US': 'United States (USD)',
+  'cc.CN': 'China (CNY)',
+  'cap.under': 'Under {price}',
+  'rg.none': 'Region-restricted',
+  'rg.free': 'No price',
+  'rg.wait': 'Checking price',
+  'rg.nodisc': 'No discount here',
+  'rg.jp_record': 'Price history, record lows and the price breakdown are from the Japanese store, in yen'
 };
 
 export const UI_ZH: Ui = {
@@ -617,5 +627,15 @@ export const UI_ZH: Ui = {
   'sale.n.Steam のセール': 'Steam 特卖',
 
   'lang.label': '显示语言',
-  'lang.short': '中文'
+  'lang.short': '中文',
+  'cc.label': '价格地区',
+  'cc.JP': '日本（日元）',
+  'cc.US': '美国（美元）',
+  'cc.CN': '中国（人民币）',
+  'cap.under': '{price}以下',
+  'rg.none': '销售地区限制',
+  'rg.free': '无价格',
+  'rg.wait': '价格确认中',
+  'rg.nodisc': '该地区无折扣',
+  'rg.jp_record': '价格走势、最低纪录和价格计算均为日本商店的日元记录'
 };

@@ -334,7 +334,17 @@ export const UI_JA = {
 
   // 言語の切り替え（選択肢の名前は、その言語自身の書き方）
   'lang.label': '表示言語',
-  'lang.short': 'JA'
+  'lang.short': 'JA',
+  'cc.label': '値段の国',
+  'cc.JP': '日本（円）',
+  'cc.US': '米国（ドル）',
+  'cc.CN': '中国（人民元）',
+  'cap.under': '〜{price}',
+  'rg.none': '販売地域制限',
+  'rg.free': '値段なし',
+  'rg.wait': '値段を確認中',
+  'rg.nodisc': 'この国では割引なし',
+  'rg.jp_record': '値動き・最安の記録・価格の計算は、日本のストアの円の記録です'
 } as const satisfies Record<string, string>;
 
 export type UiKey = keyof typeof UI_JA;

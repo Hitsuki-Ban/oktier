@@ -33,10 +33,10 @@ describe('画面の言葉（i18n 1b）', () => {
   });
   it('index.html の言葉はカタログと同じ（キーも全部ある）', () => {
     const text = [...html.matchAll(/<(\w+)[^>]*\sdata-i18n="([^"]+)"[^>]*>([^<]*)</g)];
-    expect(text.length).toBe(5);
+    expect(text.length).toBe(8);
     for (const [, , k, v] of text) expect(UI_JA[k as keyof typeof UI_JA], k).toBe(v);
     const attrs = [...html.matchAll(/<[^>]*\sdata-i18n-attr="([^"]+)"[^>]*>/g)];
-    expect(attrs.length).toBe(10);
+    expect(attrs.length).toBe(12);
     for (const [tag, spec] of attrs) {
       for (const pair of spec.split(';')) {
         const [a, k] = pair.split(':');

@@ -10,6 +10,7 @@ import { resolve as resolveLocale, DEFAULT_LOCALE } from './i18n/locale';
 import { i18nKey } from './i18n/translate';
 import { GD_KEY } from './domains/steam/details';
 import { GLOC_KEY, isLocalLang, pickLang } from './domains/steam/local';
+import { GPRICE_KEY, isPriceRegion, pickRegion } from './domains/steam/prices';
 import { EPIC_KEY, type EpicStore } from './domains/steam/epic';
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -78,6 +79,19 @@ async function gloc(req: Request, env: Env, ctx: ExecutionContext): Promise<Resp
   const hit = await cache.match(key);
   if (hit) return hit;
   const res = json(JSON.stringify(pickLang(await env.KV.get(GLOC_KEY), lang)), 200, { 'Cache-Control': 'public, max-age=300' });
+  ctx.waitUntil(cache.put(key, res.clone()));
+  return res;
+}
+
+/** ゲーム版：米国・中国の Steam の値段（?cc=US / CN の 1 か国分だけ）。巡回が KV gprice に置く。日本は一覧の値段を使う */
+async function gprice(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const cc = new URL(req.url).searchParams.get('cc');
+  if (env.DOMAIN !== 'steam' || !isPriceRegion(cc)) return json({ v: 1, cc, cur: null, at: null, items: {} }, 200, { 'Cache-Control': 'public, max-age=3600' });
+  const cache = caches.default;
+  const key = new Request(new URL(`/api/gprice?cc=${cc}`, req.url).toString());
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const res = json(JSON.stringify(pickRegion(await env.KV.get(GPRICE_KEY), cc)), 200, { 'Cache-Control': 'public, max-age=300' });
   ctx.waitUntil(cache.put(key, res.clone()));
   return res;
 }
@@ -176,7 +190,10 @@ const GAMES_FOOT = '<p data-i18n="game.foot1">Steam のデータを使った非�
   // Epic のファンコンテンツ方針（1.10）が求める表記。英語の部分は原文のまま（訳さない）
   + '<p><span data-i18n="game.foot_epic">Epic の無料配布は Epic Games Store の情報から。</span> Portions of the materials used are trademarks and/or copyrighted works of Epic Games, Inc. All rights reserved by Epic. This material is not official and is not endorsed by Epic.</p>';
 
-export function finish(res: Response, env: Pick<Env, 'SITE_NAME' | 'NOINDEX' | 'DOMAIN'>): Response {
+/** ゲーム版の値段の国の初期値：訪問者の国（Cloudflare の判定）が日本・米国・中国ならその国、それ以外は米国 */
+export const regionOf = (country: string | null | undefined): 'JP' | 'US' | 'CN' => (country === 'JP' || country === 'CN' ? country : 'US');
+
+export function finish(res: Response, env: Pick<Env, 'SITE_NAME' | 'NOINDEX' | 'DOMAIN'>, country?: string | null): Response {
   if (env.NOINDEX !== '1' && !env.SITE_NAME && env.DOMAIN !== 'steam') return res;
   let out = new Response(res.body, res);
   if (env.NOINDEX === '1') out.headers.set('X-Robots-Tag', 'noindex, nofollow');
@@ -185,7 +202,7 @@ export function finish(res: Response, env: Pick<Env, 'SITE_NAME' | 'NOINDEX' | '
   if (((name && name !== BRAND) || games) && (out.headers.get('Content-Type') ?? '').includes('text/html') && typeof HTMLRewriter !== 'undefined') {
     let rw = new HTMLRewriter();
     // ゲーム版：画面の印（app.js が見る）・切り替え（ポイント込み・サービス類）を外す（言語は残す）・フッター
-    if (games) rw = rw.on('html', { element: (e) => { e.setAttribute('data-site', 'games'); } })
+    if (games) rw = rw.on('html', { element: (e) => { e.setAttribute('data-site', 'games'); e.setAttribute('data-cc', regionOf(country)); } })
       // ゲーム版は暗い地（style.css）なので、ロゴは暗い地用・ブラウザの帯の色も合わせる
       .on('h1.logo img', { element: (e) => { e.setAttribute('src', '/brand/header-dark.svg'); } })
       .on('meta[name="theme-color"]', { element: (e) => { e.setAttribute('content', '#0F1118'); } })
@@ -202,7 +219,7 @@ export function finish(res: Response, env: Pick<Env, 'SITE_NAME' | 'NOINDEX' | '
 
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    return finish(await route(req, env, ctx), env);
+    return finish(await route(req, env, ctx), env, (req as Request & { cf?: { country?: string } }).cf?.country);
   },
 
   async scheduled(ev: ScheduledController, env: Env, ctx: ExecutionContext) {
@@ -224,6 +241,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (path === '/api/i18n' && req.method === 'GET') return await i18n(req, env, ctx);
     if (path === '/api/gdetail' && req.method === 'GET') return await gdetail(req, env, ctx);
     if (path === '/api/gloc' && req.method === 'GET') return await gloc(req, env, ctx);
+    if (path === '/api/gprice' && req.method === 'GET') return await gprice(req, env, ctx);
     if (path === '/api/epic' && req.method === 'GET') return await epic(req, env, ctx);
     if (path === '/api/vote' && req.method === 'POST') return await vote(req, env);
     if (path === '/api/recap' && req.method === 'GET') {
