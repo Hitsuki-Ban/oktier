@@ -138,8 +138,8 @@ async function main() {
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   if (mode === 'steamprobe') { // このブランチだけ：リージョンの下調べ
-    const { runRegionProbe } = await import('./regionProbe');
-    await runRegionProbe(log, { get: (k) => kvGet(cf, k), put: (k, v) => kvPut(cf, k, v) });
+    const { runImgProbe } = await import('./imgProbe');
+    await runImgProbe(log);
     return;
   }
   const started = Date.now();
