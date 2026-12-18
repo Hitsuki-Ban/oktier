@@ -9,6 +9,7 @@ import { buildAndStore, detect, detectSale, MODE_KEY, MODE_OVERRIDE_KEY, recapKe
 import { resolve as resolveLocale, DEFAULT_LOCALE } from './i18n/locale';
 import { i18nKey } from './i18n/translate';
 import { GD_KEY } from './domains/steam/details';
+import { EPIC_KEY, type EpicStore } from './domains/steam/epic';
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(typeof data === 'string' ? data : JSON.stringify(data), {
@@ -63,6 +64,22 @@ async function gdetail(req: Request, env: Env, ctx: ExecutionContext): Promise<R
   if (hit) return hit;
   const body = await env.KV.get(GD_KEY);
   const res = json(body ?? '{"v":1,"items":{}}', 200, { 'Cache-Control': 'public, max-age=300' });
+  ctx.waitUntil(cache.put(key, res.clone()));
+  return res;
+}
+
+/** ゲーム版：Epic の無料配布（今無料・次に無料）。巡回が KV epic に置く。本体のサイトや、まだ無いときは空（画面は枠を出さない） */
+async function epic(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  if (env.DOMAIN !== 'steam') return json({ v: 1, now: [], next: [] }, 200, { 'Cache-Control': 'public, max-age=3600' });
+  const cache = caches.default;
+  const key = new Request(new URL('/api/epic', req.url).toString());
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const raw = await env.KV.get(EPIC_KEY);
+  // 名前合わせの覚え（sm）は画面に要らないので外す
+  let body = '{"v":1,"now":[],"next":[]}';
+  try { if (raw) { const p = JSON.parse(raw) as EpicStore; body = JSON.stringify({ v: 1, now: p.now ?? [], next: p.next ?? [] }); } } catch { /* 空のまま */ }
+  const res = json(body, 200, { 'Cache-Control': 'public, max-age=300' });
   ctx.waitUntil(cache.put(key, res.clone()));
   return res;
 }
@@ -141,7 +158,9 @@ const BRAND = '買いアリRANKING';
  *  - SITE_NAME：HTML の <title>・og:site_name・og:title・ロゴの alt を差し替える
  */
 /** ゲーム版のフッター（Valve・Steam との関係を思わせる書き方をしない） */
-const GAMES_FOOT = '<p>Steam のデータを使った非公式のまとめです。</p><p>価格・割引・評価は更新時点のもの。買う前に Steam のストアで確かめてください。</p>';
+const GAMES_FOOT = '<p>Steam のデータを使った非公式のまとめです。</p><p>価格・割引・評価は更新時点のもの。買う前に Steam のストアで確かめてください。</p>'
+  // Epic のファンコンテンツ方針（1.10）が求める表記。原文のまま
+  + '<p>Epic の無料配布は Epic Games Store の情報から。Portions of the materials used are trademarks and/or copyrighted works of Epic Games, Inc. All rights reserved by Epic. This material is not official and is not endorsed by Epic.</p>';
 
 export function finish(res: Response, env: Pick<Env, 'SITE_NAME' | 'NOINDEX' | 'DOMAIN'>): Response {
   if (env.NOINDEX !== '1' && !env.SITE_NAME && env.DOMAIN !== 'steam') return res;
@@ -190,6 +209,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (path === '/api/tiers' && req.method === 'GET') return await tiers(req, env, ctx);
     if (path === '/api/i18n' && req.method === 'GET') return await i18n(req, env, ctx);
     if (path === '/api/gdetail' && req.method === 'GET') return await gdetail(req, env, ctx);
+    if (path === '/api/epic' && req.method === 'GET') return await epic(req, env, ctx);
     if (path === '/api/vote' && req.method === 'POST') return await vote(req, env);
     if (path === '/api/recap' && req.method === 'GET') {
       // 答え合わせ（アーカイブ中のセールの、終了時点の S・A・TRAP のその後の値段）。アーカイブでなければ 404

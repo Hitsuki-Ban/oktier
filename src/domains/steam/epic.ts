@@ -1,0 +1,142 @@
+// ゲーム版：Epic Games Store の無料配布（今無料の物と、次に無料になる物）。
+// ストアの無料配布ページが読んでいる公開の JSON（キー不要・日本向け）を巡回で 1 回読み、KV の epic に置く。D1 には書かない。
+// 中身が変わったときだけ KV に書く（配布は 1 日〜1 週間ごとに変わるので、1 日に数回まで）。
+// 非公式の窓口なので、形が変わったら何も出さない（画面は枠ごと隠す）。
+// 同じゲームが Steam にあるかは、名前を揃えて比べる（一覧にあれば一覧の appid、無ければ Steam の検索 1 回。結果は覚えておく）
+
+export const EPIC_KEY = 'epic';
+export const EPIC_URL = 'https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=ja&country=JP&allowCountries=JP';
+export const EPIC_PAGE = 'https://store.epicgames.com/ja/p/';
+const STEAM_SEARCH = 'https://store.steampowered.com/api/storesearch/';
+
+/** 1 本分。t = 名前、p = ストアのページの名前（/p/ の後。無ければリンクしない）、s・e = 無料の期間（Unix 秒）、my = 中身が伏せられた「謎のゲーム」、sa = 同じゲームの Steam appid */
+export interface EpicItem { t: string; p?: string; s: number; e: number; my?: 1; sa?: number }
+/** now = 今無料、next = 次に無料。sm = Steam の名前合わせの覚え（揃えた名前 → appid。0 は無かった） */
+export interface EpicStore { v: 1; now: EpicItem[]; next: EpicItem[]; sm?: Record<string, number> }
+
+type Offer = { startDate?: string; endDate?: string; discountSetting?: { discountType?: string; discountPercentage?: number } };
+type Promo = { promotionalOffers?: Offer[] }[];
+interface Elem {
+  title?: string;
+  productSlug?: string | null;
+  urlSlug?: string;
+  offerType?: string;
+  offerMappings?: { pageSlug?: string; pageType?: string }[] | null;
+  catalogNs?: { mappings?: { pageSlug?: string; pageType?: string }[] | null };
+  price?: { totalPrice?: { discountPrice?: number; originalPrice?: number } };
+  promotions?: { promotionalOffers?: Promo; upcomingPromotionalOffers?: Promo } | null;
+}
+
+const sec = (iso: string | undefined) => { const n = iso ? Date.parse(iso) : NaN; return Number.isFinite(n) ? Math.floor(n / 1000) : 0; };
+/** ページの名前は英数字・ハイフン・スラッシュだけ（それ以外はリンクにしない） */
+const okSlug = (s: string | null | undefined) => (s && /^[a-z0-9][a-z0-9-]*(\/[a-z0-9-]+)?$/i.test(s) && s !== '[]' ? s : undefined);
+function slugOf(x: Elem): string | undefined {
+  const maps = [...(x.offerMappings ?? []), ...(x.catalogNs?.mappings ?? [])];
+  const home = maps.find((m) => m.pageType === 'productHome' && okSlug(m.pageSlug));
+  return okSlug(home?.pageSlug) ?? okSlug(x.productSlug?.replace(/\/home$/, '')) ?? okSlug(maps.find((m) => okSlug(m.pageSlug))?.pageSlug);
+}
+/** 「謎のゲーム」（ホリデーセールの日替わりなど、始まるまで名前が伏せられている物） */
+export const mysteryOf = (title: string, slug: string | undefined) => /mystery game/i.test(title) || (!slug && /^(?:\?|？)+$/.test(title.trim()));
+
+/** 無料（100% 引き）の期間だけ。割引率 0 が「0 円」の印（Epic の形） */
+function freeSpans(p: Promo | undefined): { s: number; e: number }[] {
+  const out: { s: number; e: number }[] = [];
+  for (const g of p ?? []) for (const o of g.promotionalOffers ?? []) {
+    if (o.discountSetting?.discountPercentage !== 0) continue;
+    const s = sec(o.startDate), e = sec(o.endDate);
+    if (s && e > s) out.push({ s, e });
+  }
+  return out;
+}
+
+/** Epic の返事から、今無料（期間中）と次に無料（まだ始まっていない）を取り出す。形が違えば投げる */
+export function parseEpic(json: unknown, nowSec: number): { now: EpicItem[]; next: EpicItem[] } {
+  const els = (json as { data?: { Catalog?: { searchStore?: { elements?: Elem[] } } } })?.data?.Catalog?.searchStore?.elements;
+  if (!Array.isArray(els)) throw new Error('Epic の返事の形が違う');
+  const now: EpicItem[] = [], next: EpicItem[] = [];
+  const seen = new Set<string>();
+  for (const x of els) {
+    const t = String(x.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (!t) continue;
+    const p = slugOf(x);
+    const my = mysteryOf(t, p);
+    const base = { t, ...(p && !my ? { p } : {}), ...(my ? { my: 1 as const } : {}) };
+    for (const sp of freeSpans(x.promotions?.promotionalOffers ?? undefined)) {
+      // 期間中でも、今の値段が 0 円でない物（地域で売っていないなど）は出さない
+      if (sp.s <= nowSec && nowSec < sp.e && (x.price?.totalPrice?.discountPrice ?? 0) === 0 && !seen.has(`n${t}`)) { seen.add(`n${t}`); now.push({ ...base, ...sp }); }
+    }
+    for (const sp of freeSpans(x.promotions?.upcomingPromotionalOffers ?? undefined)) {
+      if (sp.s > nowSec && !seen.has(`x${t}${sp.s}`)) { seen.add(`x${t}${sp.s}`); next.push({ ...base, ...sp }); }
+    }
+  }
+  const byTime = (a: EpicItem, b: EpicItem) => a.s - b.s || a.t.localeCompare(b.t);
+  return { now: now.sort(byTime), next: next.sort(byTime).slice(0, 6) };
+}
+
+/** 名前合わせ用に揃える（大小・全角半角・記号・™® を無視） */
+export function normTitle(s: string): string {
+  return s.replace(/[™®©]/g, '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+/** 一覧（KV tiers）の名前 → appid */
+export function tiersTitles(tiersJson: string | null | undefined): Map<string, number> {
+  const out = new Map<string, number>();
+  try {
+    const its = (JSON.parse(tiersJson ?? '{}') as { items?: { c: { key?: string; n?: string; on?: string } }[] }).items ?? [];
+    for (const it of its) {
+      const m = /^steam:(\d+)$/.exec(it.c.key ?? '');
+      if (!m) continue;
+      for (const n of [it.c.n, it.c.on]) if (n) out.set(normTitle(n), Number(m[1]));
+    }
+  } catch { /* 読めなければ合わせない */ }
+  return out;
+}
+
+export const steamSearchUrl = (term: string) => `${STEAM_SEARCH}?${new URLSearchParams({ term, l: 'english', cc: 'JP' })}`;
+
+/** Steam の検索の返事から、名前がぴったり同じゲームの appid（無ければ 0） */
+export function steamMatch(json: unknown, title: string): number {
+  const want = normTitle(title);
+  const its = (json as { items?: { id?: number; type?: string; name?: string }[] })?.items ?? [];
+  const hit = its.find((x) => (x.type ?? 'app') === 'app' && Number.isInteger(x.id) && normTitle(String(x.name ?? '')) === want);
+  return hit?.id ?? 0;
+}
+
+export interface EpicOpts {
+  current: string | null | undefined;
+  tiersJson: string | null | undefined;
+  /** Epic と Steam の検索を呼ぶ（失敗は投げる） */
+  fetchJson: (url: string) => Promise<unknown>;
+  put: (value: string) => Promise<void>;
+  nowSec: number;
+  /** 1 回で Steam を検索する上限 */
+  searchPerRun?: number;
+}
+
+/** Epic を 1 回読み、Steam と名前を合わせて、変わっていれば KV に置く */
+export async function refreshEpic(o: EpicOpts): Promise<{ now: number; next: number; steam: number; searched: number; wrote: boolean; bytes: number }> {
+  let old: EpicStore | null = null;
+  try { const p = o.current ? JSON.parse(o.current) as EpicStore : null; if (p && p.v === 1) old = p; } catch { /* 作り直す */ }
+  const { now, next } = parseEpic(await o.fetchJson(EPIC_URL), o.nowSec);
+  const titles = tiersTitles(o.tiersJson);
+  const sm: Record<string, number> = {};
+  let searched = 0;
+  const limit = o.searchPerRun ?? 6;
+  for (const it of [...now, ...next]) {
+    if (it.my) continue;
+    const k = normTitle(it.t);
+    if (!k) continue;
+    let id: number | undefined = titles.get(k) ?? sm[k] ?? old?.sm?.[k];
+    if (id === undefined && searched < limit) {
+      searched++;
+      try { id = steamMatch(await o.fetchJson(steamSearchUrl(it.t)), it.t); } catch { id = undefined; }
+    }
+    if (id !== undefined) sm[k] = id;
+    if (id) it.sa = id;
+  }
+  const store: EpicStore = { v: 1, now, next, sm };
+  const v = JSON.stringify(store);
+  const wrote = v !== o.current;
+  if (wrote) await o.put(v);
+  return { now: now.length, next: next.length, steam: [...now, ...next].filter((x) => x.sa).length, searched, wrote, bytes: v.length };
+}
