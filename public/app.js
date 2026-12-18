@@ -476,6 +476,7 @@ function imgHtml(c, extra) {
   if (!src) return TAG;
   return `<img src="${safeUrl(src)}" alt=""${extra} decoding="async" referrerpolicy="no-referrer"${rest.length ? ` data-alt="${esc(rest.join(' '))}"` : ''}>`;
 }
+// 商品画像が読めなかったら次の候補へ。候補が尽きたら壊れた画像の印ではなく、タグの絵に替える
 document.addEventListener('error', (e) => {
   const img = e.target;
   if (!(img instanceof HTMLImageElement) || !img.closest('.ph, .sh-ph')) return;
@@ -1115,13 +1116,6 @@ document.addEventListener('click', (e) => {
     case 'wq': btn.setAttribute('aria-expanded', String(btn.getAttribute('aria-expanded') !== 'true')); break;
   }
 });
-// 商品画像が読めなかったら、壊れた画像の印ではなく、タグの絵に替える
-document.addEventListener('error', (e) => {
-  const img = e.target;
-  if (!(img instanceof HTMLImageElement) || !img.closest('.ph, .sh-ph')) return;
-  img.insertAdjacentHTML('afterend', TAG);
-  img.remove();
-}, true);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && st.open !== null) toggleDetail(st.open); });
 const toggle = (key, el, field) => el?.addEventListener('click', () => {
   st[field] = !st[field];
