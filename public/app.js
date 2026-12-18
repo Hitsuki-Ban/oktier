@@ -68,6 +68,7 @@ const store = {
 
 const st = {
   data: null,
+  epic: null,      // ゲーム版：Epic の無料配布（/api/epic）
   flt: ALL,        // 種類の軸（すべて・NEW・最安値更新・急落・分類）。1 つだけ選ぶ
   cap: null,       // 予算の軸（上限の円。null = 指定なし）。種類の軸と AND
   // ゲーム版はポイントも形のない商品も無いので、切り替えを出さずに固定する
@@ -1115,6 +1116,43 @@ function getGdetail() {
   gdP ??= fetch('/api/gdetail').then((r) => (r.ok ? r.json() : null)).catch(() => null);
   return gdP;
 }
+// ゲーム版：Epic の無料配布（/api/epic）。一覧の後に 1 回読み、絞り込みの上に小さな枠で出す。読めない・何も無いときは出さない。
+// 今無料か・次かは手元の時刻で分ける（巡回は 1 時間ごとなので、切り替わりの直後でも正しく出る）。時刻は日本時間
+const EPIC_P = 'https://store.epicgames.com/ja/p/';
+const EPIC_FREE = 'https://store.epicgames.com/ja/free-games';
+async function loadEpic() {
+  if (!GAME) return;
+  try { const r = await fetch('/api/epic'); if (!r.ok) return; st.epic = await r.json(); } catch { return; }
+  renderEpic();
+}
+function renderEpic() {
+  const d = st.epic;
+  if (!d) return;
+  const now = Date.now() / 1000;
+  const all = [...(d.now ?? []), ...(d.next ?? [])].filter((x) => x && typeof x.t === 'string' && x.s > 0 && x.e > x.s);
+  const cur = all.filter((x) => x.s <= now && now < x.e);
+  const later = all.filter((x) => x.s > now).sort((a, b) => a.s - b.s);
+  const nxt = later.filter((x) => x.s === later[0]?.s);
+  let el = $('#epic');
+  if (!cur.length && !nxt.length) { if (el) el.hidden = true; return; }
+  if (!el) { el = document.createElement('aside'); el.id = 'epic'; el.className = 'epic'; el.setAttribute('aria-label', t('epic.label')); $('#cbar').before(el); }
+  const at = (s) => date(s * 1000, LANG, { month: 'numeric', day: 'numeric', weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  const nm = (x) => (x.my ? t('epic.mystery') : esc(x.t));
+  const href = (x) => (x.p && !x.my ? EPIC_P + esc(x.p) : EPIC_FREE);
+  const tierOf = (id) => (st.data?.items ?? []).find((it) => appidOf(it.c) === id)?.t;
+  const steam = (x) => {
+    if (!x.sa) return '';
+    const tr = tierOf(x.sa);
+    const txt = tr && 'SABC'.includes(tr) ? t('epic.steam_tier', { t: tr }) : t('epic.steam');
+    return `<a class="es" href="https://store.steampowered.com/app/${Number(x.sa)}/" target="_blank" rel="noopener">${txt}</a>`;
+  };
+  const row = (x) => `<li><a class="et" href="${href(x)}" target="_blank" rel="noopener" aria-label="${esc(t('epic.go', { name: x.my ? t('epic.mystery') : x.t }))}">${nm(x)}</a>`
+    + `<span class="eu">${x.my ? t('epic.mystery_now') + t('dtl.sep') : ''}${t('epic.until', { at: at(x.e) })}</span>${steam(x)}</li>`;
+  el.innerHTML = `<p class="eh"><b>${cur.length ? t('epic.title') : t('epic.soon')}</b></p>`
+    + (cur.length ? `<ul>${cur.map(row).join('')}</ul>` : '')
+    + (nxt.length ? `<p class="en">${t('epic.next', { at: at(nxt[0].s), names: nxt.map((x) => (x.p && !x.my ? `<a href="${href(x)}" target="_blank" rel="noopener">${nm(x)}</a>` : nm(x))).join(t('dtl.sep')) })}</p>` : '');
+  el.hidden = false;
+}
 // 商品の訳（/api/i18n。日本語では読まない）。1 回だけ読んで使い回す。読めなければ訳なし（商品名は日本語のまま）
 let i18nP = null;
 function getI18n() {
@@ -1177,11 +1215,12 @@ async function load() {
     return;
   }
   renderHead();
+  loadEpic();
   $('#main').classList.add('fresh');
   render();
   setTimeout(() => $('#main').classList.remove('fresh'), 800);
 }
 renderHead();
 load();
-setInterval(renderHead, 30000);
+setInterval(() => { renderHead(); renderEpic(); }, 30000);
 setInterval(tick, 1000);

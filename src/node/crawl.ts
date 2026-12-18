@@ -25,6 +25,7 @@ import { d1Bookmark, d1Query, d1ReadAll, d1Reads, kvGet, kvGetBytes, kvPut, kvPu
 import { loadOffers, OD_CACHE_KEY, READS_KEY, readsAllow, readsOf } from './readCache';
 import { GD_KEY, refreshDetails } from '../domains/steam/details';
 import { refreshWords } from '../domains/steam/words';
+import { EPIC_KEY, EPIC_URL, refreshEpic } from '../domains/steam/epic';
 import { LocalD1, LocalKV, LocalQueue, longShownSame, packSql } from './localD1';
 
 /** セール終了時点の順位を置く KV のキー（tiers・mode より先に置く） */
@@ -1226,6 +1227,20 @@ async function main() {
         if (map !== await env.KV.get(i18nKey(lang))) { await kvPut(cf, i18nKey(lang), map); log(`KV ${i18nKey(lang)}: ${map.length} バイト`); }
       }
     }
+  }
+  // 4b. Epic の無料配布（ゲーム版だけ）：ストアの公開 JSON を 1 回読み、KV epic へ（変わったときだけ）。D1 には書かない
+  if ((env as Env).DOMAIN === 'steam' && (mode === 'crawl' || mode === 'build') && e.GAME_EPIC !== '0') {
+    try {
+      const cur = await kvGet(cf, EPIC_KEY);
+      const r = await refreshEpic({
+        current: cur,
+        tiersJson: kv.puts.get('tiers') ?? await env.KV.get('tiers'),
+        fetchJson: (url) => getJson(url.startsWith(EPIC_URL) ? 'epic' : 'steam-search', url, { headers: { 'Accept-Language': 'ja' } }, { timeoutMs: 15000, retries: 1, retry429: false }),
+        put: async (v) => { if (!dry) await kvPut(cf, EPIC_KEY, v); },
+        nowSec: now
+      });
+      log(`Epic の無料配布: ${JSON.stringify(r)}${dry && r.wrote ? '（dry なので置かない）' : ''}`);
+    } catch (err) { log(`Epic の無料配布：失敗 ${redact(String((err as Error)?.message ?? err)).slice(0, 120)}`); }
   }
   // 5. ゲームの中身（ゲーム版だけ）：一言説明・日本語対応・遊ぶ人数・画面写真。Steam の appdetails から KV gdetail へ。D1 には書かない
   let gdNow: string | null | undefined;
