@@ -137,10 +137,9 @@ async function main() {
   const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe', 'longprobe', 'steamprobe', 'oosprobe', 'wordprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
   const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
-  if (mode === 'steamprobe') {
-    // ゲーム版の確かめ（Steam の公開 API。D1・KV は読まない・書かない）
-    const { runSteamProbe } = await import('./steamProbe');
-    await runSteamProbe(log, { pages: Number(e.STEAM_PAGES ?? 5), priceCalls: Number(e.STEAM_PRICE_CALLS ?? 60), priceGapMs: Number(e.STEAM_PRICE_GAP_MS ?? 1500) });
+  if (mode === 'steamprobe') { // このブランチだけ：リージョンの下調べ
+    const { runRegionProbe } = await import('./regionProbe');
+    await runRegionProbe(log);
     return;
   }
   const started = Date.now();
