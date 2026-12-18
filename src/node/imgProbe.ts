@@ -25,7 +25,12 @@ export async function runImgProbe(log: (s: string) => void) {
   // 取れない物の正しい画像を appdetails で見る（最初の 10 件）
   const sh = (u?: string) => u?.replace(/[0-9a-f]{40}/, (h) => `H${h.slice(0, 6)}`);
   const head = async (u?: string) => { if (!u) return 0; try { return (await fetch(u, { method: 'HEAD' })).status; } catch { return -1; } };
-  for (const b of bad.slice(0, 12)) {
+  // 古い置き場所（cdn.akamai…/steam/apps/ID/header.jpg）なら全部出るか
+  const oldBad: string[] = []; const redir = new Map<string, number>();
+  const q2 = its.map((it) => /^steam:(\d+)$/.exec(it.c.key ?? '')?.[1]).filter(Boolean) as string[];
+  await Promise.all(Array.from({ length: 8 }, async () => { while (q2.length) { const id = q2.shift()!; try { const r = await fetch(`https://cdn.akamai.steamstatic.com/steam/apps/${id}/header.jpg`, { method: 'HEAD' }); const k = `${r.status} ${r.redirected ? 'redir' : 'direct'} ${(r.headers.get('content-type') ?? '').slice(0, 12)}`; redir.set(k, (redir.get(k) ?? 0) + 1); if (r.status !== 200) oldBad.push(id); } catch { oldBad.push(id); } } }));
+  console.log(`古い置き場所：${JSON.stringify(Object.fromEntries(redir))}・出ない ${oldBad.join(',')}`);
+  for (const b of bad.slice(0, 0)) {
     const id = b.match(/steam:(\d+)/)?.[1];
     const img = b.match(/(https:\S+)$/)?.[1];
     if (!id) continue;
