@@ -139,7 +139,7 @@ async function main() {
   log(`mode: ${mode}`);
   if (mode === 'steamprobe') { // このブランチだけ：リージョンの下調べ
     const { runRegionProbe } = await import('./regionProbe');
-    await runRegionProbe(log);
+    await runRegionProbe(log, { get: (k) => kvGet(cf, k), put: (k, v) => kvPut(cf, k, v) });
     return;
   }
   const started = Date.now();

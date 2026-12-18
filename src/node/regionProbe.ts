@@ -1,13 +1,19 @@
-// 確かめる用（何も書かない）：Steam のタグの英語・中国語（簡体字）の公式名を、使っているタグ ID の分だけ出す
-const IDS = [9,19,21,113,122,128,493,597,599,699,701,1621,1625,1628,1643,1645,1646,1654,1659,1662,1663,1664,1665,1666,1667,1670,1676,1684,1685,1687,1695,1697,1698,1702,1708,1716,1718,1719,1720,1721,1738,1741,1743,1752,1754,1755,1770,1773,1774,1775,3799,3810,3813,3814,3835,3839,3841,3843,3859,3877,3878,3920,3942,3955,3959,3964,3978,4004,4026,4064,4085,4106,4115,4136,4158,4231,4234,4255,4325,4328,4342,4364,4434,4508,4604,4637,4726,4736,4758,4791,4821,4885,4947,5125,5350,5379,5395,5537,5608,5613,5652,5711,5716,5900,6426,6506,6971,7178,7208,7332,7368,8945,9271,9551,10235,10695,12472,14139,15564,16598,17305,17389,21725,21978,29482,32322,35079,42804,87918,97376,176981,198631,220585,323922,353880,454187,560542,615955,620519,769306,791774,916648,1023537,1084988,1091588,1100689,1199779];
-export async function runRegionProbe(log: (s: string) => void) {
-  for (const l of ['english', 'schinese']) {
-    const res = await fetch(`https://store.steampowered.com/tagdata/populartags/${l}`, { signal: AbortSignal.timeout(25000) });
-    const j = (await res.json()) as { tagid: number; name: string }[];
-    const m = new Map(j.map((x) => [x.tagid, x.name]));
-    const out: Record<number, string | null> = {};
-    for (const id of IDS) out[id] = m.get(id) ?? null;
-    log(`TAGS|${l}|${JSON.stringify(out)}`);
-    await new Promise((r) => setTimeout(r, 1500));
-  }
+// 確かめる用：英語・中国語の作品名・説明を、画面に出ている品のぶん先に取って KV gloc に置く（試し表示・本番の前の下ごしらえ。D1 には書かない）
+import { GLOC_KEY, refreshLocal } from '../domains/steam/local';
+export async function runRegionProbe(log: (s: string) => void, kv: { get: (k: string) => Promise<string | null>; put: (k: string, v: string) => Promise<void> }) {
+  const r = await refreshLocal({
+    tiersJson: await kv.get('tiers'),
+    current: await kv.get(GLOC_KEY),
+    fetchJson: async (url) => {
+      const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    },
+    put: (v) => kv.put(GLOC_KEY, v),
+    perRun: Number(process.env.GLOC_PER_RUN ?? 130),
+    gapMs: 1600,
+    deadline: Date.now() + 8 * 60_000,
+    nowSec: Math.floor(Date.now() / 1000)
+  });
+  log(`GLOC|${JSON.stringify(r)}`);
 }
