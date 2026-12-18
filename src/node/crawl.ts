@@ -25,6 +25,7 @@ import { d1Bookmark, d1Query, d1ReadAll, d1Reads, kvGet, kvGetBytes, kvPut, kvPu
 import { loadOffers, OD_CACHE_KEY, READS_KEY, readsAllow, readsOf } from './readCache';
 import { GD_KEY, refreshDetails } from '../domains/steam/details';
 import { GLOC_KEY, refreshLocal } from '../domains/steam/local';
+import { GPRICE_KEY, PRICE_REGIONS, isPriceRegion, refreshPrices } from '../domains/steam/prices';
 import { refreshWords } from '../domains/steam/words';
 import { EPIC_KEY, EPIC_URL, refreshEpic } from '../domains/steam/epic';
 import { LocalD1, LocalKV, LocalQueue, longShownSame, packSql } from './localD1';
@@ -1283,6 +1284,24 @@ async function main() {
       });
       log(`ゲームの英中の名前・説明: ${JSON.stringify(r)}${dry ? '（dry なので置かない）' : ''}`);
     } catch (err) { log(`ゲームの英中の名前・説明：失敗 ${String((err as Error)?.message ?? err).slice(0, 120)}`); }
+  }
+  // 5c. 米国・中国の値段（ゲーム版だけ）。画面に出ている品を 100 本ずつまとめて、Steam の appdetails（cc=US / CN）から KV gprice へ。
+  // 中身が変わったときだけ書く。D1 には書かない。GAME_PRICE_REGIONS='0' で止める
+  const priceRegions = (e.GAME_PRICE_REGIONS ?? PRICE_REGIONS.join(',')).split(',').map((x: string) => x.trim().toUpperCase()).filter(isPriceRegion);
+  if ((env as Env).DOMAIN === 'steam' && (mode === 'crawl' || mode === 'build') && priceRegions.length) {
+    try {
+      const r = await refreshPrices({
+        tiersJson: kv.puts.get('tiers') ?? await env.KV.get('tiers'),
+        current: await kvGet(cf, GPRICE_KEY),
+        fetchJson: (url) => getJson('steam-details', url, {}, { timeoutMs: 15000, retries: 0, retry429: false }),
+        put: async (v) => { if (!dry) await kvPut(cf, GPRICE_KEY, v); },
+        regions: priceRegions,
+        gapMs: Number(e.GAME_DETAIL_GAP_MS ?? 1600),
+        deadline: Math.min(Date.now() + Number(e.GAME_PRICE_MINUTES ?? 2) * 60_000, started + Number(e.TRANSLATE_END ?? 53) * 60_000),
+        nowSec: now
+      });
+      log(`米国・中国の値段: ${JSON.stringify(r)}${dry ? '（dry なので置かない）' : ''}`);
+    } catch (err) { log(`米国・中国の値段：失敗 ${String((err as Error)?.message ?? err).slice(0, 120)}`); }
   }
   // 6. カードの一言（ゲーム版だけ）：Steam のレビューを AI で 1 行に。KV gdetail の w へ。AI の枠は本体と同じ（AI_BUDGET_D1_ID の ai_budget）
   const wordsPerRun = Number(e.GAME_WORDS_PER_RUN ?? 60);

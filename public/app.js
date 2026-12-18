@@ -38,6 +38,49 @@ for (const el of document.querySelectorAll('[data-i18n-attr]')) {
     });
   }
 }
+// ゲーム版の値段の国（日本・米国・中国）。表示言語とは別に選ぶ。採点と並び順は日本のまま、値段と割引だけその国の Steam の物
+// ?cc= → 保存した選択（localStorage の oktier.cc）→ 訪問者の国（Worker が <html data-cc> に付ける。日米中以外は米国）
+const REGIONS = ['JP', 'US', 'CN'];
+const REGION = (() => {
+  if (!GAME) return 'JP';
+  const q = (new URLSearchParams(location.search).get('cc') ?? '').toUpperCase();
+  if (REGIONS.includes(q)) return q;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('oktier.cc')); } catch {}
+  if (REGIONS.includes(saved)) return saved;
+  return REGIONS.includes(document.documentElement.dataset.cc) ? document.documentElement.dataset.cc : 'US';
+})();
+// 値段の国の切り替え：選んだら保存して、?cc= を外して読み直す
+{
+  const sel = $('#cc');
+  if (sel && GAME) {
+    sel.value = REGION;
+    const short = $('#ccs');
+    if (short) short.textContent = REGION;
+    sel.addEventListener('change', () => {
+      const v = REGIONS.includes(sel.value) ? sel.value : 'JP';
+      try { localStorage.setItem('oktier.cc', JSON.stringify(v)); } catch {}
+      const u = new URL(location.href);
+      u.searchParams.delete('cc');
+      u.searchParams.delete('max'); // 予算の区切りは国ごとに違う
+      location.replace(u.toString());
+    });
+  }
+}
+// いま値段を出している国（米国・中国の値段がまだ無いときは日本のまま出す）と、その国の通貨
+let PR = REGION;
+let CUR = 'JPY';
+// 通貨の最小単位（セント・分）→ その国の書き方（$4.99、¥19.80 など）
+const money = (v) => new Intl.NumberFormat(LANG, { style: 'currency', currency: CUR, minimumFractionDigits: v % 100 ? 2 : 0, maximumFractionDigits: 2 }).format(v / 100);
+/** 日本以外の国の値段。null = 日本の値段のまま。k：ok（売っている）・none（その国では売っていない）・free（値段なし）・wait（まだ確かめていない） */
+function rv(c) {
+  if (PR === 'JP') return null;
+  const p = c.rp;
+  if (Array.isArray(p)) return { k: 'ok', now: p[0], list: p[1], pct: p[2] };
+  return { k: p === 0 ? 'none' : p === -1 ? 'free' : 'wait' };
+}
+const rvText = (r) => (r.k === 'ok' ? money(r.now) : t(`rg.${r.k}`));
+
 // 分類の画面の言葉（絞り込みの値は日本語の名前のまま）
 const catLabel = (c) => t(`cat.${(CATS[c] ?? CATS['その他']).code}`);
 // 月/日（日本時間）
@@ -142,9 +185,20 @@ const FIXED = [
 ];
 // 予算の軸。種類の軸とは別に選べる（同じ軸の中では 1 つだけ）
 // ゲーム版はゲームの値段に合わせた区切り
-const CAPS = GAME ? [[500, t('cap.500')], [1000, t('cap.1000')], [2000, t('cap.2000')]] : [[5000, t('cap.5000')], [10000, t('cap.10000')]];
+// 米国・中国は、その国の通貨の最小単位（セント・分）で区切る（$5・$10・$20、¥20・¥50・¥100）
+const REGION_CAPS = { US: [500, 1000, 2000], CN: [2000, 5000, 10000] };
+const JP_CAPS = GAME ? [[500, t('cap.500')], [1000, t('cap.1000')], [2000, t('cap.2000')]] : [[5000, t('cap.5000')], [10000, t('cap.10000')]];
+// 一覧を読むまでは区切りの値だけ（URL の ?max= を読むため）。名前は通貨が分かってから付ける
+let CAPS = REGION === 'JP' ? JP_CAPS : REGION_CAPS[REGION].map((v) => [v, '']);
+// 値段の国が決まったら（一覧を読んだ後）予算の区切りを合わせる
+function setCaps() {
+  CAPS = PR === 'JP' ? JP_CAPS : REGION_CAPS[PR].map((v) => [v, t('cap.under', { price: money(v) })]);
+  if (st.cap != null && !CAPS.some(([x]) => x === st.cap)) st.cap = null;
+}
+// 予算と比べる値段。米国・中国は、その国で売っていない・まだ分からない品は予算の絞り込みに入れない
+const capPrice = (it) => { const r = rv(it.c); return r ? (r.k === 'ok' ? r.now : Infinity) : bestOf(it).eff; };
 // 予算の軸と、ゲーム版の条件（gfOk）。件数・一覧のどちらにも効かせる
-const capOk = (it) => (st.cap == null || bestOf(it).eff <= st.cap) && gfOk(it);
+const capOk = (it) => (st.cap == null || capPrice(it) <= st.cap) && gfOk(it);
 const capName = (v) => CAPS.find(([x]) => x === v)?.[1] ?? '';
 // 種類の軸の値 → 画面の言葉（決まった物はカタログ、分類は cat.<code>。知らない値はそのまま）
 const fltLabel = (g) => [...FIXED, ...GAME_FIXED].find(([x]) => x === g)?.[3] ?? (CATS[g] ? catLabel(g) : g);
@@ -346,7 +400,7 @@ function shopRows(it, rows, mouseOnly = false) {
   const shops = rows.map((r, i) =>
     `<a class="row${i === 0 ? ' best' : ''}" href="${safeUrl(r.u)}" target="_blank" rel="${REL}"${ti}>
       <span class="rn"><span class="rs">${esc(r.nm)}</span>${i === 0 ? `<em class="lo">${t('row.shown')}</em>` : ''}${r.sk ? '' : `<em>${t('row.ship_est')}</em>`}</span>
-      <span class="rp">${unitOf(it.c, r.eff, it) ? `<small class="ru">${unitOf(it.c, r.eff, it)}</small>` : ''}<span class="num">${yen(r.eff)}</span>${ARROW}</span></a>`).join('');
+      <span class="rp">${unitOf(it.c, r.eff, it) ? `<small class="ru">${unitOf(it.c, r.eff, it)}</small>` : ''}<span class="num">${GAME && rv(it.c) ? esc(rvText(rv(it.c))) : yen(r.eff)}</span>${ARROW}</span></a>`).join('');
   const extra = (it.c.ex ?? []).map(({ nm, u }) =>
     `<a class="row sub" href="${safeUrl(u)}" target="_blank" rel="noopener"${ti}><span class="rn">${esc(nm)}</span><span class="rp">${t('row.search')}${ARROW}</span></a>`).join('');
   return `${shops}${extra}<p class="cap">${st.pts ? t('row.cap_pts') : t('row.cap_nopts')}</p>`;
@@ -461,6 +515,13 @@ function gameDtl(c, head) {
 }
 // ゲーム版：定価（Steam の割引前の値段）の取り消し線
 const listHtml = (c, best) => (c.list > best.eff ? `<small class="bl" aria-hidden="true"><span class="blw">${t('game.list')} <s>${yen(c.list)}</s></span></small>` : '');
+// 米国・中国の値段の定価と割引の札（Steam がその国で出している割引率）
+const rvListHtml = (r) => (r.k === 'ok' && r.list > r.now ? `<small class="bl" aria-hidden="true"><span class="blw">${t('game.list')} <s>${esc(money(r.list))}</s></span></small>` : '');
+function rvOffHtml(it, r) {
+  if (r.k !== 'ok' || r.pct < 1) return '';
+  const lv = it.t === 'T' ? 'T' : r.pct >= 40 ? 'l3' : r.pct >= 20 ? 'l2' : 'l1';
+  return `<span class="off ${lv}${it.c.wk ? ' wk' : ''}" aria-hidden="true"><span class="num op">-${r.pct}%</span></span>`;
+}
 
 // 表紙画像。ゲーム版は Steam の画像の置き場所が画像ごとに違い、一覧の URL が外れることがあるので、
 // ストアの詳細の header（gd.h）→ 一覧の URL → 古い置き場所 の順に試し、どれも出なければ札の絵にする（下の error の受け口）
@@ -496,6 +557,10 @@ function cardHtml(it) {
   const n = votes(it);
   const img = imgHtml(c, ' loading="lazy"');
   const open = st.open === c.id;
+  // 米国・中国の値段を出すとき（r）。割引の札・定価・読み上げもその国の物
+  const r = rv(c);
+  const ptxt = r ? rvText(r) : yen(best.eff);
+  const pct = r ? (r.k === 'ok' ? r.pct : 0) : off(c);
   return `<article class="card t${it.t}${open ? ' open' : ''}" data-id="${c.id}">
     <a class="go" href="${safeUrl(best.u)}" target="_blank" rel="${REL}" aria-label="${esc(t('card.go', { name: qname(it), shop: best.nm }))}">
       <span class="ph">${img}
@@ -506,14 +571,14 @@ function cardHtml(it) {
     ${kindBtn(it, ' kb')}
     <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${ariLabel(n, it.t === 'T')}" data-tip="${t('ari.tip')}"><span class="ab">${ANT}<span class="at">${ariWord(it.t === 'T')}</span><span class="an num">${n || ''}</span></span></button>
     <div class="mid">${miniSpark(it)}${cardWord(it, c, trap)}${GAME ? gameLine(c) : ''}</div>
-    <div class="pw${st.sv.has(c.id) ? ' saved' : ''}" style="--pl:${[...yen(best.eff)].length}">
-      <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(t('card.price', { shop: best.nm, price: yen(best.eff) }))}${rowsLen(c) > 1 ? t('card.price_more', { n: rowsLen(c) - 1 }) : ''}${off(c) >= 1 ? t('card.price_off', { pct: off(c) }) : ''}${open ? t('card.price_close') : t('card.price_open')}">
-        <span class="pt"><small class="sh"><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 && !mori ? `<span class="sx">${t('card.more_shops', { n: rowsLen(c) - 1 })}</span>` : ''}</small>${mori}${GAME ? listHtml(c, best) : save ? `<small class="bl" aria-hidden="true"><span class="blw">${t('card.usual')}<s>${yen(c.usual)}</s></span><b class="bln">${t('card.save', { save: yen(save) })}</b></small>` : ''}</span>
-        ${perOf(c, best.eff, it) ? `<span class="pu">${perOf(c, best.eff, it)}</span>` : ''}
-        <span class="pb"><b class="num">${yen(best.eff)}</b><span class="osp" aria-hidden="true"></span>${CHEV}</span>
+    <div class="pw${st.sv.has(c.id) ? ' saved' : ''}${r && r.k !== 'ok' ? ' rgx' : ''}" style="--pl:${[...ptxt].length}">
+      <button type="button" class="price" data-act="det" aria-expanded="${open}" aria-controls="dtl-${c.id}" aria-label="${esc(t('card.price', { shop: best.nm, price: ptxt }))}${rowsLen(c) > 1 ? t('card.price_more', { n: rowsLen(c) - 1 }) : ''}${pct >= 1 ? t('card.price_off', { pct }) : ''}${open ? t('card.price_close') : t('card.price_open')}">
+        <span class="pt"><small class="sh"><span class="sn">${esc(best.nm)}</span>${rowsLen(c) > 1 && !mori ? `<span class="sx">${t('card.more_shops', { n: rowsLen(c) - 1 })}</span>` : ''}</small>${mori}${r ? rvListHtml(r) : GAME ? listHtml(c, best) : save ? `<small class="bl" aria-hidden="true"><span class="blw">${t('card.usual')}<s>${yen(c.usual)}</s></span><b class="bln">${t('card.save', { save: yen(save) })}</b></small>` : ''}</span>
+        ${!r && perOf(c, best.eff, it) ? `<span class="pu">${perOf(c, best.eff, it)}</span>` : ''}
+        <span class="pb"><b class="num">${esc(ptxt)}</b><span class="osp" aria-hidden="true"></span>${CHEV}</span>
       </button>
-      ${offHtml(it, save)}
-      ${c.ps || checkedAt(c) ? `<small class="ck">${c.ps ? `<b class="ps" title="${t('card.size_title')}${c.cs ? t('card.size_title_cs', { price: yen(c.cs) }) : ''}">${t('card.size')}${c.cs ? t('card.size_cs', { price: yen(c.cs) }) : ''}</b>` : ''}${checkedAt(c)}</small>` : ''}
+      ${r ? rvOffHtml(it, r) : offHtml(it, save)}
+      ${c.ps || checkedAt(c) || (r?.k === 'ok' && !r.pct) ? `<small class="ck">${r?.k === 'ok' && !r.pct ? `<b class="ps">${t('rg.nodisc')}</b>` : ''}${c.ps ? `<b class="ps" title="${t('card.size_title')}${c.cs ? t('card.size_title_cs', { price: yen(c.cs) }) : ''}">${t('card.size')}${c.cs ? t('card.size_cs', { price: yen(c.cs) }) : ''}</b>` : ''}${checkedAt(c)}</small>` : ''}
       <div class="hov" aria-hidden="true">${shopRows(it, shopsOf(c), true)}</div>
     </div>
     ${recapHtml(it)}
@@ -573,12 +638,12 @@ function render() {
     return `<button type="button" class="chip${col ? ' cat' : ''}" data-flt="${esc(g)}" aria-pressed="${on}"${col ? ` style="--kb:${col.bg};--kf:${col.fg}"` : ''}>${esc(label)}<span class="num">${n}</span></button>`;
   });
   const caps = CAPS.map(([v, name]) => {
-    const n = items.filter((it) => it.t !== 'T' && f(it) && bestOf(it).eff <= v && gfOk(it)).length;
+    const n = items.filter((it) => it.t !== 'T' && f(it) && capPrice(it) <= v && gfOk(it)).length;
     return `<button type="button" class="chip cap" data-cap="${v}" aria-pressed="${st.cap === v}">${name}<span class="num">${n}</span></button>`;
   });
   // 「すべて」の次に予算、その後に種類（分類が多くても予算は左に見えるように）
   // ゲーム版：よく使う条件（日本語・みんなで）を予算の前に。残りの条件は「条件」から開く欄に
-  const cnt = (g) => items.filter((it) => it.t !== 'T' && f(it) && (st.cap == null || bestOf(it).eff <= st.cap) && gfOk(it, g)).length;
+  const cnt = (g) => items.filter((it) => it.t !== 'T' && f(it) && (st.cap == null || capPrice(it) <= st.cap) && gfOk(it, g)).length;
   // 英語の画面では「英語あり」はほぼ全部に当てはまるので、すぐ押せる所には出さない（条件の欄には残す）
   const quick = GAME ? [...(LANG === 'en' ? [] : [['jaq:1', t('game.f_ja')]]), ['m:p', t('game.f_party')]].map(([k, label]) => {
     const on = gfOn(st.gf, k);
@@ -652,6 +717,7 @@ function dtlHtml(it) {
     ${hw ? `<p class="why gwh">${esc(hw)}</p>` : `<p class="why${it.ax[1] < 35 || it.ser === 'old' || it.t === 'T' ? ' warn' : ''}">${esc(it.why)}</p>`}
     ${GAME ? gameDtl(c, !!hw) : ''}
     <div class="rows" role="group" aria-label="${t('dtl.rows')}">${shopRows(it, shopsOf(c))}</div>
+    ${rv(c) ? `<p class="rgn">${esc(t('rg.jp_record'))}</p>` : ''}
     ${graphHtml(it, T.line, hasHist)}
     ${calcHtml(it)}
     <div class="axes">${ax}</div>
@@ -1129,7 +1195,7 @@ toggle('oktier.virt', $('#virt'), 'virt');
 // 一覧を読む。live = アーカイブ中の今の一覧（?live=1）
 // 一覧は言語に依らない（index.html の preload と同じ URL）。日本語以外は、読んだ後に手元で訳す（localize）
 async function getTiers(live = false) {
-  const [res, tr, gd, gl] = await Promise.all([fetch('/api/tiers' + (live ? '?live=1' : '')), getI18n(), getGdetail(), getGloc()]);
+  const [res, tr, gd, gl, gp] = await Promise.all([fetch('/api/tiers' + (live ? '?live=1' : '')), getI18n(), getGdetail(), getGloc(), getGprice()]);
   const d = localize(await res.json(), tr);
   // ゲーム版：ゲームの中身を appid で付ける（返らなかった品 x は付けない）
   if (gd?.items) for (const it of d.items ?? []) { const id = appidOf(it.c); const g = gd.items[id]; if (g && !g.x) it.c.gd = g; const w = gd.w?.[id]; if (w && !w.x) it.c.gw = w; }
@@ -1140,6 +1206,12 @@ async function getTiers(live = false) {
     it.c.gl = x;
     if (x.n && x.n !== it.c.n) it.ai = { ...(it.ai ?? {}), name: x.n };
   }
+  // ゲーム版の米国・中国の値段（/api/gprice）を appid で付ける。まだ無ければ日本の値段のまま出す
+  if (gp?.cur && gp.items) {
+    CUR = gp.cur;
+    for (const it of d.items ?? []) { const p = gp.items[appidOf(it.c)]; if (p !== undefined) it.c.rp = p; }
+  } else PR = 'JP';
+  setCaps();
   // 追跡を始めたばかり（大半が 3 日以内）のうちは、全部が NEW になって意味が無いので付けない
   const its = d.items ?? [];
   if (its.filter((it) => it.c.nw).length > its.length / 2) for (const it of its) it.c.nw = false;
@@ -1153,6 +1225,13 @@ function getGloc() {
   if (!GAME || LANG === DEFAULT_LOCALE) return Promise.resolve(null);
   glP ??= fetch(`/api/gloc?lang=${encodeURIComponent(LANG)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   return glP;
+}
+// ゲーム版の米国・中国の値段（/api/gprice）。1 回だけ読む。日本では読まない
+let gpP = null;
+function getGprice() {
+  if (!GAME || REGION === 'JP') return Promise.resolve(null);
+  gpP ??= fetch(`/api/gprice?cc=${REGION}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  return gpP;
 }
 // ゲーム版：ゲームの中身（/api/gdetail）。1 回だけ読む。読めなければ中身なしで出す
 let gdP = null;
