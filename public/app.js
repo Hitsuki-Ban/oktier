@@ -422,12 +422,15 @@ function saveOf(it, best) {
 // 割引が 1% 未満（四捨五入で 0%）なら札を出さない（「-0%」は割引に見えて紛らわしい）
 // 普段の価格の根拠が弱い品（wk）：割引は出すが、薄い色と小さな「?」。ホバー・タップで一言
 const WK_TIP = t('card.weak_tip');
-/** 価格の確認時刻（もとのデータの時刻。Amazon は Keepa の最終更新、Yahoo! は取得時刻）。店が複数なら古い方 */
-function checkedAt(c) {
+/**
+ * 価格の確認時刻（もとのデータの時刻。Amazon は Keepa の最終更新、Yahoo! は取得時刻）。店が複数なら古い方。
+ * ゲーム版の Steam は出品の時刻が日の始まりに丸めてあるので、品ごとに最後に取り直した時刻（一覧の lr）があればそちらを使う
+ */
+function checkedAt(c, lr) {
   // いちばん安い Amazon の価格（Keepa）が 3 時間以上古い：今もその値段か確かめているところ
   const s0 = (c.sh || [])[0];
   if (c.stl || (s0 && s0.k === 'a' && s0.at > 0 && Date.now() / 1000 - s0.at >= 3 * 3600)) return t('ck.checking');
-  const ts = (c.sh || []).map((s) => s.at).filter((t) => t > 0);
+  const ts = (c.sh || []).map((s) => (s.k === 'steam' && lr > (s.at || 0) ? lr : s.at)).filter((t) => t > 0);
   if (!ts.length) return '';
   const s = Math.max(0, Date.now() / 1000 - Math.min(...ts));
   if (s < 60) return t('ck.now');
@@ -578,7 +581,7 @@ function cardHtml(it) {
         <span class="pb"><b class="num">${esc(ptxt)}</b><span class="osp" aria-hidden="true"></span>${CHEV}</span>
       </button>
       ${r ? rvOffHtml(it, r) : offHtml(it, save)}
-      ${c.ps || checkedAt(c) || (r?.k === 'ok' && !r.pct) ? `<small class="ck">${r?.k === 'ok' && !r.pct ? `<b class="ps">${t('rg.nodisc')}</b>` : ''}${c.ps ? `<b class="ps" title="${t('card.size_title')}${c.cs ? t('card.size_title_cs', { price: yen(c.cs) }) : ''}">${t('card.size')}${c.cs ? t('card.size_cs', { price: yen(c.cs) }) : ''}</b>` : ''}${checkedAt(c)}</small>` : ''}
+      ${c.ps || checkedAt(c, it.lr) || (r?.k === 'ok' && !r.pct) ? `<small class="ck">${r?.k === 'ok' && !r.pct ? `<b class="ps">${t('rg.nodisc')}</b>` : ''}${c.ps ? `<b class="ps" title="${t('card.size_title')}${c.cs ? t('card.size_title_cs', { price: yen(c.cs) }) : ''}">${t('card.size')}${c.cs ? t('card.size_cs', { price: yen(c.cs) }) : ''}</b>` : ''}${checkedAt(c, it.lr)}</small>` : ''}
       <div class="hov" aria-hidden="true">${shopRows(it, shopsOf(c), true)}</div>
     </div>
     ${recapHtml(it)}

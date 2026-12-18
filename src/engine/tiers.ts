@@ -122,6 +122,8 @@ export interface BuildRow {
   parent?: string | null;
   /** まとめたサイズ・色違いの数（自分を含む。2 以上のときだけ） */
   vn?: number;
+  /** 最後に取り直した時刻（products.last_refresh。ゲーム版の「○時間前に確認」に使う） */
+  lr?: number;
 }
 
 const ORDER: Tier[] = ['S', 'A', 'B', 'C', 'T'];
@@ -306,6 +308,12 @@ export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: 
   demo?: boolean; scoring?: ScoringConfig; onPriority?: (p: PriorityLists) => void;
   /** 多言語のコードを足す（src/i18n/tiers.ts の addCodes）。エンジンはドメインの表を知らないので外から渡す */
   codes?: TierCodes;
+  /**
+   * 品ごとに最後に取り直した時刻を "lr" として載せる（ゲーム版だけ）。
+   * Steam の出品の時刻（sh[].at）はカードの行を毎時書き直さないよう日本時間の日の始まりに丸めてあり、
+   * 値段が同じ取り直しは D1 に時刻だけの印を残す。一覧（KV）は毎回置き直すので、ここに載せても D1 の書き込みは増えない
+   */
+  refreshTime?: boolean;
 } = {}): string {
   const parsed = dedupeRows(mergeVariants(rows)).rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics, packOdd: r.packOdd ?? packOddOf(r.card, r.ai) }));
   const fin = finalize(parsed.map((r) => ({
@@ -321,7 +329,7 @@ export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: 
       const code = opts.codes ? opts.codes(x, pc) : { top: '', card: pc };
       const card = code.card;
       parts.push(
-        `{"t":"${t}","s":${Math.round(x.S)},"why":${JSON.stringify(x.reason)},"w":${JSON.stringify(x.short)}${code.top},"ax":[${ax}],"ser":${JSON.stringify(x.ser)},"v":${x.votes},"vr":${x.virtual ? 1 : 0}${x.launch ? ',"ln":1' : ''},"c":${card},"ai":${x.ai ?? 'null'}}`
+        `{"t":"${t}","s":${Math.round(x.S)},"why":${JSON.stringify(x.reason)},"w":${JSON.stringify(x.short)}${code.top},"ax":[${ax}],"ser":${JSON.stringify(x.ser)},"v":${x.votes},"vr":${x.virtual ? 1 : 0}${x.launch ? ',"ln":1' : ''}${opts.refreshTime && x.lr && x.lr > 0 ? `,"lr":${Math.round(x.lr)}` : ''},"c":${card},"ai":${x.ai ?? 'null'}}`
       );
     }
   }

@@ -568,7 +568,7 @@ export async function buildRows(env: Env, now: number, opts: { size?: boolean } 
   const { results } = await env.DB.prepare(
     `SELECT p.id, COALESCE(p.root_genre, 'その他') AS genre, p.metrics, p.card, p.ai, p.ser, p.title, p.leaf_genre AS leaf,
             COALESCE(json_extract(p.card, '$.rc'), 0) AS reviews, COALESCE(v.n, 0) AS votes, COALESCE(json_array_length(p.card, '$.sh'), 1) AS shops, json_extract(p.card, '$.sh[0].k') AS sh0, json_extract(p.card, '$.sh[0].at') AS sh0at,
-            z.priced AS zpriced, z.ok AS zok, z.checked_at AS zat, z.price AS zprice, z.sample AS zsample, json_array_length(z.kids) AS zkn, p.long AS long, p.parent_asin AS parent
+            z.priced AS zpriced, z.ok AS zok, z.checked_at AS zat, z.price AS zprice, z.sample AS zsample, json_array_length(z.kids) AS zkn, p.long AS long, p.parent_asin AS parent, p.last_refresh AS lr
        FROM products p LEFT JOIN (SELECT product_id, COUNT(*) AS n FROM votes GROUP BY product_id) v ON v.product_id = p.id
        LEFT JOIN size_check z ON z.product_id = p.id
       WHERE p.last_refresh > ? AND p.card IS NOT NULL AND p.metrics IS NOT NULL AND json_extract(p.card, '$.oos') IS NULL
@@ -725,7 +725,7 @@ export async function buildAndStore(env: Env) {
   let prio: PriorityLists | null = null;
   // 一覧に載せるセール：開催中・まもなくのもの。アーカイブ中は終わったセール（画面が「終了」と出す）
   const shown = sale ?? (state.mode === 'archive' ? state.sale : null);
-  const tiersJson = results.length ? buildTiers(results, shown, now, { scoring: scoringOf(d), codes: addCodes, onPriority: (p) => { prio = p; } }) : null;
+  const tiersJson = results.length ? buildTiers(results, shown, now, { scoring: scoringOf(d), codes: addCodes, refreshTime: env.DOMAIN === 'steam', onPriority: (p) => { prio = p; } }) : null;
   // 登録したセールが終わって初めて組み立てるときは、その前に出していた一覧を終了時点の順位として残す
   if (tiersJson) await keepFinal(env, now, state);
   // アーカイブ中は答え合わせ（終了時点の S・A・TRAP がその後いくらか）を集計して KV recap:<セールID> に置く
