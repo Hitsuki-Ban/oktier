@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>提案：レビューが怪しいときの出し方</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700;900&family=Oswald:wght@600;700&display=swap">
+<style>
+body{margin:0}
+a{color:#1c1b19}a:hover{color:#000}
+</style>
+</helmet>
+<div style="width: 390px; min-height: 980px; box-sizing: border-box; background: #f4f0e8; font-family: 'Noto Sans JP', sans-serif; color: #1c1b19; padding: 20px 14px 24px; display: flex; flex-direction: column; gap: 14px">
+  <h1 style="margin: 0; font-size: 20px; font-weight: 900; line-height: 1.4">レビューが怪しいときの出し方</h1>
+  <p style="margin: 0; font-size: 13px; line-height: 1.7; color: #3d3a35">見分けは裏で行い、利用者に見せるのは本体の「疑わしい値引き」と同じ「？」と一言だけです。ゲーム名は見本です。</p>
+  <sc-for list="{{states}}" as="s" hint-placeholder-count="3">
+    <div style="display: flex; flex-direction: column; gap: 0">
+      <div style="background: #1c1b19; color: #fff; font-size: 12px; font-weight: 700; padding: 6px 10px; border-radius: 10px 10px 0 0">{{s.judge}}</div>
+      <div style="background: #fff; border-radius: 0 0 14px 14px; padding: 10px; display: flex; flex-direction: column; gap: 8px; border: 1.5px solid #e6ded0; border-top: none">
+        <div style="display: flex; gap: 10px">
+          <div style="width: 140px; height: 66px; flex: none; border-radius: 8px; background: #4b5a6b; color: #fff; font-weight: 900; font-size: 11px; display: flex; align-items: flex-end; padding: 5px; box-sizing: border-box">サンプルゲーム</div>
+          <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0">
+            <div style="font-weight: 900; font-size: 14px">サンプルゲーム</div>
+            <div style="font-size: 12px; font-weight: 700; color: {{s.revColor}}; opacity: {{s.op}}">{{s.rev}}</div>
+            <div style="font-size: 11px; color: #5c574f">3,400件・2025年</div>
+          </div>
+        </div>
+        <sc-if value="{{s.note}}" hint-placeholder-val="{{ true }}">
+          <div style="font-size: 12px; color: #8a4b00; background: #fff4e0; border-radius: 6px; padding: 5px 8px">レビューの付き方に気になる点があります</div>
+        </sc-if>
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="font-family: Oswald, sans-serif; font-size: 24px; font-weight: 700; line-height: 1">¥396</span>
+          <span style="background:#d8321f;color:#fff;font-weight:700;font-size:12px;border-radius:4px;padding:1px 5px">-80%</span>
+          <span style="flex: 1"></span>
+          <span style="font-size: 12px; font-weight: 700; background: {{s.tierBg}}; color: {{s.tierFg}}; border-radius: 4px; padding: 2px 7px">{{s.tier}}</span>
+        </div>
+      </div>
+    </div>
+  </sc-for>
+  <div style="background: #fff; border-radius: 12px; padding: 12px 14px; font-size: 12px; line-height: 1.7; display: flex; flex-direction: column; gap: 2px">
+    <div style="font-weight: 900; font-size: 13px">誤って疑わないための除外</div>
+    <div>・短時間で終わるゲーム（タグ「短時間」・ノベル）は遊び時間で見ない</div>
+    <div>・発売直後の人気作の集中は普通のこととして扱う</div>
+    <div>・低評価の集中（レビュー爆撃）は Steam が除外済みなので減点しない</div>
+    <div>・日本語の評価が低いのは翻訳などの不満も多いので、「？」ではなくその数字で評価する</div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":980}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { states: [
+      { judge: '当てはまらない → いつも通り', rev: '非常に好評 92%', revColor: '#1a66c4', op: 1, note: false, tier: 'S', tierBg: '#d8321f', tierFg: '#fff' },
+      { judge: '1つ当てはまる → 表示はそのまま、S にはしない', rev: '非常に好評 92%', revColor: '#1a66c4', op: 1, note: false, tier: 'A', tierBg: '#f2b705', tierFg: '#1c1b19' },
+      { judge: '2つ以上 → 評価に「？」、アリ？以下へ', rev: '好評 92%？', revColor: '#5c574f', op: 0.55, note: true, tier: 'アリ？', tierBg: '#2d5bd3', tierFg: '#fff' }
+    ] };
+  }
+}
+</script>
+</body>
+</html>

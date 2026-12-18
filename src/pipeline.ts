@@ -249,6 +249,8 @@ async function resolve(env: Env, d: Domain, c: Candidate) {
 export interface ProductRow {
   id: number; item_key: string; title: string; image: string | null; root_genre: string | null; leaf_genre: string | null;
   first_seen: number; hist: string; ai: string | null;
+  // 前のカードのゲームの項目（発売日・タグ・評価の言葉）。今回の取得に無かったときに引き継ぐ（refresh だけが読む）
+  prev_rel?: number | null; prev_tg?: string | null; prev_rd?: string | null;
 }
 
 async function saleState(env: Env): Promise<SaleState | null> {
@@ -345,11 +347,22 @@ export async function assess(env: Env, d: Domain, p: ProductRow, col: Collected,
     description: ai?.desc || col.description?.slice(0, 120), packQty: col.packQty,
     // 量が入れ物の大きさ（スーツケースの 40L など）の種類では、量あたりの価格を出さない
     content: contentShown(col.content, { kind: ai?.kind, leaf: col.leafGenre ?? p.leaf_genre, title: p.title }) ? col.content : undefined, filled,
-    released: col.released,
-    game: col.game
+    // 今回の取得に無い項目は前のカードから引き継ぐ（Steam の検索に出ず個別 API で取った回は発売日・タグ・評価の言葉が来ない。
+    // そのたびに消える・戻るで毎回カードを書き直さない）
+    released: col.released ?? p.prev_rel ?? undefined,
+    game: col.game && {
+      ...col.game,
+      tags: col.game.tags ?? tagsOfPrev(p.prev_tg),
+      reviewWord: col.game.reviewWord ?? p.prev_rd ?? undefined
+    }
   });
 
   return { hist, m, card, rootGenre, guard: { trustCap: cap, usualCap, listCap, offersN, solo: soloDropped } };
+}
+
+function tagsOfPrev(raw: string | null | undefined): number[] | undefined {
+  if (!raw) return undefined;
+  try { const v = JSON.parse(raw); return Array.isArray(v) && v.length ? v.filter((x) => typeof x === 'number') : undefined; } catch { return undefined; }
 }
 
 /** offers_daily の前の行と、今日書く中身が同じか（'changes' のときに書かない判定） */
@@ -363,6 +376,7 @@ export function sameOffer(r: Record<string, unknown>, s: SellerBest, marketMedia
 export async function refresh(env: Env, d: Domain, productId: number) {
   const p = await env.DB.prepare(
     `SELECT id, item_key, title, image, root_genre, leaf_genre, first_seen, hist, ai,
+            json_extract(card, '$.rel') AS prev_rel, json_extract(card, '$.tg') AS prev_tg, json_extract(card, '$.rd') AS prev_rd,
             (json_extract(metrics, '$.usualSrc') = 'history' AND json_extract(metrics, '$.real') >= 0.1
              AND json_array_length(card, '$.sh') = 1 AND json_extract(card, '$.sh[0].k') = 'a') AS cand
        FROM products WHERE id = ?`)
