@@ -462,6 +462,29 @@ function gameDtl(c, head) {
 // ゲーム版：定価（Steam の割引前の値段）の取り消し線
 const listHtml = (c, best) => (c.list > best.eff ? `<small class="bl" aria-hidden="true"><span class="blw">${t('game.list')} <s>${yen(c.list)}</s></span></small>` : '');
 
+// 表紙画像。ゲーム版は Steam の画像の置き場所が画像ごとに違い、一覧の URL が外れることがあるので、
+// ストアの詳細の header（gd.h）→ 一覧の URL → 古い置き場所 の順に試し、どれも出なければ札の絵にする（下の error の受け口）
+const STEAM_IMG = 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/';
+function imgSrcs(c) {
+  const id = GAME ? appidOf(c) : 0;
+  if (!id) return c.img ? [c.img] : [];
+  const h = c.gd?.h && /^(?:[0-9a-f]{20,64}\/)?header(?:_[a-z]+)?\.jpg$/.test(c.gd.h) ? `${STEAM_IMG}${id}/${c.gd.h}` : '';
+  return [...new Set([h, c.img, `https://cdn.akamai.steamstatic.com/steam/apps/${id}/header.jpg`].filter(Boolean))];
+}
+function imgHtml(c, extra) {
+  const [src, ...rest] = imgSrcs(c);
+  if (!src) return TAG;
+  return `<img src="${safeUrl(src)}" alt=""${extra} decoding="async" referrerpolicy="no-referrer"${rest.length ? ` data-alt="${esc(rest.join(' '))}"` : ''}>`;
+}
+// 商品画像が読めなかったら次の候補へ。候補が尽きたら壊れた画像の印ではなく、タグの絵に替える
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement) || !img.closest('.ph, .sh-ph')) return;
+  const [next, ...rest] = (img.dataset.alt ?? '').split(' ').filter(Boolean);
+  if (next && /^https:\/\//.test(next)) { img.dataset.alt = rest.join(' '); img.src = next; return; }
+  img.outerHTML = TAG;
+}, true);
+
 function cardHtml(it) {
   const c = it.c;
   const best = bestOf(it);
@@ -471,7 +494,7 @@ function cardHtml(it) {
   const mori = trap ? moriHtml(c) : '';
   const voted = st.voted.has(c.id);
   const n = votes(it);
-  const img = c.img ? `<img src="${safeUrl(c.img)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : TAG;
+  const img = imgHtml(c, ' loading="lazy"');
   const open = st.open === c.id;
   return `<article class="card t${it.t}${open ? ' open' : ''}" data-id="${c.id}">
     <a class="go" href="${safeUrl(best.u)}" target="_blank" rel="${REL}" aria-label="${esc(t('card.go', { name: qname(it), shop: best.nm }))}">
@@ -614,7 +637,7 @@ function dtlHtml(it) {
     const v = it.ax[i];
     return `<span class="ax${v < 35 ? ' low' : ''}"><span><span>${l}</span><b>${v}</b></span><i><i style="width:${v}%"></i></i></span>`;
   }).join('');
-  const img = c.img ? `<img src="${safeUrl(c.img)}" alt="" decoding="async" referrerpolicy="no-referrer">` : TAG;
+  const img = imgHtml(c, '');
   // ゲーム版：見出しは「何をして遊ぶか＋なぜ面白いか」の一言。注意の札のときは値段の理由のまま
   const hw = headWord(it, c, it.t === 'T');
   return `<section class="dtl t${it.t}" id="dtl-${c.id}" data-id="${c.id}" aria-label="${esc(t('dtl.label', { name: qname(it) }))}"><div class="sh-in">
@@ -1093,13 +1116,6 @@ document.addEventListener('click', (e) => {
     case 'wq': btn.setAttribute('aria-expanded', String(btn.getAttribute('aria-expanded') !== 'true')); break;
   }
 });
-// 商品画像が読めなかったら、壊れた画像の印ではなく、タグの絵に替える
-document.addEventListener('error', (e) => {
-  const img = e.target;
-  if (!(img instanceof HTMLImageElement) || !img.closest('.ph, .sh-ph')) return;
-  img.insertAdjacentHTML('afterend', TAG);
-  img.remove();
-}, true);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && st.open !== null) toggleDetail(st.open); });
 const toggle = (key, el, field) => el?.addEventListener('click', () => {
   st[field] = !st[field];
