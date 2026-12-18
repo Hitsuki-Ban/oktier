@@ -24,6 +24,7 @@ import { scoringOf } from '../domain';
 import { d1Bookmark, d1Query, d1ReadAll, d1Reads, kvGet, kvGetBytes, kvPut, kvPutBytes, type CfConfig } from './cloudflare';
 import { loadOffers, OD_CACHE_KEY, READS_KEY, readsAllow, readsOf } from './readCache';
 import { GD_KEY, refreshDetails } from '../domains/steam/details';
+import { GLOC_KEY, refreshLocal } from '../domains/steam/local';
 import { refreshWords } from '../domains/steam/words';
 import { EPIC_KEY, EPIC_URL, refreshEpic } from '../domains/steam/epic';
 import { LocalD1, LocalKV, LocalQueue, longShownSame, packSql } from './localD1';
@@ -1265,6 +1266,23 @@ async function main() {
       });
       log(`ゲームの中身: ${JSON.stringify(r)}${dry ? '（dry なので置かない）' : ''}`);
     } catch (err) { log(`ゲームの中身：失敗 ${String((err as Error)?.message ?? err).slice(0, 120)}`); }
+  }
+  // 5b. 英語・中国語の作品名・短い説明（ゲーム版だけ）。Steam の appdetails（l=english / schinese）から KV gloc へ 1 回だけ置く。D1 には書かない
+  if ((env as Env).DOMAIN === 'steam' && (mode === 'crawl' || mode === 'build') && (e.GAME_LOCAL_PER_RUN ?? '') !== '0') {
+    try {
+      const cur = await kvGet(cf, GLOC_KEY);
+      const r = await refreshLocal({
+        tiersJson: kv.puts.get('tiers') ?? await env.KV.get('tiers'),
+        current: cur,
+        fetchJson: (url) => getJson('steam-details', url, {}, { timeoutMs: 15000, retries: 0, retry429: false }),
+        put: async (v) => { if (!dry) await kvPut(cf, GLOC_KEY, v); },
+        perRun: Number(e.GAME_LOCAL_PER_RUN ?? 50),
+        gapMs: Number(e.GAME_DETAIL_GAP_MS ?? 1600),
+        deadline: Math.min(Date.now() + Number(e.GAME_LOCAL_MINUTES ?? 4) * 60_000, started + Number(e.TRANSLATE_END ?? 53) * 60_000),
+        nowSec: now
+      });
+      log(`ゲームの英中の名前・説明: ${JSON.stringify(r)}${dry ? '（dry なので置かない）' : ''}`);
+    } catch (err) { log(`ゲームの英中の名前・説明：失敗 ${String((err as Error)?.message ?? err).slice(0, 120)}`); }
   }
   // 6. カードの一言（ゲーム版だけ）：Steam のレビューを AI で 1 行に。KV gdetail の w へ。AI の枠は本体と同じ（AI_BUDGET_D1_ID の ai_budget）
   const wordsPerRun = Number(e.GAME_WORDS_PER_RUN ?? 60);

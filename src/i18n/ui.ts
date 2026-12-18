@@ -116,6 +116,7 @@ export const UI_JA = {
   'game.trust_tip': 'レビューの付き方に気になる点があります',
   'game.list': '定価',
   'game.doubt': '？',
+  // 言語の絞り込み・札（f_ja・ja0〜2・gf.ja*）は「画面の言語」のこと。英語の画面では英語、中国語の画面では簡体字中国語の対応
   'game.f_ja': '日本語あり',
   'game.f_party': 'みんなで',
   'game.ja0': '日本語なし',
@@ -131,6 +132,31 @@ export const UI_JA = {
   'game.trailer': '予告編を見る（Steam）',
   'game.store': 'Steam のストアで見る',
   'game.voice': '遊んだ人の声',
+  // サイトの名前（ゲーム版の <title>。Worker の SITE_NAME と同じ。英中の画面は app.js が差し替える）
+  'game.site': '買いアリRANKING ゲーム版',
+  // フッター（Worker が書き、app.js が訳す）
+  'game.foot1': 'Steam のデータを使った非公式のまとめです。',
+  'game.foot2': '価格・割引・評価は更新時点のもの。買う前に Steam のストアで確かめてください。',
+  'game.foot_epic': 'Epic の無料配布は Epic Games Store の情報から。',
+  // Tier の理由（src/domains/steam/scoring.ts の gameTier と一字一句同じ。英中の画面は、この日本語からキーを逆引きして訳す）
+  'game.r.record': '高評価で、記録の最安',
+  'game.r.big': '高評価で、大きな割引',
+  'game.r.half': '評価が良く、半額以上',
+  'game.r.few': '大きな割引・レビューが少ない',
+  'game.r.split': '大きな割引・評価が割れている',
+  'game.r.small': '割引が小さめ',
+  'game.r.launch': '発売直後の割引',
+  'game.r.trust': 'レビューの付き方に気になる点があります',
+  // Steam の評価の言葉（カードの rd。Steam の日本語のまま。英中は Steam の公式の言葉）
+  'game.rd.op': '圧倒的に好評',
+  'game.rd.vp': '非常に好評',
+  'game.rd.p': '好評',
+  'game.rd.mp': 'やや好評',
+  'game.rd.mx': '賛否両論',
+  'game.rd.mn': 'やや不評',
+  'game.rd.n': '不評',
+  'game.rd.vn': '非常に不評',
+  'game.rd.on': '圧倒的に不評',
   'epic.title': 'Epicで今無料',
   'epic.label': 'Epic Games Store の無料配布',
   'epic.soon': 'Epicの無料配布',
@@ -297,6 +323,11 @@ export const UI_JA = {
   'sale.n.初売り': '初売り',
   'sale.n.Yahoo!ショッピングのセール': 'Yahoo!ショッピングのセール',
   'sale.n.SALE': 'SALE',
+  'sale.n.Steam 冬のセール': 'Steam 冬のセール',
+  'sale.n.Steam 夏のセール': 'Steam 夏のセール',
+  'sale.n.Steam 春のセール': 'Steam 春のセール',
+  'sale.n.Steam 秋のセール': 'Steam 秋のセール',
+  'sale.n.Steam のセール': 'Steam のセール',
 
   // クリスマスの時期のセール中だけ、ヒーロー帯の札に出す一言（app.js が出し入れ）
   'xmas.tag': 'Merry Christmas',

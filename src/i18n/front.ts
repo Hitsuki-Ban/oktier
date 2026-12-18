@@ -34,3 +34,14 @@ export function savedLang(stored: string | null, cookie: string): string | null 
   const m = /(?:^|;\s*)lang=([^;]*)/.exec(cookie);
   return m ? decodeURIComponent(m[1]) : null;
 }
+
+let jaIndex: Map<string, string> | null = null;
+/** 日本語のカタログで text と一字一句同じ言葉のキー（prefix で始まる物だけ）。データの日本語（ゲームの理由・評価の言葉）を今の言語に訳すため */
+export function keyOfJa(prefix: string, text: string | null | undefined): string | undefined {
+  if (!text) return undefined;
+  if (!jaIndex) {
+    jaIndex = new Map();
+    for (const [k, v] of Object.entries(CATALOGS[DEFAULT_LOCALE])) if (!jaIndex.has(`${k.split('.').slice(0, -1).join('.')}|${v}`)) jaIndex.set(`${k.split('.').slice(0, -1).join('.')}|${v}`, k);
+  }
+  return jaIndex.get(`${prefix}|${text}`);
+}
