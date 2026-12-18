@@ -11,7 +11,7 @@ const STORE = 'https://store.steampowered.com';
  * ss = 画面写真のファイル名（.600x338.jpg の前まで）、mv = 予告編あり、dev = 開発元、at = 取った日（日本時間の日番号）、
  * x = Steam がデータを返さなかった（無料化・地域で売っていないなど。表示はしない）
  */
-export interface GameDetail { d?: string; ja?: 0 | 1 | 2; m?: string[]; ss?: string[]; mv?: 1; dev?: string; at: number; x?: 1 }
+export interface GameDetail { d?: string; ja?: 0 | 1 | 2; m?: string[]; ss?: string[]; mv?: 1; dev?: string; h?: string; at: number; x?: 1 }
 export interface DetailStore { v: 1; items: Record<string, GameDetail> }
 
 /** 取り直す間（日）。返らなかった品（x）は早めに取り直す */
@@ -78,7 +78,14 @@ export function shotOf(path: string | undefined, appid: number): string | undefi
   return m && Number(m[1]) === appid ? m[2] : undefined;
 }
 
+/** ヘッダー画像（header_image）の、apps/{appid}/ より後ろ（クエリを除く）。Steam は画像ごとに置き場所のハッシュが違うので、検索のカプセルからは作れない */
+export function headerPathOf(url: string | undefined, appid: number): string | undefined {
+  const m = url?.match(/^https:\/\/[a-z0-9.-]+\.steamstatic\.com\/store_item_assets\/steam\/apps\/(\d+)\/((?:[0-9a-f]{20,64}\/)?header(?:_[a-z]+)?\.jpg)(\?|$)/);
+  return m && Number(m[1]) === appid ? m[2] : undefined;
+}
+
 interface AppData {
+  header_image?: string;
   short_description?: string; supported_languages?: string; developers?: string[];
   categories?: { id: number; description?: string }[]; screenshots?: { path_thumbnail?: string }[]; movies?: unknown[];
 }
@@ -99,6 +106,8 @@ export function parseDetail(reply: unknown, appid: number, day: number): GameDet
   if (d.movies?.length) out.mv = 1;
   const dev = plain(d.developers?.[0] ?? '').slice(0, 60);
   if (dev) out.dev = dev;
+  // 読めない形のときは '-'（取り直しを繰り返さない印。画面では使わない）
+  out.h = headerPathOf(d.header_image, appid) ?? '-';
   return out;
 }
 
@@ -159,7 +168,9 @@ export async function refreshDetails(o: RefreshOpts): Promise<{ shown: number; h
   let store: DetailStore = { v: 1, items: {} };
   try { const p = o.current ? JSON.parse(o.current) as DetailStore : null; if (p?.items) store = p; } catch { /* 壊れていれば作り直す */ }
   const shown = shownAppids(o.tiersJson);
-  const due = dueAppids(shown, store, day);
+  // 表紙の置き場所（h）をまだ持たない物も、古い物の後に 1 回ずつ取り直す（h が付けば次からは対象外）
+  const noHeader = shown.filter((id) => { const g = store.items[id]; return g && !g.x && g.h === undefined; });
+  const due = [...new Set([...dueAppids(shown, store, day), ...noHeader])];
   let fetched = 0, missing = 0, failed = 0;
   let stopped: string | undefined;
   for (const id of due.slice(0, o.perRun)) {

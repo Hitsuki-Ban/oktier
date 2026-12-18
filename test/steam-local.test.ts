@@ -72,3 +72,15 @@ describe('ゲーム版の英中の名前・説明', () => {
     }
   });
 });
+
+describe('表紙の置き場所', () => {
+  it('header_image から apps/{appid}/ より後ろを取る', async () => {
+    const { headerPathOf, parseDetail } = await import('../src/domains/steam/details');
+    const hash = 'a'.repeat(40);
+    expect(headerPathOf(`https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/70/header.jpg?t=1`, 70)).toBe('header.jpg');
+    expect(headerPathOf(`https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1637320/${hash}/header_japanese.jpg?t=1`, 1637320)).toBe(`${hash}/header_japanese.jpg`);
+    expect(headerPathOf(`https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/71/header.jpg`, 70)).toBeUndefined();
+    expect(headerPathOf(`https://evil.example.com/store_item_assets/steam/apps/70/header.jpg`, 70)).toBeUndefined();
+    expect(parseDetail({ 70: { success: true, data: { header_image: 'x' } } }, 70, 1).h).toBe('-');
+  });
+});
