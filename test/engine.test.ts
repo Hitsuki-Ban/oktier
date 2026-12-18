@@ -37,6 +37,17 @@ describe('別ドメインの例：ゲームセール（評価は「好評率 %�
     expect(out.items[0].c.sh.map((s: { at?: number }) => s.at)).toEqual([1_700_000_000, undefined]);   // 価格のもとのデータの時刻
   });
 
+  it('取り直した時刻（lr）は refreshTime のときだけ一覧に載る（ゲーム版の「○時間前に確認」用。本体の一覧は変わらない）', () => {
+    const m = computeMetrics({ hist: [...hist, [today, 3490]], today, now: 3490, nowBody: 3490, rating: 93, reviews: 20000, windows: w }, cfg);
+    const card = makeCard({ id: 1, key: 'game-1', title: 'テストゲーム', rootGenre: 'RPG', firstSeen: 0, now: today * 86400, reviews: 20000, rating: 93, sellers: [store('steam', 'Steam', 3490)], hist, m });
+    const row: BuildRow = { id: 1, genre: 'RPG', metrics: JSON.stringify(m), card: JSON.stringify(card), ai: null, ser: 'old', reviews: 20000, votes: 0, lr: 1_800_000_123 };
+    expect(JSON.parse(buildTiers([row], null, 0, { scoring: cfg, refreshTime: true })).items[0].lr).toBe(1_800_000_123);
+    const plain = buildTiers([row], null, 0, { scoring: cfg });
+    expect(JSON.parse(plain).items[0].lr).toBeUndefined();
+    expect(plain).toBe(buildTiers([{ ...row, lr: undefined }], null, 0, { scoring: cfg }));   // 本体（refreshTime なし）は lr があっても一字も変わらない
+    expect(JSON.parse(buildTiers([{ ...row, lr: 0 }], null, 0, { scoring: cfg, refreshTime: true })).items[0].lr).toBeUndefined();
+  });
+
   it('セール名の付け方はドメインが渡す', () => {
     const now = 1_800_000_000;
     const evs = detectFromPeriods([{ origin: 'store-a', start: now - 86400, end: now + 5 * 86400, n: 40 }], now, (o) => `${o} のウィンターセール`);
