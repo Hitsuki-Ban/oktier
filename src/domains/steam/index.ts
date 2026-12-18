@@ -326,7 +326,8 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
         rating: pct,
         reviews: n ?? 0,
         title,
-        image: headerOf(appid, r?.img),
+        // 検索に出ず個別 API で取った回（r が無い）は画像を返さない（前の画像を保つ。毎回書き直さない）
+        image: r ? headerOf(appid, r.img) : undefined,
         rootGenre: 'ゲーム',
         released: releasedAt(r?.released),
         game: { tags: r?.tags, reviewWord: r?.reviewDesc, trust },
