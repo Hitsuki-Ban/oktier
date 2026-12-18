@@ -340,7 +340,7 @@ export const UI_JA = {
   'cc.US': '米国（ドル）',
   'cc.CN': '中国（人民元）',
   'cap.under': '〜{price}',
-  'rg.none': 'この国では販売なし',
+  'rg.none': '販売地域制限',
   'rg.free': '値段なし',
   'rg.wait': '値段を確認中',
   'rg.nodisc': 'この国では割引なし',
