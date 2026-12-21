@@ -552,6 +552,10 @@ html[data-site="games"] .rcp,html[data-site="games"] .pw>.ck,html[data-site="gam
 /* ゲーム版：カードの一言（遊んだ人の声）。値段の理由より目立たせ、3 行まで（狭いカードは 2 行） */
 html[data-site="games"] .w.gw{color:var(--ink);font-weight:800;font-size:14px;line-height:1.45;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;line-break:strict;word-break:auto-phrase}
 @container (max-width:200px){html[data-site="games"] .w.gw{font-size:13px}}
+/* コントローラー対応のアイコン（一部対応は薄く） */
+html[data-site="games"] .gb .pad{display:inline-flex;align-items:center;padding:0 5px;height:19px;box-sizing:border-box}
+html[data-site="games"] .gb .pad svg{display:block}
+html[data-site="games"] .gb .pad.part{opacity:.55}
 /* 一言の無いゲームはストアの説明を同じ場所に（少し細く・2 行まで）。注意の札はその下に小さく 1 行 */
 html[data-site="games"] .w.gw.gds{font-weight:700;-webkit-line-clamp:2;line-clamp:2}
 html[data-site="games"] .gwn{margin:2px 0 0;font-size:11px;font-weight:700;line-height:1.45;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

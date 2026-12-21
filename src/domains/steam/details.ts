@@ -9,9 +9,10 @@ const STORE = 'https://store.steampowered.com';
 /**
  * 1 本分。d = 一言説明、ja = 日本語（0 なし・1 字幕や画面・2 音声も）、m = 遊び方のコード、
  * ss = 画面写真のファイル名（.600x338.jpg の前まで）、mv = 予告編あり、dev = 開発元、at = 取った日（日本時間の日番号）、
+ * pad = コントローラー（0 なし・1 一部対応・2 完全対応。Steam のカテゴリ 18・28）、
  * x = Steam がデータを返さなかった（無料化・地域で売っていないなど。表示はしない）
  */
-export interface GameDetail { d?: string; ja?: 0 | 1 | 2; m?: string[]; ss?: string[]; mv?: 1; dev?: string; h?: string; at: number; x?: 1 }
+export interface GameDetail { d?: string; ja?: 0 | 1 | 2; m?: string[]; ss?: string[]; mv?: 1; dev?: string; h?: string; pad?: 0 | 1 | 2; at: number; x?: 1 }
 export interface DetailStore { v: 1; items: Record<string, GameDetail> }
 
 /** 取り直す間（日）。返らなかった品（x）は早めに取り直す */
@@ -60,6 +61,12 @@ export function levelOf(langs: string | undefined, word: string): 0 | 1 | 2 {
 /** supported_languages（日本語のページでは「日本語<strong>*</strong>」が音声つき）から日本語の対応 */
 export const japaneseOf = (langs: string | undefined) => levelOf(langs, '日本語');
 
+/** Steam のカテゴリからコントローラーの対応（28 完全対応 → 2、18 一部対応 → 1、無ければ 0） */
+export function padOf(cats: { id: number }[] | undefined): 0 | 1 | 2 {
+  const ids = new Set((cats ?? []).map((c) => c.id));
+  return ids.has(28) ? 2 : ids.has(18) ? 1 : 0;
+}
+
 export function modesOf(cats: { id: number }[] | undefined): string[] {
   const set = new Set<string>();
   for (const { id } of cats ?? []) {
@@ -101,6 +108,7 @@ export function parseDetail(reply: unknown, appid: number, day: number): GameDet
   out.ja = japaneseOf(d.supported_languages);
   const m = modesOf(d.categories);
   if (m.length) out.m = m;
+  out.pad = padOf(d.categories);
   const ss = (d.screenshots ?? []).map((s) => shotOf(s.path_thumbnail, appid)).filter((x): x is string => !!x).slice(0, 4);
   if (ss.length) out.ss = ss;
   if (d.movies?.length) out.mv = 1;
@@ -170,7 +178,9 @@ export async function refreshDetails(o: RefreshOpts): Promise<{ shown: number; h
   const shown = shownAppids(o.tiersJson);
   // 表紙の置き場所（h）をまだ持たない物も、古い物の後に 1 回ずつ取り直す（h が付けば次からは対象外）
   const noHeader = shown.filter((id) => { const g = store.items[id]; return g && !g.x && g.h === undefined; });
-  const due = [...new Set([...dueAppids(shown, store, day), ...noHeader])];
+  // コントローラーの対応（pad）をまだ持たない物も同じく 1 回ずつ（12/21 に足した。全部に付けば対象外）
+  const noPad = shown.filter((id) => { const g = store.items[id]; return g && !g.x && g.pad === undefined; });
+  const due = [...new Set([...dueAppids(shown, store, day), ...noHeader, ...noPad])];
   let fetched = 0, missing = 0, failed = 0;
   let stopped: string | undefined;
   for (const id of due.slice(0, o.perRun)) {

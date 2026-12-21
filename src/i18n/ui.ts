@@ -181,6 +181,8 @@ export const UI_JA = {
   'gf.trust_tip': '好評80%以上で、レビューの付き方に気になる点が無いもの',
   'gf.clear': '条件をすべて外す',
   'gf.tag_tip': '「{name}」で絞り込む',
+  'game.pad2': 'コントローラー対応',
+  'game.pad1': 'コントローラー一部対応',
   'gf.show': '{n}件を見る',
   'gf.title': '条件で絞り込む',
   'cap.500': '〜500円',

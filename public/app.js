@@ -506,8 +506,11 @@ function gdBadges(c) {
   const known = LANG === DEFAULT_LOCALE || c.gl;
   const lv = langLv(c);
   const ja = known && !(LANG === 'en' && lv === 1) ? `<span class="ja${lv ? '' : ' no'}">${esc(t(JA_LABEL[lv]))}</span>` : '';
-  return ja + (g.m ?? []).map((m) => `<span>${esc(t(`game.m_${m}`))}</span>`).join('');
+  return ja + padBadge(g.pad) + (g.m ?? []).map((m) => `<span>${esc(t(`game.m_${m}`))}</span>`).join('');
 }
+// コントローラーの対応（Steam のカテゴリ。2 完全・1 一部）。アイコン 1 つで、言葉は title と読み上げに
+const PAD_SVG = '<svg width="16" height="12" viewBox="0 0 24 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2h12a5 5 0 0 1 5 5.6l-.9 6.2a2.8 2.8 0 0 1-5 1.2L14.5 12h-5L6.9 15a2.8 2.8 0 0 1-5-1.2L1 7.6A5 5 0 0 1 6 2z"/><path d="M7 6v4M5 8h4"/><circle cx="16" cy="7" r=".6" fill="currentColor"/><circle cx="18" cy="9.5" r=".6" fill="currentColor"/></svg>';
+const padBadge = (pad) => (pad ? `<span class="pad${pad === 1 ? ' part' : ''}" role="img" title="${esc(t(`game.pad${pad}`))}" aria-label="${esc(t(`game.pad${pad}`))}">${PAD_SVG}</span>` : '');
 // 一言説明。Steam は日本語の無いゲームでは英語で返す。日本語の画面ではどちらも出し、英語の画面では英語だけ出す
 // （中国語の画面は日本語の説明も漢字で大まかに読めるので出す）
 const descOf = (c) => {
