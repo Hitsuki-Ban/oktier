@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EPIC_URL, normTitle, parseEpic, refreshEpic, steamMatch, steamSearchUrl, tiersTitles, type EpicStore } from '../src/domains/steam/epic';
+import { EPIC_URL, normTitle, parseEpic, refreshEpic, steamMatch, steamSearchUrl, tiersTitles, wideImageOf, type EpicStore } from '../src/domains/steam/epic';
 
 // 2026-12-18 に読んだ返事の形（ホリデーセールの日替わり：今無料 1 本・次は謎のゲーム・終わった物 1 本）
 const T = (iso: string) => Math.floor(Date.parse(iso) / 1000);
@@ -71,5 +71,20 @@ describe('Epic の無料配布', () => {
     expect(r2).toMatchObject({ searched: 0, wrote: false });
     expect(calls).toEqual([EPIC_URL]);
     expect(puts.length).toBe(1);
+  });
+  it('バナーの材料：横長の画像（Epic の置き場だけ・縮めて読む）、紹介、販売元。謎のゲームは出さない', () => {
+    const r = parseEpic({ data: { Catalog: { searchStore: { elements: [
+      EL({ title: 'Graveyard Keeper', productSlug: 'graveyard-keeper', description: '中世の<b>墓守</b>として\n墓地を切り盛り', seller: { name: 'tinyBuild' },
+        keyImages: [{ type: 'Thumbnail', url: 'https://cdn1.epicgames.com/a/thumb.jpg' }, { type: 'OfferImageWide', url: 'https://cdn1.epicgames.com/a/wide.jpg?x=1' }],
+        promotions: { promotionalOffers: free('2026-12-17T16:00:00.000Z', '2026-12-18T16:00:00.000Z') } }),
+      EL({ title: 'Mystery Game 4', productSlug: '[]', description: 'Mystery Game 4', keyImages: [{ type: 'OfferImageWide', url: 'https://cdn1.epicgames.com/m.jpg' }],
+        promotions: { promotionalOffers: [], upcomingPromotionalOffers: free('2026-12-18T16:00:00.000Z', '2026-12-19T16:00:00.000Z') } })
+    ] } } } }, NOW);
+    expect(r.now[0]).toMatchObject({ t: 'Graveyard Keeper', d: '中世の 墓守 として 墓地を切り盛り', dev: 'tinyBuild' });
+    expect(r.now[0].img).toBe('https://cdn1.epicgames.com/a/wide.jpg?h=360&w=640&resize=1&quality=medium');
+    expect(r.next[0]).toEqual({ t: 'Mystery Game 4', my: 1, s: T('2026-12-18T16:00:00Z'), e: T('2026-12-19T16:00:00Z') });
+    expect(wideImageOf([{ type: 'OfferImageWide', url: 'https://evil.example.com/x.jpg' }])).toBeUndefined();
+    expect(wideImageOf([{ type: 'OfferImageWide', url: 'http://cdn1.epicgames.com/x.jpg' }])).toBeUndefined();
+    expect(wideImageOf([{ type: 'Thumbnail', url: 'https://cdn1.epicgames.com/x.jpg' }])).toBeUndefined();
   });
 });

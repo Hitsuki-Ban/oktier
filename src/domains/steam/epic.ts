@@ -9,8 +9,11 @@ export const EPIC_URL = 'https://store-site-backend-static.ak.epicgames.com/free
 export const EPIC_PAGE = 'https://store.epicgames.com/ja/p/';
 const STEAM_SEARCH = 'https://store.steampowered.com/api/storesearch/';
 
-/** 1 本分。t = 名前、p = ストアのページの名前（/p/ の後。無ければリンクしない）、s・e = 無料の期間（Unix 秒）、my = 中身が伏せられた「謎のゲーム」、sa = 同じゲームの Steam appid */
-export interface EpicItem { t: string; p?: string; s: number; e: number; my?: 1; sa?: number }
+/**
+ * 1 本分。t = 名前、p = ストアのページの名前（/p/ の後。無ければリンクしない）、s・e = 無料の期間（Unix 秒）、my = 中身が伏せられた「謎のゲーム」、sa = 同じゲームの Steam appid、
+ * img = 横長のキービジュアル（Epic の画像置き場の https だけ）、d = ストアの短い紹介、dev = 販売元
+ */
+export interface EpicItem { t: string; p?: string; s: number; e: number; my?: 1; sa?: number; img?: string; d?: string; dev?: string }
 /** now = 今無料、next = 次に無料。sm = Steam の名前合わせの覚え（揃えた名前 → appid。0 は無かった） */
 export interface EpicStore { v: 1; now: EpicItem[]; next: EpicItem[]; sm?: Record<string, number> }
 
@@ -24,6 +27,9 @@ interface Elem {
   offerMappings?: { pageSlug?: string; pageType?: string }[] | null;
   catalogNs?: { mappings?: { pageSlug?: string; pageType?: string }[] | null };
   price?: { totalPrice?: { discountPrice?: number; originalPrice?: number } };
+  description?: string;
+  keyImages?: { type?: string; url?: string }[] | null;
+  seller?: { name?: string } | null;
   promotions?: { promotionalOffers?: Promo; upcomingPromotionalOffers?: Promo } | null;
 }
 
@@ -35,6 +41,27 @@ function slugOf(x: Elem): string | undefined {
   const home = maps.find((m) => m.pageType === 'productHome' && okSlug(m.pageSlug));
   return okSlug(home?.pageSlug) ?? okSlug(x.productSlug?.replace(/\/home$/, '')) ?? okSlug(maps.find((m) => okSlug(m.pageSlug))?.pageSlug);
 }
+/** キービジュアルは横長の物から（帯に使う）。Epic の画像置き場（*.epicgames.com・*.unrealengine.com）の https だけ。大きすぎるので縮めて読む */
+const WIDE = ['OfferImageWide', 'DieselStoreFrontWide', 'featuredMedia', 'DieselGameBoxWide'];
+export function wideImageOf(imgs: Elem['keyImages']): string | undefined {
+  for (const type of WIDE) {
+    const u = (imgs ?? []).find((k) => k.type === type)?.url;
+    if (!u) continue;
+    let url: URL;
+    try { url = new URL(u); } catch { continue; }
+    if (url.protocol !== 'https:' || !/(^|\.)(epicgames|unrealengine)\.com$/.test(url.hostname) || /["'<>\s]/.test(u)) continue;
+    url.search = '';
+    url.searchParams.set('h', '360'); url.searchParams.set('w', '640'); url.searchParams.set('resize', '1'); url.searchParams.set('quality', 'medium');
+    return url.toString();
+  }
+  return undefined;
+}
+/** 紹介・販売元は 1 行の文字だけにして短く切る（タグや改行は外す） */
+const line = (s: string | undefined, max: number) => {
+  const t = String(s ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  return [...t].length > max ? [...t].slice(0, max - 1).join('') + '…' : t;
+};
+
 /** 「謎のゲーム」（ホリデーセールの日替わりなど、始まるまで名前が伏せられている物） */
 export const mysteryOf = (title: string, slug: string | undefined) => /mystery game/i.test(title) || (!slug && /^(?:\?|？)+$/.test(title.trim()));
 
@@ -60,7 +87,11 @@ export function parseEpic(json: unknown, nowSec: number): { now: EpicItem[]; nex
     if (!t) continue;
     const p = slugOf(x);
     const my = mysteryOf(t, p);
-    const base = { t, ...(p && !my ? { p } : {}), ...(my ? { my: 1 as const } : {}) };
+    // 謎のゲームは、名前・画像・紹介も伏せてある（出さない）
+    const img = my ? undefined : wideImageOf(x.keyImages);
+    const d = my ? '' : line(x.description, 120);
+    const dev = my ? '' : line(x.seller?.name, 60);
+    const base = { t, ...(p && !my ? { p } : {}), ...(my ? { my: 1 as const } : {}), ...(img ? { img } : {}), ...(d && d !== t ? { d } : {}), ...(dev ? { dev } : {}) };
     for (const sp of freeSpans(x.promotions?.promotionalOffers ?? undefined)) {
       // 期間中でも、今の値段が 0 円でない物（地域で売っていないなど）は出さない
       if (sp.s <= nowSec && nowSec < sp.e && (x.price?.totalPrice?.discountPrice ?? 0) === 0 && !seen.has(`n${t}`)) { seen.add(`n${t}`); now.push({ ...base, ...sp }); }
