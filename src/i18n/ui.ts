@@ -180,6 +180,7 @@ export const UI_JA = {
   'gf.trust': '信頼できる高評価だけ',
   'gf.trust_tip': '好評80%以上で、レビューの付き方に気になる点が無いもの',
   'gf.clear': '条件をすべて外す',
+  'gf.tag_tip': '「{name}」で絞り込む',
   'gf.show': '{n}件を見る',
   'gf.title': '条件で絞り込む',
   'cap.500': '〜500円',
