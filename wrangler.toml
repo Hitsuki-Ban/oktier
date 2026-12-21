@@ -111,9 +111,9 @@ crons = []
 directory = "./public"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-# HTML（noindex と名前の差し替え）・robots.txt・API だけ Worker を通す。css・js・画像は Worker を起動しない
+# HTML（noindex と名前の差し替え）・robots.txt・sitemap.xml・API だけ Worker を通す。css・js・画像は Worker を起動しない
 # （Workers の無料枠 10 万リクエスト/日はアカウント全体で買いアリと共有）
-run_worker_first = ["/", "/index.html", "/robots.txt", "/api/*"]
+run_worker_first = ["/", "/index.html", "/robots.txt", "/sitemap.xml", "/api/*"]
 
 [[env.games.d1_databases]]
 binding = "DB"
@@ -132,7 +132,8 @@ D1_READS_PER_DAY = "1000000"
 SITE_NAME = "買いアリRANKING ゲーム版"
 SITE_URL = "https://gamesale.hitsuki.space"
 DOMAIN = "steam"
-NOINDEX = "1"
+# 検索エンジンに載せる（12/21 Hitsuki さんの OK）。"1" に戻すと X-Robots-Tag: noindex と robots.txt の Disallow で隠す
+NOINDEX = "0"
 CRAWL_IN_WORKER = "false"
 # 候補にする本数（レビュー数の多い順）・レビュー数の下限
 STEAM_MAX_GAMES = "3000"
