@@ -134,6 +134,8 @@ export const UI_JA = {
   'game.voice': '遊んだ人の声',
   // サイトの名前（ゲーム版の <title>。Worker の SITE_NAME と同じ。英中の画面は app.js が差し替える）
   'game.site': '買いアリRANKING ゲーム版',
+  // 検索結果・SNS に出る説明（Worker の finish() が HTML に入れ、app.js が言語に合わせて差し替える）
+  'game.desc': 'Steam のセールで本当に買いのゲームだけを Tier で。割引の大きさだけでなく、評価・レビューの信頼性・面白さの一言で選べます。',
   // フッター（Worker が書き、app.js が訳す）
   'game.foot1': 'Steam のデータを使った非公式のまとめです。',
   'game.foot2': '価格・割引・評価は更新時点のもの。買う前に Steam のストアで確かめてください。',
