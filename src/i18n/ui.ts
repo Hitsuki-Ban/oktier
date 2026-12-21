@@ -185,6 +185,7 @@ export const UI_JA = {
   'gf.tag_tip': '「{name}」で絞り込む',
   'game.pad2': 'コントローラー対応',
   'game.pad1': 'コントローラー一部対応',
+  'epic.get': 'Epic で受け取る',
   'game.pt': '{n}時間',
   'game.pt_lt1': '1時間未満',
   'game.pt_tip': 'レビューした人の遊んだ時間（中央値・{n}人）',

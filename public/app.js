@@ -1289,7 +1289,7 @@ async function loadEpic() {
   try { const r = await fetch('/api/epic'); if (!r.ok) return; st.epic = await r.json(); } catch { return; }
   renderEpic();
 }
-function renderEpic() {
+async function renderEpic() {
   const d = st.epic;
   if (!d) return;
   const now = Date.now() / 1000;
@@ -1300,20 +1300,53 @@ function renderEpic() {
   let el = $('#epic');
   if (!cur.length && !nxt.length) { if (el) el.hidden = true; return; }
   if (!el) { el = document.createElement('aside'); el.id = 'epic'; el.className = 'epic'; el.setAttribute('aria-label', t('epic.label')); $('#cbar').before(el); }
+  // Steam にもあるゲームは、遊んだ人の声（一言）とタグを借りる（無ければ Epic の紹介）
+  const gd = await getGdetail();
+  const LK = LANG === 'en' ? 'en' : LANG.startsWith('zh') ? 'zh' : 'ja';
   const at = (s) => date(s * 1000, LANG, { month: 'numeric', day: 'numeric', weekday: 'short', hour: 'numeric', minute: '2-digit' });
   const nm = (x) => (x.my ? t('epic.mystery') : esc(x.t));
   const href = (x) => (x.p && !x.my ? EPIC_P + esc(x.p) : EPIC_FREE);
-  const tierOf = (id) => (st.data?.items ?? []).find((it) => appidOf(it.c) === id)?.t;
+  const itemOf = (id) => (st.data?.items ?? []).find((it) => appidOf(it.c) === id);
   const steam = (x) => {
     if (!x.sa) return '';
-    const tr = tierOf(x.sa);
+    const tr = itemOf(x.sa)?.t;
     const txt = tr && 'SABC'.includes(tr) ? t('epic.steam_tier', { t: tr }) : t('epic.steam');
     return `<a class="es" href="${STEAM_APP(Number(x.sa))}" target="_blank" rel="noopener">${txt}</a>`;
   };
-  const row = (x) => `<li><a class="et" href="${href(x)}" target="_blank" rel="noopener" aria-label="${esc(t('epic.go', { name: x.my ? t('epic.mystery') : x.t }))}">${nm(x)}</a>`
-    + `<span class="eu">${x.my ? t('epic.mystery_now') + t('dtl.sep') : ''}${t('epic.until', { at: at(x.e) })}</span>${steam(x)}</li>`;
+  // 紹介：Steam の一言（画面の言語）→ Epic の紹介（日本語。英語の画面では日本語の文は出さない）
+  const blurb = (x) => {
+    const w = x.sa ? gd?.w?.[x.sa] : null;
+    const word = w && !w.x ? w[LK] : '';
+    if (word) return word;
+    const sd = x.st?.[LK]?.d ?? (LK === 'ja' ? '' : x.st?.en?.d);
+    if (typeof sd === 'string' && sd) return sd;
+    const dd = typeof x.d === 'string' ? x.d : '';
+    return LANG === 'en' && /[\u3040-\u30ff\u4e00-\u9fff]/.test(dd) ? '' : dd;
+  };
+  // 画像：Epic の横長のキービジュアル → Steam の一覧にあればその表紙
+  const imgOf = (x) => (typeof x.img === 'string' && /^https:\/\/[a-z0-9.-]+\.(epicgames|unrealengine)\.com\//.test(x.img) ? x.img : itemOf(x.sa)?.c?.img || '');
+  const tagsOfEpic = (x) => {
+    const it = x.sa ? itemOf(x.sa) : null;
+    if (it) return tagsOf(it.c);
+    const g = x.st?.[LK]?.g ?? x.st?.en?.g;
+    return Array.isArray(g) ? g.filter((n) => typeof n === 'string').slice(0, 3).map((n) => [n, n]) : [];
+  };
+  const devOf = (x) => (typeof x.st?.dev === 'string' && x.st.dev) || x.dev || '';
+  const banner = (x) => {
+    const img = x.my ? '' : imgOf(x);
+    const text = x.my ? t('epic.mystery_now') : blurb(x);
+    const tags = x.my ? [] : tagsOfEpic(x);
+    const go = esc(t('epic.go', { name: x.my ? t('epic.mystery') : x.t }));
+    return `<div class="eb${img ? '' : ' noimg'}">`
+      + (img ? `<a class="ei" href="${href(x)}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true"><img src="${esc(img)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></a>` : '')
+      + `<div class="ex"><a class="et" href="${href(x)}" target="_blank" rel="noopener" aria-label="${go}">${nm(x)}</a>`
+      + (text ? `<p class="ed">${esc(text)}</p>` : '')
+      + (tags.length ? `<p class="gt">${tags.map(([, n]) => `<span>${esc(n)}</span>`).join('')}</p>` : '')
+      + `<p class="em"><span class="eu">${t('epic.until', { at: at(x.e) })}</span>${devOf(x) ? `<span class="edv">${esc(t('game.dev', { dev: devOf(x) }))}</span>` : ''}${steam(x)}</p>`
+      + `<a class="eg" href="${href(x)}" target="_blank" rel="noopener">${esc(t('epic.get'))}</a></div></div>`;
+  };
   el.innerHTML = `<p class="eh"><b>${cur.length ? t('epic.title') : t('epic.soon')}</b></p>`
-    + (cur.length ? `<ul>${cur.map(row).join('')}</ul>` : '')
+    + (cur.length ? `<div class="ebs">${cur.map(banner).join('')}</div>` : '')
     + (nxt.length ? `<p class="en">${t('epic.next', { at: at(nxt[0].s), names: nxt.map((x) => (x.p && !x.my ? `<a href="${href(x)}" target="_blank" rel="noopener">${nm(x)}</a>` : nm(x))).join(t('dtl.sep')) })}</p>` : '');
   el.hidden = false;
 }
