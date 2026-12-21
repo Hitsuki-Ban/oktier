@@ -5,14 +5,16 @@
 
 export const GD_KEY = 'gdetail';
 const STORE = 'https://store.steampowered.com';
+const API = 'https://api.steampowered.com';
 
 /**
  * 1 本分。d = 一言説明、ja = 日本語（0 なし・1 字幕や画面・2 音声も）、m = 遊び方のコード、
  * ss = 画面写真のファイル名（.600x338.jpg の前まで）、mv = 予告編あり、dev = 開発元、at = 取った日（日本時間の日番号）、
  * pad = コントローラー（0 なし・1 一部対応・2 完全対応。Steam のカテゴリ 18・28）、
+ * pt = レビューした人の遊んだ時間の中央値（時間。-1 は人数が足りず出さない）、ptn = その人数、
  * x = Steam がデータを返さなかった（無料化・地域で売っていないなど。表示はしない）
  */
-export interface GameDetail { d?: string; ja?: 0 | 1 | 2; m?: string[]; ss?: string[]; mv?: 1; dev?: string; h?: string; pad?: 0 | 1 | 2; at: number; x?: 1 }
+export interface GameDetail { d?: string; ja?: 0 | 1 | 2; m?: string[]; ss?: string[]; mv?: 1; dev?: string; h?: string; pad?: 0 | 1 | 2; pt?: number; ptn?: number; at: number; x?: 1 }
 export interface DetailStore { v: 1; items: Record<string, GameDetail> }
 
 /** 取り直す間（日）。返らなかった品（x）は早めに取り直す */
@@ -60,6 +62,28 @@ export function levelOf(langs: string | undefined, word: string): 0 | 1 | 2 {
 }
 /** supported_languages（日本語のページでは「日本語<strong>*</strong>」が音声つき）から日本語の対応 */
 export const japaneseOf = (langs: string | undefined) => levelOf(langs, '日本語');
+
+/**
+ * レビューした人の遊んだ時間（Steam 公式 IUserReviewsService/GetAppReviews、キー不要）。
+ * 新しい順に 100 件（Steam で買った人・全言語）。author.playtime_forever（分）の中央値を時間で。
+ * 「参考になった」順は長く遊んだ人に寄るので、新しい順を使う
+ */
+export const playtimeUrl = (appid: number) =>
+  `${API}/IUserReviewsService/GetAppReviews/v1/?${new URLSearchParams({
+    input_json: JSON.stringify({ appid, filter: 1, purchase_type: 0, num_per_page: 100, day_range: 0, languages: ['all'], display_language: 'japanese' })
+  })}`;
+/** 中央値を出す最少の人数（少ないと 1 人の極端な値で大きく動く） */
+export const PT_MIN = 20;
+/** 返事から、遊んだ時間の中央値（時間）と人数。0 分（返金・すぐやめた）は数えない。人数が足りなければ pt = -1 */
+export function parsePlaytime(reply: unknown): { pt: number; ptn: number } {
+  const r = reply as { response?: { reviews?: { author?: { playtime_forever?: unknown } }[] } } | null;
+  const mins = (r?.response?.reviews ?? []).map((x) => Number(x.author?.playtime_forever)).filter((m) => Number.isFinite(m) && m > 0).sort((a, b) => a - b);
+  if (mins.length < PT_MIN) return { pt: -1, ptn: mins.length };
+  const mid = mins.length / 2;
+  const med = mins.length % 2 ? mins[Math.floor(mid)] : (mins[mid - 1] + mins[mid]) / 2;
+  const h = med / 60;
+  return { pt: h < 10 ? Math.round(h * 10) / 10 : Math.round(h), ptn: mins.length };
+}
 
 /** Steam のカテゴリからコントローラーの対応（28 完全対応 → 2、18 一部対応 → 1、無ければ 0） */
 export function padOf(cats: { id: number }[] | undefined): 0 | 1 | 2 {
@@ -180,7 +204,9 @@ export async function refreshDetails(o: RefreshOpts): Promise<{ shown: number; h
   const noHeader = shown.filter((id) => { const g = store.items[id]; return g && !g.x && g.h === undefined; });
   // コントローラーの対応（pad）をまだ持たない物も同じく 1 回ずつ（12/21 に足した。全部に付けば対象外）
   const noPad = shown.filter((id) => { const g = store.items[id]; return g && !g.x && g.pad === undefined; });
-  const due = [...new Set([...dueAppids(shown, store, day), ...noHeader, ...noPad])];
+  // 遊んだ時間（pt）をまだ持たない物も同じく 1 回ずつ（12/21 に足した）
+  const noPt = shown.filter((id) => { const g = store.items[id]; return g && !g.x && g.pt === undefined; });
+  const due = [...new Set([...dueAppids(shown, store, day), ...noHeader, ...noPad, ...noPt])];
   let fetched = 0, missing = 0, failed = 0;
   let stopped: string | undefined;
   for (const id of due.slice(0, o.perRun)) {
@@ -188,6 +214,8 @@ export async function refreshDetails(o: RefreshOpts): Promise<{ shown: number; h
     if (fetched + failed) await wait(o.gapMs);
     try {
       const g = parseDetail(await o.fetchJson(detailUrl(id)), id, day);
+      // 遊んだ時間：説明と同じ間隔で取り直す（返らない品は取らない）
+      if (!g.x) { await wait(o.gapMs); Object.assign(g, parsePlaytime(await o.fetchJson(playtimeUrl(id)))); }
       store.items[id] = g;
       fetched++;
       if (g.x) missing++;

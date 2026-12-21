@@ -491,11 +491,19 @@ function gameLine(c) {
   const rd = LANG === DEFAULT_LOCALE ? c.rd : rk ? t(rk) : '';
   const r = c.r ? (rd ? t('game.reviews_w', { w: rd, r: Math.round(c.r), n: num(c.rc, LANG) }) : t('game.reviews', { r: Math.round(c.r), n: num(c.rc, LANG) })) : '';
   const rv = r ? (doubt ? `<span class="dbt" title="${esc(t('game.trust_tip'))}">${esc(r)}<b aria-hidden="true">${t('game.doubt')}</b></span>` : esc(r)) : '';
-  const parts = [rv, y ? esc(t('game.year', { y })) : ''].filter(Boolean).join(t('dtl.sep'));
+  const parts = [rv, y ? esc(t('game.year', { y })) : '', ptHtml(c)].filter(Boolean).join(t('dtl.sep'));
   const tags = tagsOf(c);
   // ストアの説明は、一言が無いときにカードの上（cardWord）に出すので、ここには出さない（カードの形を Tier でそろえる）
   const badges = gdBadges(c);
   return `${parts ? `<p class="gv">${parts}</p>` : ''}${badges ? `<p class="gb">${badges}</p>` : ''}${tags.length ? `<p class="gt">${tags.map(([id, x]) => { const on = st.gf.tg.has(id); return `<button type="button" class="gtag" data-gf="tg:${id}" aria-pressed="${on}" title="${esc(t(on ? 'empty.remove' : 'gf.tag_tip', { name: x }))}">${esc(x)}</button>`; }).join('')}</p>` : ''}`;
+}
+// レビューした人の遊んだ時間（中央値。Steam のレビュー 100 件から。/api/gdetail の pt・ptn）。人数が足りない物（-1）は出さない
+const CLOCK_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+function ptHtml(c) {
+  const pt = c.gd?.pt;
+  if (!(pt >= 0)) return '';
+  const label = pt < 1 ? t('game.pt_lt1') : t('game.pt', { n: num(pt, LANG) });
+  return `<span class="gpt" title="${esc(t('game.pt_tip', { n: num(c.gd.ptn ?? 0, LANG) }))}">${CLOCK_SVG}${esc(label)}</span>`;
 }
 // ゲーム版：ゲームの中身（Steam のストアから。/api/gdetail）。画面の言語の対応（langLv）と遊び方。
 // 英語の画面では、英語の字幕・画面はほぼどのゲームにもあるので、無いときと音声つきのときだけ出す
