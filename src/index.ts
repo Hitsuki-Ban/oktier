@@ -7,6 +7,7 @@ import { crawlInWorker, type Env } from './env';
 import type { Job } from './jobs';
 import { buildAndStore, detect, detectSale, MODE_KEY, MODE_OVERRIDE_KEY, recapKeyOf, runJob, scheduleCrawl, servedFinal, siteInfoOf, withSite } from './pipeline';
 import { resolve as resolveLocale, DEFAULT_LOCALE } from './i18n/locale';
+import { UI_JA } from './i18n/ui';
 import { i18nKey } from './i18n/translate';
 import { GD_KEY } from './domains/steam/details';
 import { GLOC_KEY, isLocalLang, pickLang } from './domains/steam/local';
@@ -193,7 +194,22 @@ const GAMES_FOOT = '<p data-i18n="game.foot1">Steam のデータを使った非�
 /** ゲーム版の値段の国の初期値：訪問者の国（Cloudflare の判定）が日本・米国・中国ならその国、それ以外は米国 */
 export const regionOf = (country: string | null | undefined): 'JP' | 'US' | 'CN' => (country === 'JP' || country === 'CN' ? country : 'US');
 
-export function finish(res: Response, env: Pick<Env, 'SITE_NAME' | 'NOINDEX' | 'DOMAIN'>, country?: string | null): Response {
+/** ゲーム版の robots.txt（検索に載せるとき）：全部を許し、sitemap の場所を書く */
+export const gamesRobots = (site: string) => `User-agent: *\nAllow: /\nSitemap: ${site.replace(/\/$/, '')}/sitemap.xml\n`;
+
+/** ゲーム版の sitemap.xml：ページは 1 枚（言語は ?lang= で切り替え）。言語ごとの URL を hreflang で並べる */
+export function gamesSitemap(site: string): string {
+  const base = site.replace(/\/$/, '');
+  const langs: [string, string][] = [['ja', `${base}/`], ['en', `${base}/?lang=en`], ['zh-Hans', `${base}/?lang=zh-Hans`], ['x-default', `${base}/`]];
+  const alt = langs.map(([l, u]) => `<xhtml:link rel="alternate" hreflang="${l}" href="${u.replace(/&/g, '&amp;')}"/>`).join('');
+  const urls = langs.filter(([l]) => l !== 'x-default').map(([, u]) => `<url><loc>${u.replace(/&/g, '&amp;')}</loc><changefreq>hourly</changefreq>${alt}</url>`).join('');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${urls}</urlset>\n`;
+}
+
+/** ゲーム版の説明（検索結果・SNS）。言語の切り替えは app.js が data-i18n-attr の game.desc で行う */
+const GAMES_DESC = UI_JA['game.desc'];
+
+export function finish(res: Response, env: Pick<Env, 'SITE_NAME' | 'NOINDEX' | 'DOMAIN'> & { SITE_URL?: string }, country?: string | null): Response {
   if (env.NOINDEX !== '1' && !env.SITE_NAME && env.DOMAIN !== 'steam') return res;
   let out = new Response(res.body, res);
   if (env.NOINDEX === '1') out.headers.set('X-Robots-Tag', 'noindex, nofollow');
@@ -207,7 +223,13 @@ export function finish(res: Response, env: Pick<Env, 'SITE_NAME' | 'NOINDEX' | '
       .on('h1.logo img', { element: (e) => { e.setAttribute('src', '/brand/header-dark.svg'); } })
       .on('meta[name="theme-color"]', { element: (e) => { e.setAttribute('content', '#0F1118'); } })
       .on('#pts, #virt', { element: (e) => { e.remove(); } })
-      .on('footer.foot', { element: (e) => { e.setInnerContent(GAMES_FOOT, { html: true }); } });
+      .on('footer.foot', { element: (e) => { e.setInnerContent(GAMES_FOOT, { html: true }); } })
+      // 説明（検索結果・SNS）は本体の買い物向けの文なので、ゲーム版の文に替える
+      .on('meta[name="description"], meta[property="og:description"]', { element: (e) => { e.setAttribute('content', GAMES_DESC); e.setAttribute('data-i18n-attr', 'content:game.desc'); } });
+    if (games && env.SITE_URL) {
+      const site = env.SITE_URL.replace(/\/$/, '');
+      rw = rw.on('meta[property="og:url"]', { element: (e) => { e.setAttribute('content', `${site}/`); } });
+    }
     if (name && name !== BRAND) rw = rw
       .on('title', { element: (e) => { e.setInnerContent(name); } })
       .on('meta[property="og:site_name"], meta[property="og:title"], meta[property="og:image:alt"]', { element: (e) => { e.setAttribute('content', name); } })
@@ -237,6 +259,11 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   try {
     // 検索エンジンに載せない姉妹サイト（ゲーム版のプレビューなど）
     if (path === '/robots.txt' && env.NOINDEX === '1') return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    // ゲーム版を検索に載せるとき（NOINDEX が '1' でない）：robots.txt と sitemap.xml を Worker が出す（静的ファイルに無いので）
+    if (env.DOMAIN === 'steam' && env.NOINDEX !== '1' && env.SITE_URL) {
+      if (path === '/robots.txt') return new Response(gamesRobots(env.SITE_URL), { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' } });
+      if (path === '/sitemap.xml') return new Response(gamesSitemap(env.SITE_URL), { headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600' } });
+    }
     if (path === '/api/tiers' && req.method === 'GET') return await tiers(req, env, ctx);
     if (path === '/api/i18n' && req.method === 'GET') return await i18n(req, env, ctx);
     if (path === '/api/gdetail' && req.method === 'GET') return await gdetail(req, env, ctx);
