@@ -13,7 +13,13 @@ const STEAM_SEARCH = 'https://store.steampowered.com/api/storesearch/';
  * 1 本分。t = 名前、p = ストアのページの名前（/p/ の後。無ければリンクしない）、s・e = 無料の期間（Unix 秒）、my = 中身が伏せられた「謎のゲーム」、sa = 同じゲームの Steam appid、
  * img = 横長のキービジュアル（Epic の画像置き場の https だけ）、d = ストアの短い紹介、dev = 販売元
  */
-export interface EpicItem { t: string; p?: string; s: number; e: number; my?: 1; sa?: number; img?: string; d?: string; dev?: string }
+export interface EpicItem { t: string; p?: string; s: number; e: number; my?: 1; sa?: number; img?: string; d?: string; dev?: string; st?: SteamInfo }
+/** Steam にもあるゲームの中身（Steam の appdetails から。言語ごと）：d = 短い紹介、g = ジャンル（3 つまで）、dev = 開発元 */
+export interface SteamInfo { dev?: string; ja?: SteamText; en?: SteamText; zh?: SteamText }
+export interface SteamText { d?: string; g?: string[] }
+const ST_LANGS = { ja: 'japanese', en: 'english', zh: 'schinese' } as const;
+export const steamInfoUrl = (appid: number, l: string) =>
+  `https://store.steampowered.com/api/appdetails?${new URLSearchParams({ appids: String(appid), cc: 'JP', l, filters: 'basic,genres,developers' })}`;
 /** now = 今無料、next = 次に無料。sm = Steam の名前合わせの覚え（揃えた名前 → appid。0 は無かった） */
 export interface EpicStore { v: 1; now: EpicItem[]; next: EpicItem[]; sm?: Record<string, number> }
 
@@ -90,7 +96,8 @@ export function parseEpic(json: unknown, nowSec: number): { now: EpicItem[]; nex
     // 謎のゲームは、名前・画像・紹介も伏せてある（出さない）
     const img = my ? undefined : wideImageOf(x.keyImages);
     const d = my ? '' : line(x.description, 120);
-    const dev = my ? '' : line(x.seller?.name, 60);
+    // 販売元が Epic の仮の名前（ホリデーセールの日替わりなど）のときは出さない
+    const dev = my || /epic dev test|test account/i.test(x.seller?.name ?? '') ? '' : line(x.seller?.name, 60);
     const base = { t, ...(p && !my ? { p } : {}), ...(my ? { my: 1 as const } : {}), ...(img ? { img } : {}), ...(d && d !== t ? { d } : {}), ...(dev ? { dev } : {}) };
     for (const sp of freeSpans(x.promotions?.promotionalOffers ?? undefined)) {
       // 期間中でも、今の値段が 0 円でない物（地域で売っていないなど）は出さない
@@ -133,6 +140,17 @@ export function steamMatch(json: unknown, title: string): number {
   return hit?.id ?? 0;
 }
 
+/** appdetails の返事から 1 言語分（紹介とジャンル）と開発元 */
+export function parseSteamInfo(reply: unknown, appid: number): { text?: SteamText; dev?: string } {
+  const e = (reply as Record<string, { success?: boolean; data?: { short_description?: string; genres?: { description?: string }[]; developers?: string[] } | [] }> | undefined)?.[String(appid)];
+  const d = e?.success && e.data && !Array.isArray(e.data) ? e.data : undefined;
+  if (!d) return {};
+  const desc = line(d.short_description, 120);
+  const g = (d.genres ?? []).map((x) => line(x.description, 24)).filter(Boolean).slice(0, 3);
+  const dev = line(d.developers?.[0], 60);
+  return { text: { ...(desc ? { d: desc } : {}), ...(g.length ? { g } : {}) }, ...(dev ? { dev } : {}) };
+}
+
 export interface EpicOpts {
   current: string | null | undefined;
   tiersJson: string | null | undefined;
@@ -142,10 +160,12 @@ export interface EpicOpts {
   nowSec: number;
   /** 1 回で Steam を検索する上限 */
   searchPerRun?: number;
+  /** 1 回で Steam の中身を読む本数の上限（1 本で 3 言語＝3 回呼ぶ） */
+  infoPerRun?: number;
 }
 
 /** Epic を 1 回読み、Steam と名前を合わせて、変わっていれば KV に置く */
-export async function refreshEpic(o: EpicOpts): Promise<{ now: number; next: number; steam: number; searched: number; wrote: boolean; bytes: number }> {
+export async function refreshEpic(o: EpicOpts): Promise<{ now: number; next: number; steam: number; searched: number; infos: number; wrote: boolean; bytes: number }> {
   let old: EpicStore | null = null;
   try { const p = o.current ? JSON.parse(o.current) as EpicStore : null; if (p && p.v === 1) old = p; } catch { /* 作り直す */ }
   const { now, next } = parseEpic(await o.fetchJson(EPIC_URL), o.nowSec);
@@ -165,9 +185,32 @@ export async function refreshEpic(o: EpicOpts): Promise<{ now: number; next: num
     if (id !== undefined) sm[k] = id;
     if (id) it.sa = id;
   }
+  // Steam にもあるゲームは、Steam の紹介・ジャンル・開発元を付ける（前と同じゲームなら前の物を使い回す。今無料の物だけ）
+  const oldInfo = new Map<number, SteamInfo>();
+  for (const x of [...(old?.now ?? []), ...(old?.next ?? [])]) if (x.sa && x.st) oldInfo.set(x.sa, x.st);
+  let infos = 0;
+  for (const it of now) {
+    if (!it.sa) continue;
+    const kept = oldInfo.get(it.sa);
+    if (kept) { it.st = kept; continue; }
+    if (infos >= (o.infoPerRun ?? 2)) continue;
+    infos++;
+    const st: SteamInfo = {};
+    let ok = false;
+    for (const [k, l] of Object.entries(ST_LANGS) as [keyof typeof ST_LANGS, string][]) {
+      try {
+        const r = parseSteamInfo(await o.fetchJson(steamInfoUrl(it.sa, l)), it.sa);
+        ok = true;
+        if (r.text && (r.text.d || r.text.g)) st[k] = r.text;
+        if (r.dev && !st.dev) st.dev = r.dev;
+      } catch { /* その言語は無し */ }
+    }
+    // 読めたのに何も無い物も、空のまま覚える（毎回読み直さない）
+    if (ok) it.st = st;
+  }
   const store: EpicStore = { v: 1, now, next, sm };
   const v = JSON.stringify(store);
   const wrote = v !== o.current;
   if (wrote) await o.put(v);
-  return { now: now.length, next: next.length, steam: [...now, ...next].filter((x) => x.sa).length, searched, wrote, bytes: v.length };
+  return { now: now.length, next: next.length, steam: [...now, ...next].filter((x) => x.sa).length, searched, infos, wrote, bytes: v.length };
 }

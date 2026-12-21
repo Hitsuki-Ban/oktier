@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EPIC_URL, normTitle, parseEpic, refreshEpic, steamMatch, steamSearchUrl, tiersTitles, wideImageOf, type EpicStore } from '../src/domains/steam/epic';
+import { EPIC_URL, normTitle, steamInfoUrl, parseEpic, refreshEpic, steamMatch, steamSearchUrl, tiersTitles, wideImageOf, type EpicStore } from '../src/domains/steam/epic';
 
 // 2026-12-18 に読んだ返事の形（ホリデーセールの日替わり：今無料 1 本・次は謎のゲーム・終わった物 1 本）
 const T = (iso: string) => Math.floor(Date.parse(iso) / 1000);
@@ -58,6 +58,8 @@ describe('Epic の無料配布', () => {
       calls.push(url);
       if (url === EPIC_URL) return reply;
       if (url === steamSearchUrl('Odd')) return { items: [] };
+      if (url === steamInfoUrl(1084600, 'japanese')) return { 1084600: { success: true, data: { short_description: '砂漠の町で<b>工房</b>を営む', genres: [{ description: 'RPG' }, { description: 'シミュレーション' }], developers: ['Pathea Games'] } } };
+      if (url.startsWith('https://store.steampowered.com/api/appdetails')) return { 1084600: { success: false } };
       throw new Error('unexpected');
     };
     const tiersJson = JSON.stringify({ items: [{ t: 'A', c: { key: 'steam:1084600', n: 'My Time at Sandrock' } }] });
@@ -65,6 +67,7 @@ describe('Epic の無料配布', () => {
     expect(r1).toMatchObject({ now: 2, next: 1, steam: 1, searched: 1, wrote: true });
     const st = JSON.parse(puts[0]) as EpicStore;
     expect(st.now[0].sa).toBe(1084600);
+    expect(st.now[0].st).toEqual({ dev: 'Pathea Games', ja: { d: '砂漠の町で 工房 を営む', g: ['RPG', 'シミュレーション'] } });
     expect(st.sm?.[normTitle('Odd')]).toBe(0);
     calls.length = 0;
     const r2 = await refreshEpic({ current: puts[0], tiersJson, fetchJson, put: async (v) => { puts.push(v); }, nowSec: NOW + 60 });
@@ -82,6 +85,7 @@ describe('Epic の無料配布', () => {
     ] } } } }, NOW);
     expect(r.now[0]).toMatchObject({ t: 'Graveyard Keeper', d: '中世の 墓守 として 墓地を切り盛り', dev: 'tinyBuild' });
     expect(r.now[0].img).toBe('https://cdn1.epicgames.com/a/wide.jpg?h=360&w=640&resize=1&quality=medium');
+    expect(parseEpic({ data: { Catalog: { searchStore: { elements: [EL({ title: 'X', productSlug: 'x', seller: { name: 'Epic Dev Test Account' }, promotions: { promotionalOffers: free('2026-12-17T16:00:00.000Z', '2026-12-18T16:00:00.000Z') } })] } } } }, NOW).now[0].dev).toBeUndefined();
     expect(r.next[0]).toEqual({ t: 'Mystery Game 4', my: 1, s: T('2026-12-18T16:00:00Z'), e: T('2026-12-19T16:00:00Z') });
     expect(wideImageOf([{ type: 'OfferImageWide', url: 'https://evil.example.com/x.jpg' }])).toBeUndefined();
     expect(wideImageOf([{ type: 'OfferImageWide', url: 'http://cdn1.epicgames.com/x.jpg' }])).toBeUndefined();
