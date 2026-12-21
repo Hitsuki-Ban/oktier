@@ -307,7 +307,12 @@ function gameFilters(items) {
 }
 // カードに出すタグ（名前の分かるものから 3 つ）
 const TAGS = TAG_NAMES_L[LANG] ?? TAG_NAMES;
-const tagsOf = (c) => (c.tg ?? []).filter((id) => TAGS[id]).slice(0, 3).map((id) => [id, TAGS[id]]);
+// タグで絞り込んでいるときは、選んだタグを先に出す（絞り込んだ理由がカードで見えるように）
+const tagsOf = (c) => {
+  const ids = (c.tg ?? []).filter((id) => TAGS[id]);
+  const sel = GAME && st.gf?.tg?.size ? ids.filter((id) => st.gf.tg.has(id)) : [];
+  return [...sel, ...ids.filter((id) => !sel.includes(id))].slice(0, 3).map((id) => [id, TAGS[id]]);
+};
 function filters(items) {
   if (GAME) return gameFilters(items);
   // 分類のチップは、いま多い分類から順に。「その他」は最後
