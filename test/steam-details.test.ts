@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayOf, detailUrl, dueAppids, japaneseOf, modesOf, parseDetail, plain, prune, refreshDetails, shotOf, shownAppids, type DetailStore } from '../src/domains/steam/details';
+import { dayOf, detailUrl, dueAppids, japaneseOf, modesOf, padOf, parseDetail, plain, prune, refreshDetails, shotOf, shownAppids, type DetailStore } from '../src/domains/steam/details';
 
 const SS = (id: number, h: string) => ({ path_thumbnail: `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${id}/ss_${h}.600x338.jpg?t=1700000000` });
 const reply = (id: number, data: object) => ({ [id]: { success: true, data } });
@@ -37,11 +37,17 @@ describe('ゲームの中身（appdetails）', () => {
       short_description: '死者の国の神に背き、<b>冥界</b>を脱出せよ。',
       supported_languages: '英語<strong>*</strong>, 日本語',
       developers: ['Supergiant Games'],
-      categories: [{ id: 2 }],
+      categories: [{ id: 2 }, { id: 28 }],
       screenshots: [SS(10, 'a'), SS(10, 'b'), SS(10, 'c'), SS(10, 'd'), SS(10, 'e')],
       movies: [{ id: 1 }]
     }), 10, 20000);
-    expect(g).toEqual({ at: 20000, d: '死者の国の神に背き、冥界を脱出せよ。', ja: 1, m: ['s'], ss: ['ss_a', 'ss_b', 'ss_c', 'ss_d'], mv: 1, dev: 'Supergiant Games', h: '-' });
+    expect(g).toEqual({ at: 20000, d: '死者の国の神に背き、冥界を脱出せよ。', ja: 1, m: ['s'], ss: ['ss_a', 'ss_b', 'ss_c', 'ss_d'], mv: 1, dev: 'Supergiant Games', h: '-', pad: 2 });
+  });
+  it('コントローラーの対応（28 完全・18 一部・無し）', () => {
+    expect(padOf([{ id: 18 }, { id: 28 }])).toBe(2);
+    expect(padOf([{ id: 18 }])).toBe(1);
+    expect(padOf([{ id: 2 }])).toBe(0);
+    expect(padOf(undefined)).toBe(0);
   });
   it('長い説明は切る', () => {
     const g = parseDetail(reply(10, { short_description: 'あ'.repeat(100) + '。' + 'い'.repeat(100) }), 10, 1);
@@ -88,12 +94,12 @@ describe('refreshDetails', () => {
       put: async (v) => { puts.push(v); }
     });
     expect(r).toMatchObject({ shown: 3, have: 1, due: 3, fetched: 1, failed: 1, stopped: 'steam-details 429' });
-    expect(JSON.parse(puts[0]).items[1]).toEqual({ at: dayOf(nowSec), d: 'game 1', ja: 1, h: '-' });
+    expect(JSON.parse(puts[0]).items[1]).toEqual({ at: dayOf(nowSec), d: 'game 1', ja: 1, h: '-', pad: 0 });
   });
   it('取る物が無ければ書かない', async () => {
     const day = dayOf(nowSec);
     let put = 0;
-    const r = await refreshDetails({ ...base, tiersJson: tiers([['S', 'steam:1']]), current: JSON.stringify({ v: 1, items: { 1: { at: day, h: 'header.jpg' } } }), fetchJson: async () => { throw new Error('呼ばない'); }, put: async () => { put++; } });
+    const r = await refreshDetails({ ...base, tiersJson: tiers([['S', 'steam:1']]), current: JSON.stringify({ v: 1, items: { 1: { at: day, h: 'header.jpg', pad: 0 } } }), fetchJson: async () => { throw new Error('呼ばない'); }, put: async () => { put++; } });
     expect(r).toMatchObject({ due: 0, fetched: 0, have: 1 });
     expect(put).toBe(0);
   });
@@ -104,11 +110,22 @@ describe('refreshDetails', () => {
   });
 });
 
+describe('コントローラーの対応を持たない物', () => {
+  it('1 回取り直して pad が付く。付いた物は取り直さない', async () => {
+    const day = dayOf(1_800_000_000);
+    const got: number[] = [];
+    let saved = '';
+    await refreshDetails({ tiersJson: JSON.stringify({ items: [{ t: 'S', c: { key: 'steam:1' } }, { t: 'A', c: { key: 'steam:2' } }] }), current: JSON.stringify({ v: 1, items: { 1: { at: day, h: 'header.jpg' }, 2: { at: day, h: 'header.jpg', pad: 1 } } }), fetchJson: async (u: string) => { const id = Number(new URL(u).searchParams.get('appids')); got.push(id); return { [id]: { success: true, data: { categories: [{ id: 18 }] } } }; }, put: async (v: string) => { saved = v; }, perRun: 10, gapMs: 0, deadline: Date.now() + 60_000, nowSec: 1_800_000_000 } as never);
+    expect(got).toEqual([1]);
+    expect(JSON.parse(saved).items[1].pad).toBe(1);
+  });
+});
+
 describe('表紙の置き場所を持たない物', () => {
   it('新しい物の後に 1 回取り直す', async () => {
     const day = dayOf(1_800_000_000);
     const got: number[] = [];
-    await refreshDetails({ tiersJson: JSON.stringify({ items: [{ t: 'S', c: { key: 'steam:1' } }, { t: 'A', c: { key: 'steam:2' } }] }), current: JSON.stringify({ v: 1, items: { 1: { at: day }, 2: { at: day, h: 'header.jpg' } } }), fetchJson: async (u: string) => { const id = Number(new URL(u).searchParams.get('appids')); got.push(id); return { [id]: { success: true, data: { header_image: `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${id}/header.jpg` } } }; }, put: async () => {}, perRun: 10, gapMs: 0, deadline: Date.now() + 60_000, nowSec: 1_800_000_000, log: () => {} } as never);
+    await refreshDetails({ tiersJson: JSON.stringify({ items: [{ t: 'S', c: { key: 'steam:1' } }, { t: 'A', c: { key: 'steam:2' } }] }), current: JSON.stringify({ v: 1, items: { 1: { at: day, pad: 0 }, 2: { at: day, h: 'header.jpg', pad: 0 } } }), fetchJson: async (u: string) => { const id = Number(new URL(u).searchParams.get('appids')); got.push(id); return { [id]: { success: true, data: { header_image: `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${id}/header.jpg` } } }; }, put: async () => {}, perRun: 10, gapMs: 0, deadline: Date.now() + 60_000, nowSec: 1_800_000_000, log: () => {} } as never);
     expect(got).toEqual([1]);
   });
 });

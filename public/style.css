@@ -501,7 +501,12 @@ html[data-site="games"] .ph img{object-fit:cover}
 html[data-site="games"] .gv{margin:2px 0 0;font-size:12px;color:var(--sub)}
 /* ゲーム版：タグ（3 つまで）・レビューの付き方に気になる点がある品の好評率（薄く＋「？」）・ロゴ横の GAMES */
 html[data-site="games"] .gt{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 0;min-width:0;max-height:19px;overflow:hidden}
-html[data-site="games"] .gt span{max-width:100%;flex:none;box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:1px 6px;border-radius:4px;background:var(--soft);color:var(--sub);font-size:11px;font-weight:700;line-height:1.5}
+html[data-site="games"] .gt span,html[data-site="games"] .gt .gtag{max-width:100%;flex:none;box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:1px 6px;border-radius:4px;background:var(--soft);color:var(--sub);font-size:11px;font-weight:700;line-height:1.5}
+/* カードのタグは押すとそのタグで絞り込む（選んでいるタグは色を付ける） */
+html[data-site="games"] .gt .gtag{border:0;font-family:inherit;cursor:pointer}
+html[data-site="games"] .gt .gtag:hover{color:var(--ink)}
+html[data-site="games"] .gt .gtag[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+html[data-site="games"] .gt .gtag:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
 /* ゲーム版：ゲームの中身（日本語対応・遊び方の札、一言説明 2 行まで）。詳細は画面写真の横並び・開発元・ストアへの案内 */
 html[data-site="games"] .gb{display:flex;flex-wrap:wrap;gap:4px;margin:0;max-height:19px;overflow:hidden}
 html[data-site="games"] .gb span,html[data-site="games"] .gdm span{flex:none;padding:0 6px;border:1px solid var(--line);border-radius:4px;color:var(--ink);font-size:11px;font-weight:700;line-height:17px;white-space:nowrap}
@@ -547,6 +552,14 @@ html[data-site="games"] .rcp,html[data-site="games"] .pw>.ck,html[data-site="gam
 /* ゲーム版：カードの一言（遊んだ人の声）。値段の理由より目立たせ、3 行まで（狭いカードは 2 行） */
 html[data-site="games"] .w.gw{color:var(--ink);font-weight:800;font-size:14px;line-height:1.45;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;line-break:strict;word-break:auto-phrase}
 @container (max-width:200px){html[data-site="games"] .w.gw{font-size:13px}}
+/* コントローラー対応のアイコン（一部対応は薄く） */
+html[data-site="games"] .gb .pad{display:inline-flex;align-items:center;padding:0 5px;height:19px;box-sizing:border-box}
+html[data-site="games"] .gb .pad svg{display:block}
+html[data-site="games"] .gb .pad.part{opacity:.55}
+/* 一言の無いゲームはストアの説明を同じ場所に（少し細く・2 行まで）。注意の札はその下に小さく 1 行 */
+html[data-site="games"] .w.gw.gds{font-weight:700;-webkit-line-clamp:2;line-clamp:2}
+html[data-site="games"] .gwn{margin:2px 0 0;font-size:11px;font-weight:700;line-height:1.45;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html[data-site="games"] .gwn.warn{color:#FF7A8E}
 html[data-site="games"] .gwd{margin:0;font-size:14px;line-height:1.6;font-weight:700;color:var(--ink)}
 html[data-site="games"] .gwd .gno{display:block;margin-top:2px;font-size:12.5px;font-weight:500;color:var(--sub)}
 html[data-site="games"] .gwd b{display:block;margin-bottom:2px;font-size:11px;font-weight:700;letter-spacing:.04em;color:var(--sub)}
