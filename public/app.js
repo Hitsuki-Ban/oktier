@@ -1278,7 +1278,8 @@ function tidyWords(its) {
     for (const it of g) {
       const specs = it.ai?.specs ?? [];
       const diff = specs.find(([label, v]) => g.some((o) => o !== it && (o.ai?.specs ?? []).find(([l2]) => l2 === label)?.[1] !== v));
-      if (diff) it.c.nv = String(diff[1]).slice(0, 16);
+      // 値が短い（「4つ」など）ときは何の値か分かるよう項目名を前に
+      if (diff) it.c.nv = (String(diff[1]).length <= 6 ? `${diff[0]} ${diff[1]}` : String(diff[1])).slice(0, 18);
     }
   }
 }

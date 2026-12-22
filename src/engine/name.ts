@@ -6,7 +6,7 @@ const CODE = /^(?=(?:[^0-9]*[0-9]){2})(?=.*[A-Z])[A-Z0-9][A-Z0-9\-_/.]{4,}$/;
 /** サイズの語（「27.0」「24.0cm」「cm」「M」「2E」「O/S」「(57-58cm)」） */
 const SIZE = /^(?:\d{2}(?:\.\d)?(?:cm|㎝)?|cm|㎝|[SML]|XS|XL|XXL|\dXL|\dE|O\/S|F|FREE|フリー)$/i;
 /** 長すぎる名前はこの長さ（文字数）までで、語の切れ目で切る */
-export const NAME_MAX = 30;
+export const NAME_MAX = 40;
 
 /** ブランドの表記から、括弧の読み（「EDWIN(エドウィン)」の「(エドウィン)」）を外す */
 export function brandShort(brand: string | null | undefined): string {
@@ -35,7 +35,7 @@ export function tidyName(name: string, brand?: string | null): string {
     const code = toks.find((w) => CODE.test(w)) ?? toks[0] ?? name;
     return b ? `${b} ${code}` : code;
   }
-  if (b && !out.toLowerCase().includes(b.toLowerCase()) && [...b].length <= 16) out = `${b} ${out}`;
+  if (b && !raw.toLowerCase().includes(b.toLowerCase()) && [...b].length <= 16) out = `${b} ${out}`;
   return out;
 }
 

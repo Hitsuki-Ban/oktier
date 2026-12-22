@@ -259,7 +259,8 @@ export type TierCodes = (x: { reason: string; short: string; ai: string | null }
  * 服・靴でない物や親の分からない物はそのまま
  */
 export function mergeVariants<T extends { metrics: string; reviews: number; fashion?: boolean; parent?: string | null; vn?: number; card?: string }>(rows: T[]): T[] {
-  // 服・靴でない物も、親 ASIN が同じで、名前から数字の語・サイズを外すと同じなら（靴のサイズ違い・同じ型の入数違いなど）まとめる。
+  // 服・靴でない物も、親 ASIN（Amazon がサイズ・色・型の違いをまとめた親）が同じで、名前から数字の語・サイズを外すと同じなら
+  //（靴のサイズ違い・3 分配器と 5 分配器・吸引力違いの同じ機種など）まとめる。
   // 親が同じでも名前の違う物（別のゲーム・3 分配器と別の機種など）はまとめない
   const keyOf = (r: T): string | null => {
     if (!r.parent) return null;
