@@ -90,6 +90,7 @@ Worker と同じ `src/pipeline.ts` を Node で動かす。
 
 - `crawl`：ふだんの巡回
 - `build`：組み立てだけ（外部 API は OpenAI だけ）
+- `preview`：組み立てだけ（外部 API・AI は呼ばない）。D1 には書かず、一覧を KV の `tiers:preview` にだけ置く。ブランチで動かし、テスト環境（`<名前>.test.hitsuki.space` の Worker が `tiers:preview` を返す）で見た目を確かめる
 - `dry`：実キーで巡回するが、本番の D1・KV には書かない（確認用）
 - `probe`：D1・KV の読み書きの通り道だけ確かめる（外部 API は呼ばず、本番の行も変えない）
 
