@@ -599,6 +599,8 @@ html.xmas h1.logo::after{content:"";position:absolute;right:-12px;top:-8px;width
 html[data-site="games"] .epic{margin:10px 0 0;padding:9px 12px 10px;border:1.5px solid var(--line);border-radius:12px;font-size:13px;line-height:1.5}
 html[data-site="games"] .epic p{margin:0}
 html[data-site="games"] .epic .eh{font-size:12px;letter-spacing:.04em}
+html[data-site="games"] .epic .eh{display:flex;align-items:center;justify-content:space-between;gap:8px}
+html[data-site="games"] .epic .etg{display:none;padding:2px 10px;border:1px solid var(--line);border-radius:999px;background:none;color:var(--ink);font:inherit;font-size:12px;font-weight:700;cursor:pointer}
 html[data-site="games"] .epic .eh b::before{content:"";display:inline-block;width:7px;height:7px;margin:0 6px 1px 0;border-radius:50%;background:var(--S);vertical-align:middle}
 /* Epic の無料配布：1 本ずつ、キービジュアルと紹介の帯 */
 html[data-site="games"] .epic .ebs{display:grid;gap:10px;margin:8px 0 0}
@@ -615,7 +617,16 @@ html[data-site="games"] .epic .eu{font-size:12px;font-weight:700;color:var(--S)}
 html[data-site="games"] .epic .edv{font-size:12px;color:var(--sub)}
 html[data-site="games"] .epic .es{flex:none;padding:0 6px;border:1px solid var(--B);border-radius:4px;color:var(--B);font-size:11px;font-weight:700;line-height:17px;text-decoration:none}
 html[data-site="games"] .epic .eg{align-self:flex-start;margin-top:2px;padding:5px 12px;border-radius:999px;background:var(--ink);color:var(--bg);font-size:12px;font-weight:800;text-decoration:none}
-@media (max-width:560px){html[data-site="games"] .epic .eb{grid-template-columns:1fr}}
+@media (max-width:560px){
+  html[data-site="games"] .epic .eb{grid-template-columns:1fr}
+  html[data-site="games"] .epic .etg{display:inline-block}
+  /* 畳んだ帯：小さな画像・名前・期限だけ（1 本 60px ほど） */
+  html[data-site="games"] .epic.fold .eb{grid-template-columns:88px 1fr;gap:10px;align-items:center}
+  html[data-site="games"] .epic.fold .eb.noimg{grid-template-columns:1fr}
+  html[data-site="games"] .epic.fold .ex{gap:1px}
+  html[data-site="games"] .epic.fold .et{font-size:14px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;line-clamp:1;overflow:hidden}
+  html[data-site="games"] .epic.fold .ed,html[data-site="games"] .epic.fold .gt,html[data-site="games"] .epic.fold .edv,html[data-site="games"] .epic.fold .es,html[data-site="games"] .epic.fold .eg,html[data-site="games"] .epic.fold .en{display:none}
+}
 html[data-site="games"] .epic .en{margin-top:4px;font-size:12px;color:var(--sub)}
 html[data-site="games"] .epic .en a{color:inherit}
 /* 値段の国の切り替え：ゲーム版だけ出す（本体の画面には出さない） */

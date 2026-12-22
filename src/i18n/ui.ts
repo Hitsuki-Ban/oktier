@@ -187,6 +187,8 @@ export const UI_JA = {
   'game.pad2': 'コントローラー対応',
   'game.pad1': 'コントローラー一部対応',
   'epic.get': 'Epic で受け取る',
+  'epic.open': '詳しく',
+  'epic.close': '閉じる',
   'game.pt': '{n}時間',
   'game.pt_lt1': '1時間未満',
   'game.pt_tip': 'レビューした人の遊んだ時間（中央値・{n}人）',
