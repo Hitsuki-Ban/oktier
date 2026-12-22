@@ -620,7 +620,8 @@ function cardHtml(it) {
   </article>`;
 }
 /** Tier ごとに最初に出す件数と、その下に残っていても全部出す件数 */
-const TOP_N = { S: 12, A: 12, B: 12 };
+// ゲーム版は件数が少ないので畳まない
+const TOP_N = GAME ? {} : { S: 12, A: 12, B: 12 };
 const TOP_SLACK = 4;
 const rowsLen = (c) => c.sh.length;
 // ゲーム版の Steam へのリンクは nofollow・sponsored を付けない（買いアリはアフィリエイトなので sponsored）
