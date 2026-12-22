@@ -266,7 +266,7 @@ export function createSteamDomain(c: SteamConfig = {}): Domain {
     genres: [{ id: STEAM_GENRE, name: 'セール中', broad: true }],
     canDiscover: true,
     canCollect: true,
-    scoring: { quality: { priorMean: 75, priorWeight: 200, floor: 60, span: 35 }, rank: (items, cfg) => rankGames(items, cfg) },
+    scoring: { promo: false, quality: { priorMean: 75, priorWeight: 200, floor: 60, span: 35 }, rank: (items, cfg) => rankGames(items, cfg) },
 
     async discover(genreId: string): Promise<Candidate[]> {
       if (genreId !== STEAM_GENRE) return [];

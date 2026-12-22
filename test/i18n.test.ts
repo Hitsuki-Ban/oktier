@@ -101,7 +101,7 @@ const REASONS: [string, Metrics, Series, Tier, number][] = [
   ['small_classic', M({ D: 59 }), null, 'A', 500],
   ['new_real', M({}), 'new', 'A', 500],
   ['lowest_ever', M({ trend: '最安値を更新' }), null, 'S', 500],
-  ['lowest_ever', M({ rec: { first: true, since: 30 } }), null, 'S', 500],
+  ['lowest_ever', M({ rec: { first: true, since: 200 } }), null, 'S', 500],
   ['popular_real', M({ P: 60 }), null, 'S', 500],
   ['real', M({ P: 59 }), null, 'A', 500]
 ];

@@ -29,6 +29,8 @@ import { GPRICE_KEY, PRICE_REGIONS, isPriceRegion, refreshPrices } from '../doma
 import { refreshWords } from '../domains/steam/words';
 import { EPIC_KEY, EPIC_URL, refreshEpic } from '../domains/steam/epic';
 import { LocalD1, LocalKV, LocalQueue, longShownSame, packSql } from './localD1';
+/** preview の一覧を置く KV のキー（本番の Worker は読まない。テスト環境の Worker だけが読む） */
+export const PREVIEW_KEY = 'tiers:preview';
 
 /** セール終了時点の順位を置く KV のキー（tiers・mode より先に置く） */
 const isFinalKey = (k: string) => k === 'tiers_final' || k.startsWith('final:');
@@ -136,8 +138,10 @@ async function main() {
   const e = process.env;
   const need = (k: string) => { const v = e[k]; if (!v) throw new Error(`${k} がありません`); return v; };
   const cf: CfConfig = { token: need('CLOUDFLARE_API_TOKEN'), accountId: need('CLOUDFLARE_ACCOUNT_ID'), d1Id: need('D1_DATABASE_ID'), kvId: need('KV_NAMESPACE_ID') };
-  const mode = (['probe', 'build', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe', 'longprobe', 'steamprobe', 'oosprobe', 'wordprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
-  const dry = mode === 'dry'; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
+  const mode = (['probe', 'build', 'preview', 'dry', 'enricheval', 'offers', 'scores', 'stats', 'dealprobe', 'strongprobe', 'sizeprobe', 'longprobe', 'steamprobe', 'oosprobe', 'wordprobe'] as const).find((m) => m === e.CRAWL_MODE) ?? 'crawl';
+  // preview：組み立てだけ（外部 API・AI は呼ばない）。D1 には書かず、一覧は KV の tiers:preview にだけ置く（テスト環境 <名前>.test.hitsuki.space の確認用）
+  const preview = mode === 'preview';
+  const dry = mode === 'dry' || preview; // 実キーで巡回するが、本番の D1・KV には書かない（確認用）
   log(`mode: ${mode}`);
   if (mode === 'steamprobe') {
     // ゲーム版の確かめ（Steam の公開 API。D1・KV は読まない・書かない）
@@ -244,7 +248,7 @@ async function main() {
     RAKUTEN_APP_ID: e.RAKUTEN_APP_ID || undefined,
     RAKUTEN_ACCESS_KEY: e.RAKUTEN_ACCESS_KEY || undefined,
     YAHOO_CLIENT_ID: e.YAHOO_CLIENT_ID || undefined,
-    OPENAI_API_KEY: e.OPENAI_API_KEY || undefined,
+    OPENAI_API_KEY: preview ? undefined : e.OPENAI_API_KEY || undefined,
     // 格上げのモデル（空なら作り直さない）。Actions の env で上書きできる
     OPENAI_MODEL_HARD: over('OPENAI_MODEL_HARD'),
     // OpenAI の枠は LocalD1 でなく本番 D1 に直接予約・確定する（並列の巡回・Worker と同じ枠を見る）。dry でも OpenAI は本当に呼ぶので同じ
@@ -721,7 +725,7 @@ async function main() {
         console.log(`SCORES|DEBUG #${it.id} 今 ${last[1]}円（日 ${last[0]}） 本番 普段 ${it.m.usual}円 ${it.m.ub?.how ?? '-'} 割引 ${(it.m.real * 100).toFixed(0)}% → 計算し直し 普段 ${m2.usual}円 ${m2.ub?.how ?? '-'} cap ${m2.usualCapped ?? '-'} stable ${!!m2.usualStable} 割引 ${(m2.real * 100).toFixed(0)}% 相場 ${mm ?? '-'} 出品 ${offersN} 外した日 ${t1.dropped}+${t2.dropped} 直近 28 日の記録 ${h2.filter(([d]) => d >= last[0] - 28).length} 日・今の 1.06 倍以下 ${near.length} 日`);
         console.log(`SCORES|DEBUG #${it.id} 直近 35 日 ${JSON.stringify(h2.filter(([d]) => d >= last[0] - 35).map(([d, p]) => `${d - last[0]}:${p}`))}`);
       }
-      if (!t1.dropped && !t2.dropped && !m2.usualCapped && !m2.usualStable) return it;
+      if (!t1.dropped && !t2.dropped && !m2.usualCapped && !m2.usualStable && !m2.ub?.promo) return it;
       return { ...it, m: { ...m2, Q: it.m.Q, P: it.m.P }, hist2: [...t2.hist, last] };
     });
 
@@ -761,6 +765,7 @@ async function main() {
     const rule = (f: (m: Metrics) => boolean) => `${items.filter((it) => f(it.m)).length}→${fixed.filter((it) => f(it.m)).length}`;
     console.log(`SCORES|追加3-1 続いている値段を普段に（前→後）：${rule((m) => !!m.usualStable)}`);
     console.log(`SCORES|追加3-2 参考価格 1.2 倍で抑えた：${rule((m) => m.usualCapped === 'list')}`);
+    console.log(`SCORES|値下げの繰り返し（安い日の値段を普段に）：${rule((m) => !!m.ub?.promo)}`);
     console.log(`SCORES|追加3-5（追加2-1）相場 1.5 倍で抑えた：${rule((m) => m.usualCapped === 'market')}`);
     console.log(`SCORES|追加3-3・追加4 Keepa の過去の日（取り直し分）：本体 ${sumG('own')}・出品者 裏付けあり ${sumG('sellerOk')}・裏付けなしで相場が裏付け ${sumG('sellerWeakKept')}・外した ${sumG('dropped')} 日（外した品 ${ls.filter((l) => l.g?.dropped).length}）`);
     console.log(`SCORES|追加4-3 今の Amazon の出品者価格を比べなかった品 ${ls.filter((l) => l.g?.weakNowDropped).length}`);
@@ -1150,7 +1155,7 @@ async function main() {
   }
 
   // 2. 巡回（10 分ごとに書き戻す。今日の書き込みが上限に近づいたら止める）
-  if ((mode === 'crawl' || dry) && used < budget) {
+  if ((mode === 'crawl' || mode === 'dry') && used < budget) {
     log(`投入: ${JSON.stringify(await scheduleCrawl(env))}`);
     const step = Number(e.CRAWL_FLUSH_MINUTES ?? 10) * 60_000;
     // 取り直しで S の割引が下がっても、組み立てるまで画面は前の S のまま（回の終わりまで最大 40 分）。
@@ -1182,7 +1187,7 @@ async function main() {
   // 3. 組み立て → AI 補足 → 組み立て直し
   let built = await buildAndStore(env);
   log(`組み立て: ${JSON.stringify(built)}`);
-  if (q.items.some((j) => j.type === 'enrich')) {
+  if (!preview && q.items.some((j) => j.type === 'enrich')) {
     log(`AI 補足: ${JSON.stringify(await drain(env, q, Math.max(deadline, Date.now() + 5 * 60_000)))}`);
     built = await buildAndStore(env);
     log(`組み立て直し: ${JSON.stringify(built)}`);
@@ -1199,6 +1204,10 @@ async function main() {
   await flush('組み立て');
 
   // 終了時点の順位（final:<セールID>・tiers_final）は tiers・mode より先に置く（置き換わった後の一覧が「終了時点」として出ないように）
+  if (preview) {
+    const t = kv.puts.get('tiers');
+    if (t) { await kvPut(cf, PREVIEW_KEY, t); log(`KV ${PREVIEW_KEY}: ${t.length} バイト（preview。本番の tiers は変えない）`); }
+  }
   for (const [k, v] of [...kv.puts].sort(([a], [b]) => Number(isFinalKey(b)) - Number(isFinalKey(a)))) {
     if (!dry) await kvPut(cf, k, v);
     log(`KV ${k}: ${v.length} バイト${dry ? '（dry なので置かない）' : ''}`);

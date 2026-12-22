@@ -600,7 +600,7 @@ function cardHtml(it) {
       <span class="ph">${img}
         ${trap ? `<span class="flag">${t('card.trap')}</span>` : GAME && it.ln ? `<span class="flag new">${t('game.launch')}</span>` : c.nw ? `<span class="flag new">${t('card.new')}</span>` : ''}
       </span>
-      <span class="ttl"><span class="nm">${esc(qname(it))}</span></span>
+      <span class="ttl"><span class="nm">${esc(qname(it))}${c.nv ? ` <small class="nv">${esc(c.nv)}</small>` : ''}</span>${c.vn > 1 ? `<small class="vn">${esc(t('card.variants', { n: c.vn - 1 }))}</small>` : ''}</span>
     </a>
     ${kindBtn(it, ' kb')}
     <button type="button" class="ari" data-act="ari" aria-pressed="${voted}" aria-label="${ariLabel(n, it.t === 'T')}" data-tip="${t('ari.tip')}"><span class="ab">${ANT}<span class="at">${ariWord(it.t === 'T')}</span><span class="an num">${n || ''}</span></span></button>
@@ -773,7 +773,8 @@ function usualBasis(c) {
   const cap = ub.cap === 'market' ? t('basis.cap_market') : ub.cap === 'list' ? t('basis.cap_list') : '';
   const b = baseBasis(ub, span, kp);
   const sold = ub.sold ? t('basis.sold', { n: ub.sold }) : '';
-  return { t: b.t + cap + sold, est: b.est };
+  const promo = ub.promo ? t('basis.promo', { n: ub.promo }) : '';
+  return { t: b.t + promo + cap + sold, est: b.est };
 }
 function baseBasis(ub, span, kp) {
   switch (ub.how) {
@@ -1256,7 +1257,31 @@ async function getTiers(live = false) {
   if (its.filter((it) => it.c.nw).length > its.length / 2) for (const it of its) it.c.nw = false;
   // 投票済みの分はサーバーの数に含まれているので、二重に足さない
   if (!d.demo) for (const it of its) if (st.voted.has(it.c.id) && it.v > 0) it.v -= 1;
+  if (!GAME) tidyWords(its);
   return d;
+}
+// 数字の言い方をそろえる（買いアリだけ）
+//  - TRAP（見せかけの割引）には「最安」の札を出さない（「見せかけ」と「最安」が同じカードに並ぶと矛盾して読める）
+//  - 同じ Tier に同じ名前のカードが並ぶときは、違う仕様を 1 つ名前の後ろに小さく添える（nv）
+function tidyWords(its) {
+  for (const it of its) {
+    const c = it.c;
+    if (it.t === 'T') { delete c.rec; delete c.ylt; }
+  }
+  const groups = new Map();
+  for (const it of its) {
+    const k = `${it.t}|${qname(it)}`;
+    groups.set(k, [...(groups.get(k) ?? []), it]);
+  }
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    for (const it of g) {
+      const specs = it.ai?.specs ?? [];
+      const diff = specs.find(([label, v]) => g.some((o) => o !== it && (o.ai?.specs ?? []).find(([l2]) => l2 === label)?.[1] !== v));
+      // 値が短い（「4つ」など）ときは何の値か分かるよう項目名を前に
+      if (diff) it.c.nv = (String(diff[1]).length <= 6 ? `${diff[0]} ${diff[1]}` : String(diff[1])).slice(0, 18);
+    }
+  }
 }
 // ゲーム版の英中の画面：作品名・説明（/api/gloc）。1 回だけ読む。日本語の画面では読まない
 let glP = null;
