@@ -721,7 +721,7 @@ async function main() {
         console.log(`SCORES|DEBUG #${it.id} 今 ${last[1]}円（日 ${last[0]}） 本番 普段 ${it.m.usual}円 ${it.m.ub?.how ?? '-'} 割引 ${(it.m.real * 100).toFixed(0)}% → 計算し直し 普段 ${m2.usual}円 ${m2.ub?.how ?? '-'} cap ${m2.usualCapped ?? '-'} stable ${!!m2.usualStable} 割引 ${(m2.real * 100).toFixed(0)}% 相場 ${mm ?? '-'} 出品 ${offersN} 外した日 ${t1.dropped}+${t2.dropped} 直近 28 日の記録 ${h2.filter(([d]) => d >= last[0] - 28).length} 日・今の 1.06 倍以下 ${near.length} 日`);
         console.log(`SCORES|DEBUG #${it.id} 直近 35 日 ${JSON.stringify(h2.filter(([d]) => d >= last[0] - 35).map(([d, p]) => `${d - last[0]}:${p}`))}`);
       }
-      if (!t1.dropped && !t2.dropped && !m2.usualCapped && !m2.usualStable) return it;
+      if (!t1.dropped && !t2.dropped && !m2.usualCapped && !m2.usualStable && !m2.ub?.promo) return it;
       return { ...it, m: { ...m2, Q: it.m.Q, P: it.m.P }, hist2: [...t2.hist, last] };
     });
 
@@ -761,6 +761,7 @@ async function main() {
     const rule = (f: (m: Metrics) => boolean) => `${items.filter((it) => f(it.m)).length}→${fixed.filter((it) => f(it.m)).length}`;
     console.log(`SCORES|追加3-1 続いている値段を普段に（前→後）：${rule((m) => !!m.usualStable)}`);
     console.log(`SCORES|追加3-2 参考価格 1.2 倍で抑えた：${rule((m) => m.usualCapped === 'list')}`);
+    console.log(`SCORES|値下げの繰り返し（安い日の値段を普段に）：${rule((m) => !!m.ub?.promo)}`);
     console.log(`SCORES|追加3-5（追加2-1）相場 1.5 倍で抑えた：${rule((m) => m.usualCapped === 'market')}`);
     console.log(`SCORES|追加3-3・追加4 Keepa の過去の日（取り直し分）：本体 ${sumG('own')}・出品者 裏付けあり ${sumG('sellerOk')}・裏付けなしで相場が裏付け ${sumG('sellerWeakKept')}・外した ${sumG('dropped')} 日（外した品 ${ls.filter((l) => l.g?.dropped).length}）`);
     console.log(`SCORES|追加4-3 今の Amazon の出品者価格を比べなかった品 ${ls.filter((l) => l.g?.weakNowDropped).length}`);

@@ -773,7 +773,8 @@ function usualBasis(c) {
   const cap = ub.cap === 'market' ? t('basis.cap_market') : ub.cap === 'list' ? t('basis.cap_list') : '';
   const b = baseBasis(ub, span, kp);
   const sold = ub.sold ? t('basis.sold', { n: ub.sold }) : '';
-  return { t: b.t + cap + sold, est: b.est };
+  const promo = ub.promo ? t('basis.promo', { n: ub.promo }) : '';
+  return { t: b.t + promo + cap + sold, est: b.est };
 }
 function baseBasis(ub, span, kp) {
   switch (ub.how) {
