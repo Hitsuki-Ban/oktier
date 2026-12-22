@@ -95,6 +95,7 @@ export const UI_EN: Ui = {
   'tier.count': ' items',
   'tier.fold_open': 'Show {n} items',
   'tier.fold_close': 'Close',
+  'tier.more': 'Show {n} more',
 
   'card.trap': 'TRAP',
   'card.new': 'NEW',
@@ -423,6 +424,7 @@ export const UI_ZH: Ui = {
   'tier.count': ' 件',
   'tier.fold_open': '查看{n}件',
   'tier.fold_close': '收起',
+  'tier.more': '再看{n}件',
 
   'card.trap': 'TRAP',
   'card.new': 'NEW',
