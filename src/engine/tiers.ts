@@ -1,5 +1,6 @@
 // 画面に出すカードと、Tier 一覧（tiers.json）の組み立て。ドメイン非依存。
 // Worker でもデモデータ生成スクリプトでも同じ関数を使う。
+import { tidyName, variantKey } from './name';
 import { finalize, recLabel, DEFAULT_SCORING, SIZE_NEAR, type Metrics, type ScoringConfig, type Series, type Tier } from './scoring';
 import type { SaleState } from './sale';
 import { dayIndex as dayOf } from './time';
@@ -124,6 +125,8 @@ export interface BuildRow {
   vn?: number;
   /** 最後に取り直した時刻（products.last_refresh。ゲーム版の「○時間前に確認」に使う） */
   lr?: number;
+  /** ブランド（products.detail の brand。AI の名前が無い品の仮の名前に使う） */
+  brand?: string | null;
 }
 
 const ORDER: Tier[] = ['S', 'A', 'B', 'C', 'T'];
@@ -191,6 +194,17 @@ function patchCard(x: { card: string; ai: string | null; weak?: string; resale?:
   return JSON.stringify(c);
 }
 
+/** カードの名前（n）を仮の名前にする。元の名前は on に残っている（無ければ入れる） */
+export function withTidyName(card: string, brand?: string | null): string {
+  const c = JSON.parse(card) as { n?: string; on?: string };
+  if (!c.n) return card;
+  const n = tidyName(c.n, brand);
+  if (n === c.n) return card;
+  if (!c.on) c.on = c.n;
+  c.n = n;
+  return JSON.stringify(c);
+}
+
 /** 「1年で最安」と言うのに要る、直近 1 年で価格のあった日数 */
 export const Y1_MIN_DAYS = 300;
 /** 史上最安・90日最安と食い違うと見る差（記録の判定 recordOf と同じ 0.5%） */
@@ -244,7 +258,18 @@ export type TierCodes = (x: { reason: string; short: string; ai: string | null }
  * お得（metrics の D）の高い方、同じならレビューの多い方を残し、まとめた数を vn に（2 以上のときだけ）。
  * 服・靴でない物や親の分からない物はそのまま
  */
-export function mergeVariants<T extends { metrics: string; reviews: number; fashion?: boolean; parent?: string | null; vn?: number }>(rows: T[]): T[] {
+export function mergeVariants<T extends { metrics: string; reviews: number; fashion?: boolean; parent?: string | null; vn?: number; card?: string }>(rows: T[]): T[] {
+  // 服・靴でない物も、親 ASIN が同じで、名前から数字の語・サイズを外すと同じなら（靴のサイズ違い・同じ型の入数違いなど）まとめる。
+  // 親が同じでも名前の違う物（別のゲーム・3 分配器と別の機種など）はまとめない
+  const keyOf = (r: T): string | null => {
+    if (!r.parent) return null;
+    if (r.fashion) return r.parent;
+    if (!r.card) return null;
+    const n = (JSON.parse(r.card) as { n?: string }).n;
+    const k = n ? variantKey(n) : '';
+    return k.length >= 4 ? `${r.parent}|${k}` : null;
+  };
+  const keys = new Map<T, string | null>(rows.map((r) => [r, keyOf(r)]));
   const dOf = new Map<T, number>();
   const D = (r: T) => {
     let d = dOf.get(r);
@@ -254,17 +279,19 @@ export function mergeVariants<T extends { metrics: string; reviews: number; fash
   const best = new Map<string, T>();
   const count = new Map<string, number>();
   for (const r of rows) {
-    if (!r.fashion || !r.parent) continue;
-    count.set(r.parent, (count.get(r.parent) ?? 0) + 1);
-    const b = best.get(r.parent);
-    if (!b || D(r) > D(b) || (D(r) === D(b) && r.reviews > b.reviews)) best.set(r.parent, r);
+    const k = keys.get(r);
+    if (!k) continue;
+    count.set(k, (count.get(k) ?? 0) + 1);
+    const b = best.get(k);
+    if (!b || D(r) > D(b) || (D(r) === D(b) && r.reviews > b.reviews)) best.set(k, r);
   }
   if (!best.size) return rows;
   const out: T[] = [];
   for (const r of rows) {
-    if (!r.fashion || !r.parent) { out.push(r); continue; }
-    if (best.get(r.parent) !== r) continue;
-    const n = count.get(r.parent) ?? 1;
+    const k = keys.get(r);
+    if (!k) { out.push(r); continue; }
+    if (best.get(k) !== r) continue;
+    const n = count.get(k) ?? 1;
     out.push(n > 1 ? { ...r, vn: n } : r);
   }
   return out;
@@ -314,7 +341,10 @@ export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: 
    * 値段が同じ取り直しは D1 に時刻だけの印を残す。一覧（KV）は毎回置き直すので、ここに載せても D1 の書き込みは増えない
    */
   refreshTime?: boolean;
+  /** AI の短い名前がまだ無い品の名前を、仮の名前（tidyName）にする（通販だけ。ゲームの名前は元から短い） */
+  tidyNames?: boolean;
 } = {}): string {
+  if (opts.tidyNames) rows = rows.map((r) => (r.ai ? r : { ...r, card: withTidyName(r.card, r.brand) }));
   const parsed = dedupeRows(mergeVariants(rows)).rows.map((r) => ({ ...r, m: JSON.parse(r.metrics) as Metrics, packOdd: r.packOdd ?? packOddOf(r.card, r.ai) }));
   const fin = finalize(parsed.map((r) => ({
     id: r.id, card: r.card, genre: r.genre, m: r.m, ser: r.ser, reviews: r.reviews, virtual: r.virtual, accessory: r.accessory, shops: r.shops, resale: r.resale, fashion: r.fashion, amzOnly: r.amzOnly, amzStale: r.amzStale, packOdd: r.packOdd, sizeOdd: r.sizeOdd, sizeUnseen: r.sizeUnseen
@@ -323,9 +353,11 @@ export function buildTiers(rows: BuildRow[], sale: SaleState | null, updatedAt: 
   opts.onPriority?.(priorityLists(items, updatedAt));
   const parts: string[] = [];
   for (const t of ORDER) {
-    for (const x of interleave(items.filter((i) => i.tier === t)).slice(0, CAP[t])) {
-      const ax = [x.D, x.m.Q, x.m.P, x.V].map(Math.round);
-      const pc = patchCard(x, dayOf(updatedAt));
+    for (const x0 of interleave(items.filter((i) => i.tier === t)).slice(0, CAP[t])) {
+      const ax = [x0.D, x0.m.Q, x0.m.P, x0.V].map(Math.round);
+      const pc = patchCard(x0, dayOf(updatedAt));
+      // Amazon の長い記録に今より安い日があって「史上最安」を外した品（recx）は、「過去いちばん安い」とも言わない
+      const x = x0.reason === '過去いちばん安い' && pc.includes('"recx":') ? { ...x0, reason: '本物の値下げ', short: '本物の値下げ' } : x0;
       const code = opts.codes ? opts.codes(x, pc) : { top: '', card: pc };
       const card = code.card;
       parts.push(

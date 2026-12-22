@@ -198,6 +198,7 @@ export const UI_JA = {
   'card.kind': '{kind}（{cat}で絞り込む）',
   'card.price': '{shop}で{price}',
   'card.price_more': '（ほか{n}店）',
+  'card.variants': 'ほか{n}サイズ・色',
   'card.price_off': '、実質{pct}%安い',
   'card.price_open': '。店舗別の価格と詳しい情報を開く',
   'card.price_close': '。店舗別の価格と詳しい情報を閉じる',

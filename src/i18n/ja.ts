@@ -25,6 +25,8 @@ export const JA = {
   'reason.resale': '定価で売る品（値下げではない）',
   'reason.virtual': 'サービス・チャージ類（物の値下げではない）',
   'reason.accessory': '特定の製品向けの付属品',
+  'reason.few_reviews': 'レビューがまだ少ない',
+  'reason.one_shop': '比べられた店が1つだけ',
 
   // 短い理由（shortReason の結果。カード用）
   'short.trap_hike': '直前に値上げ→値下げ',
@@ -46,6 +48,8 @@ export const JA = {
   'short.resale': '定価で売る品',
   'short.virtual': 'サービス・チャージ類',
   'short.accessory': '特定の製品向けの付属品',
+  'short.few_reviews': 'レビューがまだ少ない',
+  'short.one_shop': '比べられた店が1つだけ',
 
   // 値動き（trendOf）
   'trend.hike': '値上げ→値下げ',

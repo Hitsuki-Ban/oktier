@@ -355,7 +355,8 @@ export function reasonOf(m: Metrics, ser: Series, tier: Tier, reviews: number, c
   if (reviews > 0 && reviews < 100 && m.Q >= 60) return 'ニッチ分野の上位品が本物の値下げ';
   if (m.D < 60) return '割引は小さめだが、高評価の定番';
   if (ser === 'new') return `${cfg.labels.new}が本物の値下げ`;
-  if (m.trend === '最安値を更新' || m.rec?.first) return '過去いちばん安い';
+  // 「過去いちばん安い」は記録の札（90日最安・記録開始以来最安）と並ぶと食い違って読めるので、史上最安と言える記録のときだけ
+  if ((m.trend === '最安値を更新' && !m.rec) || (m.rec?.first && m.rec.since >= REC_ALL_DAYS)) return '過去いちばん安い';
   return m.P >= 60 ? '高評価の売れ筋が本物の値下げ' : '本物の値下げ';
 }
 
@@ -588,6 +589,13 @@ export interface Final {
 
 export type WeakKind = 'spread' | 'marketSolo' | 'marketFar' | 'amzThin';
 export const WEAK_REASON = '比べた元の価格が怪しい';
+/** 大きな割引（LOWER_REAL 以上）なのに B に置いた品の理由。レビューが LOWER_FEW_REVIEWS 件未満か、比べられた店が 1 つ */
+export const LOWER_REAL = 0.3;
+export const LOWER_FEW_REVIEWS = 10;
+export const FEW_REVIEWS_REASON = 'レビューがまだ少ない';
+export const ONE_SHOP_REASON = '比べられた店が1つだけ';
+/** 下げた理由に差し替えてよい理由（よいことだけを言う文。旧モデル・評価が弱いなどの注意は差し替えない） */
+const GOOD_REASONS = new Set(['過去いちばん安い', '高評価の売れ筋が本物の値下げ', '本物の値下げ', 'ニッチ分野の上位品が本物の値下げ', '最新モデルが本物の値下げ', '他店の相場よりはっきり安い']);
 export const RESALE_REASON = '定価で売る品（値下げではない）';
 /** 普段の価格の根拠が弱いか（TRAP は除く。TRAP は TRAP として出す） */
 export function weakEvidence(it: Pick<Scored, 'm' | 'reviews' | 'shops'>, cfg: ScoringConfig = DEFAULT_SCORING): WeakKind | null {
@@ -690,7 +698,11 @@ export function finalize(items: Scored[], cfg: ScoringConfig = DEFAULT_SCORING):
       : tier !== 'T' && it.virtual ? 'サービス・チャージ類（物の値下げではない）'
       : tier !== 'T' && it.accessory ? '特定の製品向けの付属品'
       : reasonOf(it.raw, it.ser, tier, it.reviews, cfg);
-    out.set(it.id, { V, S, D: it.m.D, tier, reason, short: shortReason(reason), ...(weak ? { weak } : {}), ...(resale ? { resale } : {}), ...(it.strong ? { strong: true } : {}) });
+    // 大きな割引なのに B に置いた品は、よい理由の代わりに下げた理由を短く出す（-55% が B で -10% が A に並んでも分かるように）
+    const lower = tier === 'B' && GOOD_REASONS.has(reason) && !weak && !resale && !it.virtual && !it.accessory && !it.raw.trap && it.raw.real >= LOWER_REAL
+      ? (it.reviews < LOWER_FEW_REVIEWS ? FEW_REVIEWS_REASON : (it.shops ?? 1) < 2 ? ONE_SHOP_REASON : null) : null;
+    const why = lower ?? reason;
+    out.set(it.id, { V, S, D: it.m.D, tier, reason: why, short: shortReason(why), ...(weak ? { weak } : {}), ...(resale ? { resale } : {}), ...(it.strong ? { strong: true } : {}) });
   }
   return out;
 }

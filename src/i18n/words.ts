@@ -83,6 +83,8 @@ export const EN: Words = {
   'reason.resale': 'Sold at fixed price (not a discount)',
   'reason.virtual': 'Service or top-up (not a physical discount)',
   'reason.accessory': 'Accessory for a specific product',
+  'reason.few_reviews': 'Few reviews so far',
+  'reason.one_shop': 'Only one shop to compare',
 
   'short.trap_hike': 'Raised, then cut',
   'short.trap_list': 'Only list price is high',
@@ -103,6 +105,8 @@ export const EN: Words = {
   'short.resale': 'Fixed-price item',
   'short.virtual': 'Service or top-up',
   'short.accessory': 'Product-specific accessory',
+  'short.few_reviews': 'Few reviews so far',
+  'short.one_shop': 'Only one shop to compare',
 
   'trend.hike': 'Raised → cut',
   'trend.start': 'Tracking started',
@@ -145,6 +149,8 @@ export const ZH: Words = {
   'reason.resale': '按定价销售（不是降价）',
   'reason.virtual': '服务·充值类（不是实物降价）',
   'reason.accessory': '特定产品的配件',
+  'reason.few_reviews': '评价还很少',
+  'reason.one_shop': '只有一家店可比较',
 
   'short.trap_hike': '先涨价再降价',
   'short.trap_list': '只是参考价高',
@@ -165,6 +171,8 @@ export const ZH: Words = {
   'short.resale': '按定价销售',
   'short.virtual': '服务·充值类',
   'short.accessory': '特定产品的配件',
+  'short.few_reviews': '评价还很少',
+  'short.one_shop': '只有一家店可比较',
 
   'trend.hike': '涨价→降价',
   'trend.start': '开始记录',
