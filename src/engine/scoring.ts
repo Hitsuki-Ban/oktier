@@ -20,6 +20,8 @@ export interface ScoringConfig {
   /** 品質 Q：評価のベイズ平均を floor〜floor+span で 0〜100 に写す。評価の尺度（★5、% など）に合わせる */
   quality: { priorMean: number; priorWeight: number; floor: number; span: number };
   trap: { hikeRatio: number; hikeMinDays: number; hikeMaxShare: number; revertRatio: number; listShown: number; listReal: number };
+  /** 値下げを繰り返す品の普段の価格を、安い日の値段にする（promoOf）。ゲーム版は定価で売れる日が普通にあるので使わない（false） */
+  promo?: boolean;
   /** 履歴がまだ無い品目を S にするのに要る、相場比の割引率 */
   marketOnlyMinReal: number;
   /** 履歴が無いのに相場よりこれ以上安いのは、セット違い・別の型などのデータの食い違いとみなす */
@@ -110,7 +112,8 @@ export interface Trap { kind: 'hike' | 'list'; weeks: number }
  *  win = 比べる期間の記録の中央値、all = 記録全体（直近 7 日を除く）の中央値、
  *  reg = ショップの通常価格、mkt = 他店の出品価格の中央値（相場）、now = 比べる物が無く今の価格
  */
-export interface UsualBasis { how: 'win' | 'all' | 'reg' | 'mkt' | 'now' | 'stable'; n: number; from?: number; to?: number; /** 上限で抑えた（相場の 1.5 倍・参考価格の 1.2 倍） */ cap?: 'market' | 'list'; /** 売れたと見られる日の値段の中央値の方が安く、それを普段にした（その日数。服・バッグ・靴だけ、作る時に） */ sold?: number }
+export interface UsualBasis { how: 'win' | 'all' | 'reg' | 'mkt' | 'now' | 'stable'; n: number; from?: number; to?: number; /** 上限で抑えた（相場の 1.5 倍・参考価格の 1.2 倍） */ cap?: 'market' | 'list';
+  /** 値下げを繰り返す品：直近 120 日でこの日数、普段の 75% 以下の値段だったので、その日たちの中央値を普段の価格にした（promoOf） */ promo?: number; /** 売れたと見られる日の値段の中央値の方が安く、それを普段にした（その日数。服・バッグ・靴だけ、作る時に） */ sold?: number }
 
 export interface Metrics {
   usual: number;
@@ -251,6 +254,14 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
     usual = med(near.map(([, p]) => p)); usualSrc = 'history';
     ub = { how: 'stable', n: near.length, from: near[0][0], to: near[near.length - 1][0] };
   }
+  // 決まった値下げの繰り返し：直近 120 日のうち 3 割以上の日が「普段」の 75% 以下で、それが 3 回以上に分かれて来ているなら、
+  // 高い方の値段は売るための値段ではなく、セールの合間に戻しているだけ（例：¥99,800 と ¥44,800 を行き来する掃除機）。
+  // その安い日たちの値段の中央値を普段の価格にする（今がその値段なら割引ではない。それより下がっていれば、その差が割引）
+  let usualPromo: UsualBasis['promo'];
+  if (cfg.promo !== false && usualSrc === 'history' && !usualStable) {
+    const p = promoOf(past, x.today, usual);
+    if (p) { usual = p.med; usualPromo = p.n; ub = { ...ub, promo: p.n }; }
+  }
   // 普段の価格の上限：今日の相場の 1.5 倍、参考価格の 1.2 倍（低い方）
   let usualCapped: Metrics['usualCapped'];
   // 上限は今の価格より下げない（上限が今より安いなら、割引ではないというだけ）。参考価格が今の半分未満なら、参考価格の方を疑って使わない
@@ -284,7 +295,7 @@ export function computeMetrics(x: MetricsInput, cfg: ScoringConfig = DEFAULT_SCO
   const t = cfg.trap;
   let trap: Trap | null = null;
   // 続いている値段を普段にしたときは割引を言っていないので、値上げしてから下げる「盛り」は見ない
-  if (usualSrc === 'history' && pre.length >= 7 && !usualStable) {
+  if (usualSrc === 'history' && pre.length >= 7 && !usualStable && !usualPromo) {
     const hikeDays = pre.filter((p) => p > usual * t.hikeRatio).length;
     if (hikeDays >= t.hikeMinDays && hikeDays / pre.length <= t.hikeMaxShare && x.now >= usual * t.revertRatio) {
       trap = { kind: 'hike', weeks: Math.max(1, Math.round(hikeDays / 7)) };
@@ -407,6 +418,31 @@ export function judgeSizes(price: number, prices: number[]): SizeJudge {
  * 中央値が表示の値段より安ければ表示の値段のまま（比 1）。値段の分かる子が 2 つ未満でサイズ違いがあれば分からない（null）。
  * 48 時間より古い結果も null
  */
+// 値下げの繰り返し（promoOf）：見る期間・「安い日」とみなす深さ・安い日の割合・安い日のかたまりの数・見るのに要る日数
+export const PROMO_WINDOW = 120;
+export const PROMO_DEPTH = 0.75;
+export const PROMO_SHARE = 0.3;
+export const PROMO_RUNS = 3;
+export const PROMO_MIN_DAYS = 60;
+/**
+ * 決まった値下げを繰り返す品か。past（今日を除く）の直近 PROMO_WINDOW 日のうち、usual の PROMO_DEPTH 倍以下の日が
+ * PROMO_SHARE 以上あり、それが PROMO_RUNS 回以上のかたまりに分かれていれば、その日たちの日数と値段の中央値。
+ * 1 回の長い値下げ（値段そのものが下がった）は 1 かたまりなので当たらない（それは usualStable が見る）。
+ * 大きなセールのたびに下がる品（年に数回・数日ずつ）は割合が足りないので当たらない
+ */
+export function promoOf(past: [number, number][], today: number, usual: number): { n: number; med: number } | null {
+  const win = past.filter(([d]) => d >= today - PROMO_WINDOW && d < today);
+  if (win.length < PROMO_MIN_DAYS || !(usual > 0)) return null;
+  const thr = usual * PROMO_DEPTH;
+  const lows: number[] = [];
+  let runs = 0, inRun = false;
+  for (const [, p] of win) {
+    if (p <= thr) { lows.push(p); if (!inRun) { runs++; inRun = true; } } else inRun = false;
+  }
+  if (lows.length < win.length * PROMO_SHARE || runs < PROMO_RUNS) return null;
+  return { n: lows.length, med: med(lows) };
+}
+
 /**
  * 比べる期間（[from, to) の日インデックス）のうち売れた日の価格の数と中央値。日の価格は hist（今日を除く）から。売れた日が無ければ null
  */
