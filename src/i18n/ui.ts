@@ -101,6 +101,7 @@ export const UI_JA = {
   'tier.count': ' 件',
   'tier.fold_open': '{n}件を見る',
   'tier.fold_close': '閉じる',
+  'tier.more': 'あと{n}件を見る',
 
   // カード
   'card.trap': 'TRAP',

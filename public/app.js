@@ -121,6 +121,7 @@ const st = {
   virt: GAME ? true : store.get('oktier.virt', false),
   voted: new Set(store.get('oktier.voted', [])),   // アリを押した商品 = 巣に保存した商品
   cOpen: false,
+  more: new Set(), // 頭だけ出している Tier（S・A・B）のうち、「あと N 件を見る」で全部開いたもの
   open: null,      // 詳細を開いている商品の id（1 件だけ）
   sv: new Set(),   // 割引の札を「¥x お得」にしている商品（タップで切り替え。保存しない）
   calcOpen: false, // 詳細の「価格の計算」を開いているか（描き直しても保つ）
@@ -618,6 +619,10 @@ function cardHtml(it) {
     ${recapHtml(it)}
   </article>`;
 }
+/** Tier ごとに最初に出す件数と、その下に残っていても全部出す件数 */
+// ゲーム版は件数が少ないので畳まない
+const TOP_N = GAME ? {} : { S: 12, A: 12, B: 12 };
+const TOP_SLACK = 4;
 const rowsLen = (c) => c.sh.length;
 // ゲーム版の Steam へのリンクは nofollow・sponsored を付けない（買いアリはアフィリエイトなので sponsored）
 const REL = GAME ? 'noopener' : 'noopener sponsored';
@@ -701,9 +706,14 @@ function render() {
     const T = k === 'T' ? { name: t('tier.T_name'), desc: t('tier.T') } : TIERS[k];
     const fold = k === 'C' && foldC;
     const show = !fold || st.cOpen;
+    // S・A・B は頭の TOP_N 件だけ出し、残りは「あと N 件を見る」で開く（S が 100 件近くあるとスマホで 50 行になるため）。
+    // 残りが少ない（TOP_SLACK 件以下）・開いている詳細が残りの方にあるときは全部出す
+    const cut = TOP_N[k] && list.length > TOP_N[k] + TOP_SLACK && !st.more.has(k) && !list.slice(TOP_N[k]).some((it) => it.c.id === st.open) ? TOP_N[k] : list.length;
+    const shown = list.slice(0, cut);
+    const rest = list.length - cut;
     html += `<section aria-label="${T.name}"${k === 'T' ? ' id="trap" tabindex="-1"' : ''}><div class="th"><span class="tk ${k}">${tkMark(k)}</span><span class="tn"><small>${T.name}</small><b>${T.desc}</b></span>
       ${fold ? `<button type="button" class="fold" data-act="fold" aria-expanded="${st.cOpen}">${st.cOpen ? t('tier.fold_close') : t('tier.fold_open', { n: list.length })}</button>` : `<span class="tc">${list.length}<small>${t('tier.count')}</small></span>`}</div>
-      ${show ? `<div class="grid${k === 'S' ? ' gS' : ''}">${list.map((it) => cardHtml(it) + (st.open === it.c.id ? dtlHtml(it) : '')).join('')}</div>` : ''}</section>`;
+      ${show ? `<div class="grid${k === 'S' ? ' gS' : ''}">${shown.map((it) => cardHtml(it) + (st.open === it.c.id ? dtlHtml(it) : '')).join('')}</div>${rest ? `<button type="button" class="more" data-act="more" data-t="${k}">${t('tier.more', { n: rest })}</button>` : ''}` : ''}</section>`;
   }
   if (!vis.length) {
     // 0 件：どちらかの条件を外す・すべてに戻す
@@ -1217,6 +1227,7 @@ document.addEventListener('click', (e) => {
   switch (btn.dataset.act) {
     case 'det': toggleDetail(id); break;
     case 'fold': toggleFold(btn); break;
+    case 'more': st.more.add(btn.dataset.t); render(); break;
     case 'ari': vote(btn, id); break;
     case 'sv': toggleSave(btn, id); break;
     case 'wq': btn.setAttribute('aria-expanded', String(btn.getAttribute('aria-expanded') !== 'true')); break;

@@ -123,6 +123,8 @@ section{display:flex;flex-direction:column;gap:10px}
 .tc{margin-left:auto;font-family:'Anton',sans-serif;font-size:24px}
 .tc small{font-family:'Zen Kaku Gothic New',sans-serif;font-size:12px;font-weight:700}
 .fold{margin-left:auto;min-height:44px;padding:0 14px;border-radius:999px;border:1.5px solid var(--ink);background:var(--card);font-size:13px;font-weight:900;cursor:pointer;transition:transform .1s,background .12s}
+.more{display:block;margin:14px auto 0;min-height:44px;padding:0 22px;border-radius:999px;border:1.5px solid var(--ink);background:var(--card);font-size:14px;font-weight:900;cursor:pointer}
+.more:active{transform:scale(.97)}
 @media (hover:hover){.fold:hover{background:var(--ink);color:var(--bg)}}
 .fold:active{transform:scale(.95)}
 .S{background:var(--S);color:#fff}.A{background:var(--A);color:#17150F}.B{background:var(--B);color:#fff}.C{background:var(--C);color:var(--ink)}.T{background:var(--T);color:#fff}
