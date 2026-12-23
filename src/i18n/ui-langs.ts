@@ -56,6 +56,9 @@ export const UI_EN: Ui = {
   'view.final': 'Final ranking',
   'view.live': 'Price drops now',
   'view.live_title': 'Price drops now',
+  'view.back': 'Back to the current ranking',
+  'past.title': 'How past sales turned out',
+  'past.item': '{sale} (until {date})',
 
   'recap.up': '+{diff} after the sale',
   'recap.same': 'Same price now',
@@ -387,6 +390,9 @@ export const UI_ZH: Ui = {
   'view.final': '结束时的排名',
   'view.live': '现在的降价',
   'view.live_title': '现在的降价',
+  'view.back': '返回当前排行',
+  'past.title': '往期促销的事后对照',
+  'past.item': '{sale}（截至{date}）',
 
   'recap.up': '结束后 +{diff}',
   'recap.same': '现在价格相同',

@@ -5,7 +5,7 @@ import { siteMode, type SaleState, type SiteState } from './engine/sale';
 import demo from './demo.json';
 import { crawlInWorker, type Env } from './env';
 import type { Job } from './jobs';
-import { buildAndStore, detect, detectSale, MODE_KEY, MODE_OVERRIDE_KEY, recapKeyOf, runJob, scheduleCrawl, servedFinal, siteInfoOf, withSite } from './pipeline';
+import { buildAndStore, detect, detectSale, MODE_KEY, MODE_OVERRIDE_KEY, PAST_KEY, pastOf, recapKeyOf, runJob, scheduleCrawl, servedFinal, siteInfoOf, withSite } from './pipeline';
 import { resolve as resolveLocale, DEFAULT_LOCALE } from './i18n/locale';
 import { UI_JA } from './i18n/ui';
 import { i18nKey } from './i18n/translate';
@@ -45,6 +45,7 @@ async function tiers(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   // アーカイブ中（登録したセールが終わってから ARCHIVE_DAYS 日）は、終了時点の順位を返す。?live=1 なら今の一覧。
   // どちらを返すかは KV のモードで決まる。キャッシュ（2 分）は同じ URL で持つので、切り替わりは最大 2 分遅れる
   const q = new URL(req.url).searchParams;
+  if (q.has('sale')) return pastTiers(req, env, ctx, q.get('sale'));
   const live = q.get('live') === '1';
   // 中身は言語に依らない（日本語の欄と、言語に依らないコード）。画面が /api/i18n と合わせて訳す。?lang= は見ない
   const key = new Request(new URL(`/api/tiers${live ? '?live=1' : ''}`, req.url).toString());
@@ -55,6 +56,28 @@ async function tiers(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   // 画面がモード（待機・アクティブ・アーカイブ）と、モードを決めたセールを知れるよう、先頭に site を足す
   const site = siteInfoOf(await env.KV.get(MODE_KEY));
   const res = json(withSite(body ?? JSON.stringify(demo), site), 200, { 'Cache-Control': 'public, max-age=120' });
+  ctx.waitUntil(cache.put(key, res.clone()));
+  return res;
+}
+
+/** 過去のセール（KV sales_past）から、?sale= の値に当たる物。無ければ null */
+async function pastSaleOf(env: Env, v: string | null) {
+  const id = Number(v);
+  if (!v || !Number.isInteger(id) || id <= 0) return null;
+  return pastOf(await env.KV.get(PAST_KEY)).find((x) => x.id === id) ?? null;
+}
+
+/** 過去のセールの終了時点の順位（?sale=<セールID>）。中身は変わらないので 1 時間持つ。site の past で画面が「過去のセール」と分かる */
+async function pastTiers(req: Request, env: Env, ctx: ExecutionContext, v: string | null): Promise<Response> {
+  const cache = caches.default;
+  const key = new Request(new URL(`/api/tiers?sale=${encodeURIComponent(v ?? '')}`, req.url).toString());
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const s = await pastSaleOf(env, v);
+  const body = s ? await env.KV.get(`final:${s.id}`) : null;
+  if (!s || !body) return json({ error: 'not found' }, 404, { 'Cache-Control': 'public, max-age=300' });
+  const site = { mode: 'archive' as const, sale: { id: s.id, name: s.name, start: s.start, end: s.end }, until: null, past: true };
+  const res = json(withSite(body, site), 200, { 'Cache-Control': 'public, max-age=3600' });
   ctx.waitUntil(cache.put(key, res.clone()));
   return res;
 }
@@ -271,7 +294,18 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (path === '/api/gprice' && req.method === 'GET') return await gprice(req, env, ctx);
     if (path === '/api/epic' && req.method === 'GET') return await epic(req, env, ctx);
     if (path === '/api/vote' && req.method === 'POST') return await vote(req, env);
+    if (path === '/api/sales' && req.method === 'GET') {
+      // 過去のセール（終了時点の順位が残っている物）の一覧。新しい順
+      return json(JSON.stringify({ v: 1, items: pastOf(await env.KV.get(PAST_KEY)) }), 200, { 'Cache-Control': 'public, max-age=600' });
+    }
     if (path === '/api/recap' && req.method === 'GET') {
+      // ?sale=<セールID>：過去のセールの答え合わせ（アーカイブが終わった後は、最後に集計した物のまま）
+      const sv = url.searchParams.get('sale');
+      if (sv !== null) {
+        const ps = await pastSaleOf(env, sv);
+        const pb = ps ? await env.KV.get(recapKeyOf(ps.id)) : null;
+        return pb ? json(pb, 200, { 'Cache-Control': 'public, max-age=600' }) : json({ error: 'not found' }, 404);
+      }
       // 答え合わせ（アーカイブ中のセールの、終了時点の S・A・TRAP のその後の値段）。アーカイブでなければ 404
       const st = (await env.KV.get(MODE_KEY, 'json')) as SiteState | null;
       const body = st?.mode === 'archive' && st.sale?.id != null ? await env.KV.get(recapKeyOf(st.sale.id)) : null;

@@ -655,6 +655,8 @@ export interface SiteInfo {
   mode: SiteMode;
   sale: { id: number | null; name: string; start: number; end: number | null } | null;
   until: number | null;
+  /** 過去のセール（?sale=）を出しているとき true */
+  past?: boolean;
 }
 export function siteInfoOf(raw: string | null): SiteInfo | null {
   if (!raw) return null;
@@ -677,6 +679,47 @@ export function withSite(body: string, site: SiteInfo | null): string {
 
 /** 答え合わせを置く KV のキー */
 export const recapKeyOf = (saleId: number) => `recap:${saleId}`;
+
+/** 過去のセール（終わっていて、終了時点の順位 final:<セールID> が残っている物）の一覧を置く KV のキー */
+export const PAST_KEY = 'sales_past';
+export interface PastSale { id: number; name: string; start: number; end: number }
+/** 過去のセールの一覧を読む（新しい順）。無い・壊れていれば空 */
+export function pastOf(raw: string | null): PastSale[] {
+  try {
+    const v = raw ? (JSON.parse(raw) as { items?: PastSale[] }).items : null;
+    return Array.isArray(v) ? v.filter((x) => Number.isInteger(x?.id) && typeof x.name === 'string' && x.end > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 過去のセールの一覧（KV sales_past）を保つ。待機中に前のセールの答え合わせへ入れるように、画面が /api/sales で読む。
+ *  - まだ一覧が無ければ一度だけ、終わったセール（sale_events）のうち final:<セールID> が残っている物で作る
+ *  - アーカイブ中で、終了時点の順位を写し終えたセールが一覧に無ければ足す
+ * 中身が変わったときだけ書く（ふだんの回は KV を 1 回読むだけ）
+ */
+export async function keepPast(env: Env, state: SiteState, now: number): Promise<'seeded' | 'added' | 'same'> {
+  const raw = await env.KV.get(PAST_KEY);
+  let list = pastOf(raw);
+  let how: 'seeded' | 'added' | 'same' = 'same';
+  if (raw === null) {
+    const { results } = await env.DB.prepare(
+      'SELECT id, name, start_at AS start, end_at AS end FROM sale_events WHERE end_at IS NOT NULL AND end_at <= ? ORDER BY end_at DESC LIMIT 20'
+    ).bind(now).all<PastSale>();
+    for (const r of results ?? []) if (await env.KV.get(`final:${r.id}`)) list.push({ id: r.id, name: r.name, start: r.start, end: r.end });
+    how = 'seeded';
+  }
+  const s = state.sale;
+  if (state.mode === 'archive' && state.finalKey && s?.id != null && s.end && s.end <= now && !list.some((x) => x.id === s.id) && (await env.KV.get(state.finalKey))) {
+    list.push({ id: s.id, name: s.name, start: s.start, end: s.end });
+    if (how === 'same') how = 'added';
+  }
+  if (how === 'same') return how;
+  list = list.sort((a, b) => b.end - a.end).slice(0, 20);
+  await env.KV.put(PAST_KEY, JSON.stringify({ v: 1, items: list }));
+  return how;
+}
 
 /**
  * 答え合わせを集計して KV に置く（中身が変わったときだけ。組み立てた時刻だけの違いでは書かない）。
@@ -730,6 +773,8 @@ export async function buildAndStore(env: Env) {
   if (tiersJson) await keepFinal(env, now, state);
   // アーカイブ中は答え合わせ（終了時点の S・A・TRAP がその後いくらか）を集計して KV recap:<セールID> に置く
   const recap = state.mode === 'archive' ? await storeRecap(env, state, now) : null;
+  // 過去のセールの一覧（待機中に前の答え合わせへ入れるように）
+  if (tiersJson) await keepPast(env, state, now);
   if (tiersJson) await env.KV.put('tiers', tiersJson);
   // 次の巡回で優先して取り直す品（S・A・A のすぐ下の B）。値段が同じなら書き込みは増えないよう、中身が変わったときだけ書く。
   // 画面の Tier と食い違わないよう、取り直しのやり方（REFRESH_MODE）や組み立ての出どころ（巡回・管理用の組み立て）にかかわらず毎回そろえる
