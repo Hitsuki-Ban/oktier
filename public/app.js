@@ -701,7 +701,9 @@ function render() {
     // Tier の中は割引の大きい順（同じなら元の並び）
     // 根拠の弱い割引（wk、「?」付き）は並びでは 0% 扱い（Tier の判定と同じ）
     const key = (c) => (c.wk ? 0 : off(c));
-    const list = vis.filter((it) => it.t === k).map((it, i) => [it, i]).sort((a, b) => key(b[0].c) - key(a[0].c) || a[1] - b[1]).map(([it]) => it);
+    // ゲーム版の日本語・中国語の画面では、同じ Tier の中でその言語で遊べる物を先に（言語の対応が分からない物は後ろに回さない）
+    const lk = (c) => (GAME && LANG !== 'en' ? (LANG === DEFAULT_LOCALE ? c.gd?.ja : c.gl?.lv) === 0 ? 1 : 0 : 0);
+    const list = vis.filter((it) => it.t === k).map((it, i) => [it, i]).sort((a, b) => lk(a[0].c) - lk(b[0].c) || key(b[0].c) - key(a[0].c) || a[1] - b[1]).map(([it]) => it);
     if (!list.length) continue;
     const T = k === 'T' ? { name: t('tier.T_name'), desc: t('tier.T') } : TIERS[k];
     const fold = k === 'C' && foldC;
@@ -1381,7 +1383,11 @@ async function renderEpic() {
       + `<p class="em"><span class="eu">${t('epic.until', { at: at(x.e) })}</span>${devOf(x) ? `<span class="edv">${esc(t('game.dev', { dev: devOf(x) }))}</span>` : ''}${steam(x)}</p>`
       + `<a class="eg" href="${href(x)}" target="_blank" rel="noopener">${esc(t('epic.get'))}</a></div></div>`;
   };
-  el.innerHTML = `<p class="eh"><b>${cur.length ? t('epic.title') : t('epic.soon')}</b></p>`
+  // スマホ（幅 560px 以下）では、最初は 1 行の帯（小さな画像・名前・期限）に畳み、「詳しく」で開く（ランキングを最初の画面に入れるため）。PC は CSS で畳まない
+  el.classList.toggle('fold', cur.length > 0 && !st.epicOpen);
+  if (!el.dataset.tg) { el.dataset.tg = '1'; el.addEventListener('click', (e) => { if (!e.target.closest('.etg')) return; st.epicOpen = !st.epicOpen; renderEpic().then(() => el.querySelector('.etg')?.focus()); }); }
+  const tg = cur.length ? `<button type="button" class="etg" aria-expanded="${!!st.epicOpen}">${esc(t(st.epicOpen ? 'epic.close' : 'epic.open'))}</button>` : '';
+  el.innerHTML = `<p class="eh"><b>${cur.length ? t('epic.title') : t('epic.soon')}</b>${tg}</p>`
     + (cur.length ? `<div class="ebs">${cur.map(banner).join('')}</div>` : '')
     + (nxt.length ? `<p class="en">${t('epic.next', { at: at(nxt[0].s), names: nxt.map((x) => (x.p && !x.my ? `<a href="${href(x)}" target="_blank" rel="noopener">${nm(x)}</a>` : nm(x))).join(t('dtl.sep')) })}</p>` : '');
   el.hidden = false;
