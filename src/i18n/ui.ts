@@ -60,6 +60,9 @@ export const UI_JA = {
   'view.final': '終了時点の順位',
   'view.live': 'いまの値下がり',
   'view.live_title': 'いまの値下がり',
+  'view.back': 'いまのランキングへ',
+  'past.title': '過去のセールの答え合わせ',
+  'past.item': '{sale}（{date}まで）',
 
   // 答え合わせ（終了時点の値段と、その後の値段。差が 5% 未満は同じ）
   'recap.up': '終了後 +{diff}',

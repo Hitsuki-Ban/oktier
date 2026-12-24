@@ -128,8 +128,11 @@ const st = {
   base: null,      // 最初に読んだ一覧（アーカイブ中は終了時点の順位）
   live: null,      // アーカイブ中に「いまの値下がり」を選んだときの今の一覧（選んだときに読む）
   view: new URLSearchParams(location.search).get('v') === 'live' ? 'live' : 'final', // アーカイブ中の表示（終了時点・いま）
-  recap: null      // 答え合わせ（/api/recap。アーカイブ中だけ）
+  recap: null,     // 答え合わせ（/api/recap。アーカイブ中だけ）
+  past: []         // 過去のセール（/api/sales。終了時点の順位が残っている物、新しい順）
 };
+// 過去のセールを見ているとき（?sale=<セールID>）。そのセールの終了時点の順位と答え合わせを出す
+const PAST = (() => { const v = new URLSearchParams(location.search).get('sale'); return /^\d{1,6}$/.test(v ?? '') ? v : null; })();
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
 // ───────── 計算 ─────────
@@ -1068,6 +1071,7 @@ function renderHead() {
   $('#rsum').textContent = sum;
   $('#rsum').hidden = !sum;
   viewTabs();
+  renderPast();
   // Tier ごとの件数（実体のない物を隠しているときは数えない）
   const its = d.items.filter((it) => st.virt || !it.vr);
   $('#hs').innerHTML = ['S', 'A', 'B', 'T'].map((k) => {
@@ -1103,11 +1107,13 @@ function viewTabs() {
   if (!hasFinal()) { el.hidden = true; return; }
   el.hidden = false;
   el.setAttribute('aria-label', t('view.label'));
+  // 過去のセール：終了時点の順位と、いまのランキングへ戻る入口
+  if (PAST) { el.innerHTML = `<button type="button" class="chip vt" aria-pressed="true">${t('view.final')}</button><a class="chip vt" href="/">${t('view.back')}</a>`; return; }
   el.innerHTML = [['final', t('view.final')], ['live', t('view.live')]]
     .map(([v, l]) => `<button type="button" class="chip vt" data-view="${v}" aria-pressed="${st.view === v}">${l}</button>`).join('');
 }
 async function setView(v) {
-  if (v === st.view || !hasFinal()) return;
+  if (v === st.view || !hasFinal() || PAST) return;
   st.view = v;
   if (v === 'live' && !st.live) {
     try { st.live = await getTiers(true); } catch { st.view = 'final'; $('#main').innerHTML = `<p class="empty">${t('site.load_error')}</p>`; return; }
@@ -1248,7 +1254,7 @@ toggle('oktier.virt', $('#virt'), 'virt');
 // 一覧を読む。live = アーカイブ中の今の一覧（?live=1）
 // 一覧は言語に依らない（index.html の preload と同じ URL）。日本語以外は、読んだ後に手元で訳す（localize）
 async function getTiers(live = false) {
-  const [res, tr, gd, gl, gp] = await Promise.all([fetch('/api/tiers' + (live ? '?live=1' : '')), getI18n(), getGdetail(), getGloc(), getGprice()]);
+  const [res, tr, gd, gl, gp] = await Promise.all([fetch('/api/tiers' + (live ? '?live=1' : PAST ? `?sale=${PAST}` : '')), getI18n(), getGdetail(), getGloc(), getGprice()]);
   const d = localize(await res.json(), tr);
   // ゲーム版：ゲームの中身を appid で付ける（返らなかった品 x は付けない）
   if (gd?.items) for (const it of d.items ?? []) { const id = appidOf(it.c); const g = gd.items[id]; if (g && !g.x) it.c.gd = g; const w = gd.w?.[id]; if (w && !w.x) it.c.gw = w; }
@@ -1437,25 +1443,51 @@ function localize(d, tr) {
 // 答え合わせ（アーカイブ中だけ）。読めなければ出さない
 async function loadRecap() {
   try {
-    const res = await fetch('/api/recap');
+    const res = await fetch(PAST ? `/api/recap?sale=${PAST}` : '/api/recap');
     if (!res.ok) return;
     st.recap = await res.json();
   } catch { return; }
   if (showingFinal()) { renderHead(); render(); }
 }
+// 過去のセールの一覧（買いアリだけ）。読めなければ出さない
+async function loadPast() {
+  if (GAME) return;
+  try {
+    const res = await fetch('/api/sales');
+    if (!res.ok) return;
+    st.past = (await res.json()).items ?? [];
+  } catch { return; }
+  renderPast();
+}
+// 過去のセールの答え合わせへの入口：待機中・アーカイブ中・過去のセールを見ているとき。いま出しているセールは除く
+function renderPast() {
+  const el = $('#past');
+  if (!el) return;
+  const d = st.base;
+  const m = d ? modeOf(d) : null;
+  const cur = saleOf(d ?? {})?.id;
+  const its = (st.past ?? []).filter((s) => s.id !== cur);
+  if (GAME || !d || m === 'active' || !its.length) { el.hidden = true; return; }
+  el.hidden = false;
+  el.setAttribute('aria-label', t('past.title'));
+  el.innerHTML = `<span class="pl">${t('past.title')}</span>` + its.slice(0, 4).map((s) =>
+    `<a class="chip ps" href="/?sale=${encodeURIComponent(s.id)}">${t('past.item', { sale: esc(s.name), date: esc(mdOf(s.end * 1000)) })}</a>`).join('');
+}
 async function load() {
   try {
     st.base = await getTiers(false);
     st.data = st.base;
+    if (PAST) st.view = 'final';
     if (hasFinal()) {
       loadRecap();
-      if (st.view === 'live') { st.live = await getTiers(true); st.data = st.live; }
+      if (st.view === 'live' && !PAST) { st.live = await getTiers(true); st.data = st.live; }
     } else st.view = 'final';
   } catch {
     $('#main').innerHTML = `<p class="empty">${t('site.load_error')}</p>`;
     return;
   }
   renderHead();
+  loadPast();
   loadEpic();
   $('#main').classList.add('fresh');
   render();
