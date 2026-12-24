@@ -444,6 +444,8 @@ const WK_TIP = t('card.weak_tip');
  * ゲーム版の Steam は出品の時刻が日の始まりに丸めてあるので、品ごとに最後に取り直した時刻（一覧の lr）があればそちらを使う
  */
 function checkedAt(c, lr) {
+  // 終了時点の順位（アーカイブ・過去のセール）は、その時の値段の記録なので、確認の鮮度は出さない（その後は答え合わせの行が出す）
+  if (showingFinal()) return '';
   // いちばん安い Amazon の価格（Keepa）が 3 時間以上古い：今もその値段か確かめているところ
   const s0 = (c.sh || [])[0];
   if (c.stl || (s0 && s0.k === 'a' && s0.at > 0 && Date.now() / 1000 - s0.at >= 3 * 3600)) return t('ck.checking');
