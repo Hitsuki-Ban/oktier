@@ -1,6 +1,6 @@
 // 取得パイプライン（Cloudflare 層）：cron でジョブを積み、Queue で 1 件ずつ処理し、cron で Tier を組み立てる。
 // ドメイン（通販・ゲームなど）の違いは Domain 越しにだけ扱う。ここにはショップ名も API も出てこない。
-import { enrich, KINDS, PROMPT_VERSION, PV_KEEP, type Effort, type EnrichOptions, type Facts, type Route } from './ai';
+import { enrich, KINDS, PROMPT_VERSION, PV_KEEP, type Effort, type Kind, type EnrichOptions, type Facts, type Route } from './ai';
 import { domainFrom, scoringOf } from './domain';
 import {
   AMZ_STALE_SEC, sizeOddOf, sizeCoreOf, soldOf, soldUsual, scaleNow, buildTiers, computeMetrics, contentShown, dayIndexOfDay, dayInfoOf, dropSolo, dropUntrusted, listCapOf, listBaseOf, isBookGenre, isFashion, isAmazonBrand, LIST_CAP_BOOK, LIST_CAP_RATIO, trustCap, usualCapOf, currentSale, dayIndex, detectFromIndex, detectFromPeriods, effective, jstDay, makeCard,
@@ -9,6 +9,7 @@ import {
 import type { Env } from './env';
 import { d1Budget, makeBudget, type AiBudget, type BudgetDb, type Pool } from './aiBudget';
 import { addCodes } from './i18n/tiers';
+import { kindCode } from './i18n/codes';
 import { num } from './env';
 import { chunk, type Job } from './jobs';
 import { redact, SkipError } from './lib/http';
@@ -680,6 +681,46 @@ export function withSite(body: string, site: SiteInfo | null): string {
 /** 答え合わせを置く KV のキー */
 export const recapKeyOf = (saleId: number) => `recap:${saleId}`;
 
+/**
+ * AI が付けた種類（ai.kind）の誤りを手で直す表（商品 ID → 種類）。順位・値段・割引・件数は変えず、種類と種類のコードだけ直す。
+ * 2026-12-24 ブラックフライデーの終了時点の順位で見つけた物（Hitsuki さんの OK）。今の一覧に同じ品が出たときも同じに直る
+ */
+export const KIND_FIX: Readonly<Record<number, Kind>> = { 4600: '靴', 4620: '靴', 4693: '靴', 3208: '靴', 1105: '靴' };
+/** 表を当てたしるし（表を変えたら、保存した終了時点の順位にもう一度当てる） */
+export const KIND_FIX_KEY = 'kind_fix';
+const kindFixSig = () => JSON.stringify(KIND_FIX);
+
+/** 一覧の JSON に表を当てる。直す所があれば新しい JSON、無ければ null（先頭の "final" などの並びは保つ） */
+export function fixKindsIn(body: string | null): string | null {
+  if (!body) return null;
+  const d = JSON.parse(body) as { items?: { c?: { id?: number; kc?: string }; ai?: { kind?: string } }[] };
+  let n = 0;
+  for (const it of d.items ?? []) {
+    const k = it.c?.id != null ? KIND_FIX[it.c.id] : undefined;
+    if (!k || !it.ai || (it.ai.kind === k && it.c!.kc === kindCode(k))) continue;
+    it.ai.kind = k;
+    const kc = kindCode(k);
+    if (kc) it.c!.kc = kc;
+    n++;
+  }
+  return n ? JSON.stringify(d) : null;
+}
+
+/** 保存した終了時点の順位（過去のセールとアーカイブ中のセール）に表を当てる。表が変わったときだけ読み書きする */
+export async function fixFinalKinds(env: Env, past: PastSale[], state: SiteState): Promise<number> {
+  const sig = kindFixSig();
+  if ((await env.KV.get(KIND_FIX_KEY)) === sig) return 0;
+  const keys = new Set(past.map((x) => `final:${x.id}`));
+  if (state.finalKey) keys.add(state.finalKey);
+  let n = 0;
+  for (const k of keys) {
+    const fixed = fixKindsIn(await env.KV.get(k));
+    if (fixed) { await env.KV.put(k, fixed); n++; }
+  }
+  await env.KV.put(KIND_FIX_KEY, sig);
+  return n;
+}
+
 /** 過去のセール（終わっていて、終了時点の順位 final:<セールID> が残っている物）の一覧を置く KV のキー */
 export const PAST_KEY = 'sales_past';
 export interface PastSale { id: number; name: string; start: number; end: number }
@@ -774,8 +815,11 @@ export async function buildAndStore(env: Env) {
   // アーカイブ中は答え合わせ（終了時点の S・A・TRAP がその後いくらか）を集計して KV recap:<セールID> に置く
   const recap = state.mode === 'archive' ? await storeRecap(env, state, now) : null;
   // 過去のセールの一覧（待機中に前の答え合わせへ入れるように）
-  if (tiersJson) await keepPast(env, state, now);
-  if (tiersJson) await env.KV.put('tiers', tiersJson);
+  if (tiersJson) {
+    await keepPast(env, state, now);
+    await fixFinalKinds(env, pastOf(await env.KV.get(PAST_KEY)), state);
+  }
+  if (tiersJson) await env.KV.put('tiers', fixKindsIn(tiersJson) ?? tiersJson);
   // 次の巡回で優先して取り直す品（S・A・A のすぐ下の B）。値段が同じなら書き込みは増えないよう、中身が変わったときだけ書く。
   // 画面の Tier と食い違わないよう、取り直しのやり方（REFRESH_MODE）や組み立ての出どころ（巡回・管理用の組み立て）にかかわらず毎回そろえる
   if (prio) {
