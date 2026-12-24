@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keepPast, pastOf, PAST_KEY } from '../src/pipeline';
+import { fixFinalKinds, fixKindsIn, keepPast, pastOf, PAST_KEY } from '../src/pipeline';
 import type { Env } from '../src/env';
 import type { SiteState } from '../src/engine';
 
@@ -47,5 +47,28 @@ describe('過去のセールの一覧（sales_past）', () => {
     expect(pastOf(null)).toEqual([]);
     expect(pastOf('xx')).toEqual([]);
     expect(pastOf('{"items":[{"id":"1","name":"x","end":1}]}')).toEqual([]);
+  });
+});
+
+describe('種類の手直し（KIND_FIX）', () => {
+  it('表の品だけ ai.kind と kc を直し、順位・値段・先頭の final は変えない', () => {
+    const body = JSON.stringify({ final: 2000, items: [
+      { t: 'S', c: { id: 4600, kc: 'service', usual: 5500 }, ai: { kind: 'サービス', name: 'Crocs' } },
+      { t: 'A', c: { id: 1, kc: 'tv' }, ai: { kind: 'テレビ' } }
+    ] });
+    const out = JSON.parse(fixKindsIn(body)!);
+    expect(out.items[0]).toEqual({ t: 'S', c: { id: 4600, kc: 'shoes', usual: 5500 }, ai: { kind: '靴', name: 'Crocs' } });
+    expect(out.items[1]).toEqual({ t: 'A', c: { id: 1, kc: 'tv' }, ai: { kind: 'テレビ' } });
+    expect(fixKindsIn(body)!.startsWith('{"final":2000,')).toBe(true);
+    expect(fixKindsIn(JSON.stringify(out))).toBeNull();
+  });
+  it('保存した終了時点の順位には、表が変わったときだけ当てる', async () => {
+    const f = JSON.stringify({ final: 2000, items: [{ t: 'S', c: { id: 3208 }, ai: { kind: 'スピーカー' } }] });
+    const { env, m, puts } = envOf({ 'final:1': f }, []);
+    expect(await fixFinalKinds(env, [BF], waiting)).toBe(1);
+    expect(JSON.parse(m.get('final:1')!).items[0].ai.kind).toBe('靴');
+    const before = puts();
+    expect(await fixFinalKinds(env, [BF], waiting)).toBe(0);
+    expect(puts()).toBe(before);
   });
 });
